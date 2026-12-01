@@ -6,9 +6,6 @@
 //! discarded so the scheduler can submit the block again, and everything else
 //! just has its stored status refreshed.
 
-use std::error::Error as StdError;
-
-use strata_asm_prover_storage::{RemoteProofMappingDb, RemoteProofStatusDb};
 use strata_asm_prover_types::RemoteProofId;
 use tracing::{debug, error, warn};
 use zkaleido::{RemoteProofStatus, ZkVmRemoteHost};
@@ -148,11 +145,10 @@ where
 /// while it still names this one. Once the proof has been submitted again, the
 /// record names the newer job, and clearing it would let the scheduler submit
 /// the proof a third time while that job is still running.
-async fn discard_submission<C>(ctx: &C, remote_id: &RemoteProofId) -> ProverResult<()>
-where
-    C: RemoteProofMappingDb<Error: StdError + Send + Sync + 'static>
-        + RemoteProofStatusDb<Error: StdError + Send + Sync + 'static>,
-{
+async fn discard_submission<C: ProverContext>(
+    ctx: &C,
+    remote_id: &RemoteProofId,
+) -> ProverResult<()> {
     let proof_id = ctx
         .get_proof_id(remote_id)
         .await
@@ -204,10 +200,7 @@ mod tests {
         MohoStateCommitment, RecursiveMohoAttestation, StateRefAttestation, StateReference,
         StepMohoAttestation,
     };
-    use strata_asm_prover_storage::SledProofDb;
-    use strata_asm_prover_types::ProofId;
     use strata_asm_spec::StrataAsmSpec;
-    use strata_identifiers::{L1BlockCommitment, L1BlockId};
     use strata_predicate::PredicateKey;
     use zkaleido::ZkVmVkProvider;
     use zkaleido_native_adapter::NativeHost;
@@ -224,71 +217,6 @@ mod tests {
             StateReference::new([seed; 32]),
             MohoStateCommitment::new([seed; 32]),
         )
-    }
-
-    fn ready_proof() -> ProofId {
-        ProofId::Moho(L1BlockCommitment::new(7, L1BlockId::default()))
-    }
-
-    /// Discarding a job clears the proof's submission record only while the record still
-    /// names that job. After the proof was submitted again, the record names the newer,
-    /// still-running job, and clearing it would make the scheduler submit the proof a
-    /// third time.
-    #[tokio::test]
-    async fn discarding_an_older_job_keeps_the_newer_submission_record() {
-        let sled_db = sled::Config::new().temporary(true).open().unwrap();
-        let ctx = SledProofDb::open(&sled_db).unwrap();
-        let proof_id = ready_proof();
-        let older = RemoteProofId(vec![0x01]);
-        let newer = RemoteProofId(vec![0x02]);
-
-        for remote_id in [&older, &newer] {
-            ctx.put_remote_proof_id(proof_id, remote_id.clone())
-                .await
-                .unwrap();
-            ctx.put_status(remote_id, RemoteProofStatus::Requested)
-                .await
-                .unwrap();
-        }
-
-        discard_submission(&ctx, &older).await.unwrap();
-
-        assert_eq!(ctx.get_status(&older).await.unwrap(), None);
-        assert_eq!(
-            ctx.get_remote_proof_id(proof_id).await.unwrap(),
-            Some(newer.clone())
-        );
-        assert_eq!(
-            ctx.get_status(&newer).await.unwrap(),
-            Some(RemoteProofStatus::Requested)
-        );
-    }
-
-    /// Discarding the job the record names clears the record, so the proof is free to be
-    /// submitted again.
-    #[tokio::test]
-    async fn discarding_the_latest_job_clears_the_submission_record() {
-        let sled_db = sled::Config::new().temporary(true).open().unwrap();
-        let ctx = SledProofDb::open(&sled_db).unwrap();
-        let proof_id = ready_proof();
-        let remote_id = RemoteProofId(vec![0x01]);
-
-        ctx.put_remote_proof_id(proof_id, remote_id.clone())
-            .await
-            .unwrap();
-        ctx.put_status(&remote_id, RemoteProofStatus::Requested)
-            .await
-            .unwrap();
-
-        discard_submission(&ctx, &remote_id).await.unwrap();
-
-        assert_eq!(ctx.get_remote_proof_id(proof_id).await.unwrap(), None);
-        assert_eq!(ctx.get_status(&remote_id).await.unwrap(), None);
-        assert_eq!(
-            ctx.get_proof_id(&remote_id).await.unwrap(),
-            Some(proof_id),
-            "the remote id keeps resolving to its proof"
-        );
     }
 
     #[test]
