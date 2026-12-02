@@ -21,6 +21,13 @@ Every command ends with the action. Signers and the coordinator must give the sa
 | [`ee-stf-vk --predicate <P>`](#predicate-updates) | Alpen Administrator |
 | [`safe-harbor --address <P2TR address>`](#safe-harbor) | Strata Administrator |
 | [`operator-set [--add <key>]... [--remove <index>]...`](#operator-set) | Strata Administrator |
+| [`strata-admin-multisig --new-threshold <N> [--add <address>]... [--remove <address>]...`](#multisig-membership) | Strata Administrator |
+| [`alpen-admin-multisig --new-threshold <N> [--add <address>]... [--remove <address>]...`](#multisig-membership) | Alpen Administrator |
+| [`strata-seq-manager-multisig --new-threshold <N> [--add <address>]... [--remove <address>]...`](#multisig-membership) | Strata Sequencer Manager |
+| [`strata-security-council-multisig --new-threshold <N> [--add <address>]... [--remove <address>]...`](#multisig-membership) | Strata Administrator |
+| [`sequencer --pubkey <x-only hex>`](#sequencer-key) | Strata Sequencer Manager |
+| [`defcon1`](#emergency-sweep) | Strata Security Council |
+| [`defcon3`](#emergency-sweep) | Strata Security Council |
 | [`cancel --id <ID> <update>`](#cancel) | the role of the cancelled update |
 
 The chain applies an admin action as signed. A valid signature doesn't make an action safe. A wrong or badly timed action can stall the bridge or halt the chain, and some can't be undone. Before you sign, check what the action does to the running chain, not only that the message reads right. Prefer small steps over one large change.
@@ -53,6 +60,40 @@ asm-admin message --network bitcoin --seq-no 7 \
 ```
 
 Rotate a few operator keys at a time, not all of them at once.
+
+### Multisig membership
+
+Repeat `--add` or `--remove` with each member's P2WPKH address. Unlike bridge operator
+updates, removals use addresses, not indices. Set `--new-threshold` to the threshold of
+the resulting set, even if it is unchanged. Both lists can be omitted to change only the
+threshold.
+
+For example, print the message for adding an Alpen Admin on signet without changing a
+threshold of two. Use the next valid sequence number for that role:
+
+```bash
+asm-admin message --network signet --seq-no "$SEQ_NO" \
+  alpen-admin-multisig --add "$NEW_MEMBER" --new-threshold 2
+```
+
+The **current** signing role authorizes the update at its current threshold. In particular,
+the Strata Administrator signs Security Council membership changes. Before submitting,
+check the new threshold against the resulting live member list. The CLI validates input
+format and signatures, but it does not fetch live state or check whether the membership
+change can be applied at enactment. After a rotation enacts, use the live signer set and
+indices, not the ones in the genesis params file.
+
+### Sequencer key
+
+`sequencer --pubkey <x-only hex>` sets the sequencer's 32-byte BIP340 public key. Coordinate
+the change with the sequencer operator before signing: the update can enact immediately,
+depending on the chain's configuration.
+
+### Emergency sweep
+
+`defcon1` and `defcon3` authorize a bridge sweep to the configured Safe Harbor. They take
+no action arguments. `defcon1` is immediate and cannot be cancelled; `defcon3` uses the
+configured delay. These are emergency actions, not routine operator or membership changes.
 
 ### Cancel
 
@@ -112,7 +153,7 @@ asm-admin submit --params asm-params.json --seq-no 7 \
   asm-stf-vk --predicate "$PREDICATE"
 ```
 
-Without `--dry-run`, the commit and reveal transactions go out together as one package. The command prints both txids. If the broadcast fails, the command prints both signed transactions on stderr. The node may have taken the commit alone, and the reveal can then still be sent with `sendrawtransaction`. Once the reveal is mined, the update is queued. It activates after the confirmation depth the params set for its update type.
+Without `--dry-run`, the commit and reveal transactions go out together as one package. The command prints both txids. If the broadcast fails, the command prints both signed transactions on stderr. The node may have taken the commit alone, and the reveal can then still be sent with `sendrawtransaction`. Once the reveal is mined, a valid update either enacts immediately or is queued until its configured confirmation depth, depending on the action and chain configuration.
 
 ### A rotated signer set
 
