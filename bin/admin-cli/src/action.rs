@@ -1,6 +1,6 @@
 //! The admin actions the CLI can sign and submit.
 
-use std::{num::NonZero, str::FromStr};
+use std::{collections::HashSet, num::NonZero, str::FromStr};
 
 use anyhow::{Context, ensure};
 use bitcoin::{
@@ -160,6 +160,7 @@ impl ActionCmd {
                 // check existed.
                 let update = update.into_update(network)?;
                 update.validate().context("invalid update")?;
+                validate_membership_update(&update, network)?;
                 MultisigAction::Update(update)
             }
             ActionCmd::Cancel { id, update } => {
@@ -171,6 +172,41 @@ impl ActionCmd {
             }
         })
     }
+}
+
+// Reject conflicts that cannot succeed against any signer set. Cancellation must
+// still be able to name the exact contents of an already-queued invalid update.
+fn validate_membership_update(update: &UpdateAction, network: Network) -> anyhow::Result<()> {
+    let config = match update {
+        UpdateAction::StrataAdminMultisig(update) => update.config(),
+        UpdateAction::AlpenAdminMultisig(update) => update.config(),
+        UpdateAction::StrataSeqManagerMultisig(update) => update.config(),
+        UpdateAction::StrataSecurityCouncilMultisig(update) => update.config(),
+        _ => return Ok(()),
+    };
+
+    let mut added = HashSet::new();
+    let mut removed = HashSet::new();
+    for member in config.add_members() {
+        ensure!(
+            added.insert(member),
+            "duplicate --add member {}",
+            member.to_address(network)
+        );
+    }
+    for member in config.remove_members() {
+        ensure!(
+            removed.insert(member),
+            "duplicate --remove member {}",
+            member.to_address(network)
+        );
+        ensure!(
+            !added.contains(member),
+            "member {} appears in both --add and --remove",
+            member.to_address(network)
+        );
+    }
+    Ok(())
 }
 
 impl UpdateCmd {

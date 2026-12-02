@@ -311,6 +311,51 @@ fn multisig_updates_use_the_correct_wire_action_and_role() {
 }
 
 #[test]
+fn conflicting_membership_update_cannot_be_signed_but_can_be_cancelled() {
+    let member = address(&keys()[0], Network::Signet);
+    let upper = member.to_ascii_uppercase();
+    for (first, second, expected) in [
+        ("--add", "--add", "duplicate --add member"),
+        ("--remove", "--remove", "duplicate --remove member"),
+        ("--add", "--remove", "appears in both --add and --remove"),
+    ] {
+        let args = [
+            "alpen-admin-multisig",
+            "--new-threshold",
+            "2",
+            first,
+            &member,
+            second,
+            &upper,
+        ];
+        let cli = Cli::try_parse_from(
+            [
+                "asm-admin",
+                "message",
+                "--network",
+                "signet",
+                "--seq-no",
+                "1",
+            ]
+            .into_iter()
+            .chain(args),
+        )
+        .unwrap();
+        let Command::Message(message) = cli.command else {
+            panic!("parsed a message command");
+        };
+        let error = message.action.into_action(Network::Signet).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error:#}");
+
+        let cancel: Vec<_> = ["cancel", "--id", "5"].into_iter().chain(args).collect();
+        assert!(matches!(
+            parse_action(&cancel).unwrap(),
+            MultisigAction::Cancel(_)
+        ));
+    }
+}
+
+#[test]
 fn alpen_membership_builds_a_reveal_with_current_quorum() {
     let [k0, k1, k2] = keys();
     let newcomer = SecretKey::from_slice(&[4; 32]).unwrap();
