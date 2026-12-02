@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, num::NonZero};
 
 use bitcoin::{
     Address, Amount, FeeRate, Network, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut,
@@ -7,11 +7,12 @@ use bitcoin::{
 use bitcoind_async_client::traits::Reader;
 use clap::{Parser, error::ErrorKind};
 use serde_json::{Value, json};
-use strata_asm_admin_threshold_sig::{IndexedSignature, SignatureSet};
+use strata_asm_admin_threshold_sig::{IndexedSignature, SignatureSet, ThresholdConfigUpdate};
+use strata_asm_admin_types::{Role, UpdateTxType};
 use strata_asm_proto_admin_txs::{
     actions::{
         CancelAction, MultisigAction, UpdateAction,
-        updates::{AsmStfVkUpdate, OperatorSetUpdate},
+        updates::{AlpenAdminMultisigUpdate, AsmStfVkUpdate, OperatorSetUpdate},
     },
     signing_message::SigningMessage,
 };
@@ -236,6 +237,278 @@ fn operator_set_needs_a_change() {
     let err = parse_action(&["operator-set"]).unwrap_err();
 
     assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
+}
+
+#[test]
+fn multisig_updates_use_the_correct_wire_action_and_role() {
+    use Role::{AlpenAdministrator, StrataAdministrator, StrataSequencerManager};
+    use UpdateTxType::{
+        AlpenAdminMultisigUpdate, StrataAdminMultisigUpdate, StrataSecurityCouncilMultisigUpdate,
+        StrataSeqManagerMultisigUpdate,
+    };
+
+    let [k0, k1, _] = keys();
+    let add = address(&k0, Network::Signet);
+    let remove = address(&k1, Network::Signet);
+    for (command, tx_type, role) in [
+        (
+            "strata-admin-multisig",
+            StrataAdminMultisigUpdate,
+            StrataAdministrator,
+        ),
+        (
+            "alpen-admin-multisig",
+            AlpenAdminMultisigUpdate,
+            AlpenAdministrator,
+        ),
+        (
+            "strata-seq-manager-multisig",
+            StrataSeqManagerMultisigUpdate,
+            StrataSequencerManager,
+        ),
+        (
+            "strata-security-council-multisig",
+            StrataSecurityCouncilMultisigUpdate,
+            StrataAdministrator,
+        ),
+    ] {
+        let action = parse_action(&[
+            command,
+            "--new-threshold",
+            "2",
+            "--add",
+            &add,
+            "--remove",
+            &remove,
+        ])
+        .unwrap();
+        assert_eq!(action.required_role(), role);
+        let MultisigAction::Update(update) = action else {
+            panic!("parsed a multisig update");
+        };
+        assert_eq!(update.update_tx_type(), tx_type);
+        let config = match &update {
+            UpdateAction::StrataAdminMultisig(u) => u.config(),
+            UpdateAction::AlpenAdminMultisig(u) => u.config(),
+            UpdateAction::StrataSeqManagerMultisig(u) => u.config(),
+            UpdateAction::StrataSecurityCouncilMultisig(u) => u.config(),
+            _ => panic!("not a multisig update"),
+        };
+        assert_eq!(config.new_threshold().get(), 2);
+        assert_eq!(
+            config.add_members()[0]
+                .to_address(Network::Signet)
+                .to_string(),
+            add
+        );
+        assert_eq!(
+            config.remove_members()[0]
+                .to_address(Network::Signet)
+                .to_string(),
+            remove
+        );
+    }
+}
+
+#[test]
+fn conflicting_membership_update_cannot_be_signed_but_can_be_cancelled() {
+    let member = address(&keys()[0], Network::Signet);
+    let upper = member.to_ascii_uppercase();
+    for (first, second, expected) in [
+        ("--add", "--add", "duplicate --add member"),
+        ("--remove", "--remove", "duplicate --remove member"),
+        ("--add", "--remove", "appears in both --add and --remove"),
+    ] {
+        let args = [
+            "alpen-admin-multisig",
+            "--new-threshold",
+            "2",
+            first,
+            &member,
+            second,
+            &upper,
+        ];
+        let cli = Cli::try_parse_from(
+            [
+                "asm-admin",
+                "message",
+                "--network",
+                "signet",
+                "--seq-no",
+                "1",
+            ]
+            .into_iter()
+            .chain(args),
+        )
+        .unwrap();
+        let Command::Message(message) = cli.command else {
+            panic!("parsed a message command");
+        };
+        let error = message.action.into_action(Network::Signet).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error:#}");
+
+        let cancel: Vec<_> = ["cancel", "--id", "5"].into_iter().chain(args).collect();
+        assert!(matches!(
+            parse_action(&cancel).unwrap(),
+            MultisigAction::Cancel(_)
+        ));
+    }
+}
+
+#[test]
+fn alpen_membership_builds_a_reveal_with_current_quorum() {
+    let [k0, k1, k2] = keys();
+    let newcomer = SecretKey::from_slice(&[4; 32]).unwrap();
+    let newcomer_address = address(&newcomer, Network::Signet);
+    let action = MultisigAction::Update(
+        AlpenAdminMultisigUpdate::new(
+            ThresholdConfigUpdate::try_new(
+                vec![P2wpkhAddress::from_pubkey(&PublicKey::from_secret_key(
+                    SECP256K1, &newcomer,
+                ))],
+                vec![],
+                NonZero::<u8>::MIN,
+            )
+            .unwrap(),
+        )
+        .into(),
+    );
+    // The resulting threshold is one, but the current authority is still two.
+    let one = signatures(&action, 4, Network::Signet, &[(0, &k0)]);
+    let two = signatures(&action, 4, Network::Signet, &[(0, &k0), (1, &k1)]);
+    let mut params: Value = serde_json::from_str(TESTNET_PARAMS).unwrap();
+    let admin = params["genesis"]["subprotocols"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find_map(|s| s.get_mut("Admin"))
+        .unwrap();
+    let signers = [&k0, &k1, &k2].map(|key| address(key, Network::Signet));
+    admin["alpen_administrator"] = json!({ "signers": signers, "threshold": 2 });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("params.json");
+    fs::write(&path, params.to_string()).unwrap();
+
+    let parse = |signatures: Vec<String>| {
+        let mut args = vec![
+            "asm-admin".to_owned(),
+            "verify".to_owned(),
+            "--params".to_owned(),
+            path.display().to_string(),
+            "--seq-no".to_owned(),
+            "4".to_owned(),
+        ];
+        for signature in signatures {
+            args.extend(["--signature".to_owned(), signature]);
+        }
+        args.extend(
+            [
+                "alpen-admin-multisig",
+                "--add",
+                &newcomer_address,
+                "--new-threshold",
+                "1",
+            ]
+            .map(str::to_owned),
+        );
+        let Command::Verify(args) = Cli::try_parse_from(args).unwrap().command else {
+            panic!("parsed a verify command");
+        };
+        signed_payload(args.signed, args.action)
+    };
+
+    assert!(parse(one).unwrap_err().to_string().contains("insufficient"));
+    let (payload, chain) = parse(two).unwrap();
+    assert_eq!(payload.action, action);
+    let envelope = Envelope::new(payload, chain.magic, chain.network).unwrap();
+    let change = envelope.address().script_pubkey();
+    let fee_rate = FeeRate::from_sat_per_vb(2).unwrap();
+    let value = envelope.commit_value(fee_rate, &change).unwrap();
+    let commit = commit_paying(envelope.address(), value);
+    envelope.build_reveal(&commit, change, fee_rate).unwrap();
+}
+
+#[test]
+fn multisig_member_requires_p2wpkh_for_the_requested_network() {
+    let wrong_network = address(&keys()[0], Network::Bitcoin);
+    let (taproot_key, _) = keys()[0].x_only_public_key(SECP256K1);
+    let wrong_type = Address::p2tr(SECP256K1, taproot_key, None, Network::Signet).to_string();
+    for (flag, member, expected) in [
+        ("--add", wrong_network, "not a signet address"),
+        ("--remove", wrong_type, "must be P2WPKH"),
+    ] {
+        let cli = Cli::try_parse_from([
+            "asm-admin",
+            "message",
+            "--network",
+            "signet",
+            "--seq-no",
+            "1",
+            "alpen-admin-multisig",
+            "--new-threshold",
+            "2",
+            flag,
+            &member,
+        ])
+        .unwrap();
+        let Command::Message(args) = cli.command else {
+            panic!("parsed a message command");
+        };
+        let error = args.action.into_action(Network::Signet).unwrap_err();
+        assert!(format!("{error:#}").contains(expected), "{error:#}");
+    }
+    assert!(parse_action(&["alpen-admin-multisig", "--new-threshold", "0"]).is_err());
+    assert!(parse_action(&["alpen-admin-multisig"]).is_err());
+}
+
+#[test]
+fn remaining_updates_and_queued_cancel_use_protocol_actions() {
+    let (_, compressed, x_only) = operator_key();
+    let sequencer = parse_action(&["sequencer", "--pubkey", &x_only]).unwrap();
+    assert_eq!(sequencer.required_role(), Role::StrataSequencerManager);
+    assert!(parse_action(&["sequencer", "--pubkey", &compressed]).is_err());
+    for (command, expected) in [
+        ("defcon1", UpdateTxType::Defcon1),
+        ("defcon3", UpdateTxType::Defcon3),
+    ] {
+        let action = parse_action(&[command]).unwrap();
+        assert_eq!(action.required_role(), Role::StrataSecurityCouncil);
+        let MultisigAction::Update(update) = action else {
+            panic!("parsed a Defcon update");
+        };
+        assert_eq!(update.update_tx_type(), expected);
+    }
+
+    let MultisigAction::Update(update) = parse_action(&["defcon3"]).unwrap() else {
+        panic!("parsed a Defcon 3 update");
+    };
+    assert_eq!(
+        parse_action(&["cancel", "--id", "5", "defcon3"]).unwrap(),
+        MultisigAction::Cancel(CancelAction::new(5, update))
+    );
+    let cli = Cli::try_parse_from([
+        "asm-admin",
+        "message",
+        "--network",
+        "signet",
+        "--seq-no",
+        "6",
+        "cancel",
+        "--id",
+        "5",
+        "defcon1",
+    ])
+    .unwrap();
+    let Command::Message(args) = cli.command else {
+        panic!("parsed a message command");
+    };
+    assert!(
+        args.action
+            .into_action(Network::Signet)
+            .unwrap_err()
+            .to_string()
+            .contains("cannot be cancelled")
+    );
 }
 
 #[test]
