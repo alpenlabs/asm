@@ -141,7 +141,10 @@ where
 ///
 /// Dropping the status entry is what frees the proof:
 /// [`schedule`](crate::schedule) treats a submission record without one as
-/// stale. The record is cleared too, so it no longer names a dead job.
+/// stale. The record is cleared too, so it no longer names a dead job, but only
+/// while it still names this one. Once the proof has been submitted again, the
+/// record names the newer job, and clearing it would let the scheduler submit
+/// the proof a third time while that job is still running.
 async fn discard_submission<C: ProverContext>(
     ctx: &C,
     remote_id: &RemoteProofId,
@@ -152,9 +155,15 @@ async fn discard_submission<C: ProverContext>(
         .map_err(|e| ProverError::storage("failed to look up proof ID from remote ID", e))?;
 
     if let Some(proof_id) = proof_id {
-        ctx.clear_remote_proof_id(proof_id)
+        let current = ctx
+            .get_remote_proof_id(proof_id)
             .await
-            .map_err(|e| ProverError::storage("failed to clear remote proof mapping", e))?;
+            .map_err(|e| ProverError::storage("failed to look up remote proof mapping", e))?;
+        if current.as_ref() == Some(remote_id) {
+            ctx.clear_remote_proof_id(proof_id)
+                .await
+                .map_err(|e| ProverError::storage("failed to clear remote proof mapping", e))?;
+        }
     }
 
     ctx.remove_status(remote_id)
