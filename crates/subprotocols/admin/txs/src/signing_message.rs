@@ -4,14 +4,19 @@ use bitcoin::{
     secp256k1::{Message, SECP256K1, SecretKey},
     sign_message::{MessageSignature, signed_msg_hash},
 };
+use strata_asm_admin_types::Role;
 use strata_identifiers::Buf32;
 
-use crate::actions::{IndentedDetails, MultisigAction, RenderSigningMessage};
+use crate::actions::{CancelAction, IndentedDetails, MultisigAction, RenderSigningMessage};
 
 /// Version of the admin subprotocol. The version is embedded in every signing message and
 /// signed over, so bumping it on any breaking change to the subprotocol after deployment
 /// ensures admin signatures cannot be reinterpreted under new subprotocol semantics.
 pub const ADMIN_SUBPROTOCOL_VERSION: u8 = 1;
+
+// This is a separate signing domain for cancels. It must only be selected by
+// an ASM ruleset that requires queue-bound cancellation signatures.
+const QUEUE_BOUND_CANCEL_VERSION: u8 = 2;
 
 /// The canonical Bitcoin `signMessage` payload an admin signer signs over.
 ///
@@ -30,15 +35,51 @@ impl SigningMessage {
     /// Renders the canonical signing-message payload for `action` at `seqno`, showing any
     /// Bitcoin address it carries on `network`.
     pub fn for_action(action: &MultisigAction, seqno: u64, network: Network) -> Self {
+        Self::render(
+            action,
+            action.required_role(),
+            seqno,
+            network,
+            ADMIN_SUBPROTOCOL_VERSION,
+            None,
+        )
+    }
+
+    /// Renders a queue-bound cancellation for a ruleset that requires it.
+    ///
+    /// Existing ASM specs must keep using [`Self::for_action`]. Callers must
+    /// select the version from the active ruleset, never from the transaction.
+    pub fn for_queue_bound_cancel(cancel: &CancelAction, seqno: u64, network: Network) -> Self {
+        Self::render(
+            cancel,
+            cancel.update().required_role(),
+            seqno,
+            network,
+            QUEUE_BOUND_CANCEL_VERSION,
+            Some(*cancel.target_id()),
+        )
+    }
+
+    fn render(
+        action: &impl RenderSigningMessage,
+        role: Role,
+        seqno: u64,
+        network: Network,
+        version: u8,
+        target_id: Option<u32>,
+    ) -> Self {
         let mut lines = vec![
-            format!("Strata ASM Administration v{ADMIN_SUBPROTOCOL_VERSION}"),
+            format!("Strata ASM Administration v{version}"),
             format!("Network: {network}"),
             format!("Action: {}", action.tx_type()),
-            format!("Authorized By: {}", action.required_role()),
+            format!("Authorized By: {role}"),
             format!("Sequence: {seqno}"),
         ];
         let mut detail_lines = Vec::new();
         let mut details = IndentedDetails::new(&mut detail_lines, network);
+        if let Some(target_id) = target_id {
+            details.push(format!("Target Update ID: {target_id}"));
+        }
         action.render_details(&mut details);
         if !detail_lines.is_empty() {
             lines.push("Action Details:".to_string());
