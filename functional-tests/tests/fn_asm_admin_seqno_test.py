@@ -13,7 +13,7 @@ from utils.utils import (
 
 @flexitest.register
 class AsmAdminSeqNoTest(flexitest.Test):
-    """Query per-authority counters at historical blocks, with proving disabled."""
+    """Query per-authority counters at historical blocks and the current ASM tip."""
 
     def __init__(self, ctx: flexitest.InitContext):
         ctx.set_env("basic")
@@ -37,6 +37,7 @@ class AsmAdminSeqNoTest(flexitest.Test):
         ]
         for role in roles:
             assert asm_rpc.strata_asm_getAdminSeqNo(initial_hash, role) == 0
+            assert asm_rpc.strata_asm_getAdminSeqNo("latest", role) == 0
 
         # Known Bitcoin history below the ASM anchor has no stored ASM state.
         genesis_hash = bitcoin_rpc.proxy.getblockhash(0)
@@ -46,6 +47,7 @@ class AsmAdminSeqNoTest(flexitest.Test):
             (initial_hash,),
             (None, roles[0]),
             ("invalid-hash", roles[0]),
+            ("pending", roles[0]),
             (initial_hash, None),
             (initial_hash, "UnknownAuthority"),
         ]:
@@ -67,8 +69,10 @@ class AsmAdminSeqNoTest(flexitest.Test):
         assert txid in bitcoin_rpc.proxy.getblock(updated_hash)["tx"]
         wait_until_asm_reaches_height(asm_rpc, min_height=height + 2)
         assert asm_rpc.strata_asm_getAdminSeqNo(updated_hash, roles[0]) == 2
+        assert asm_rpc.strata_asm_getAdminSeqNo("latest", roles[0]) == 2
         for role in roles[1:]:
             assert asm_rpc.strata_asm_getAdminSeqNo(updated_hash, role) == 0
+            assert asm_rpc.strata_asm_getAdminSeqNo("latest", role) == 0
         for role in roles:
             assert asm_rpc.strata_asm_getAdminSeqNo(initial_hash, role) == 0
         return True
