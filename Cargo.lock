@@ -312,7 +312,7 @@ dependencies = [
  "alloy-rlp",
  "alloy-serde",
  "alloy-sol-types",
- "itertools 0.13.0",
+ "itertools 0.14.0",
  "serde",
  "serde_json",
  "serde_with",
@@ -4597,7 +4597,7 @@ dependencies = [
 [[package]]
 name = "moho-recursive-proof"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?tag=v0.6.0#6c2ec2d37bb376a74be914d779b72e67afecf99c"
+source = "git+https://github.com/alpenlabs//moho?branch=feat%2Fproof-migrate#2480063ec62c7bd56453d1d253a77f303848739c"
 dependencies = [
  "k256 0.14.0",
  "moho-types",
@@ -4614,7 +4614,7 @@ dependencies = [
 [[package]]
 name = "moho-runtime-impl"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?tag=v0.6.0#6c2ec2d37bb376a74be914d779b72e67afecf99c"
+source = "git+https://github.com/alpenlabs//moho?branch=feat%2Fproof-migrate#2480063ec62c7bd56453d1d253a77f303848739c"
 dependencies = [
  "moho-runtime-interface",
  "moho-types",
@@ -4625,7 +4625,7 @@ dependencies = [
 [[package]]
 name = "moho-runtime-interface"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?tag=v0.6.0#6c2ec2d37bb376a74be914d779b72e67afecf99c"
+source = "git+https://github.com/alpenlabs//moho?branch=feat%2Fproof-migrate#2480063ec62c7bd56453d1d253a77f303848739c"
 dependencies = [
  "moho-types",
  "ssz",
@@ -4635,7 +4635,7 @@ dependencies = [
 [[package]]
 name = "moho-types"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?tag=v0.6.0#6c2ec2d37bb376a74be914d779b72e67afecf99c"
+source = "git+https://github.com/alpenlabs//moho?branch=feat%2Fproof-migrate#2480063ec62c7bd56453d1d253a77f303848739c"
 dependencies = [
  "const-hex",
  "hex",
@@ -5701,7 +5701,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "03da047801ff44bb6a4d407d4860c05fd70bb81714e6b2f3812603d5b145b042"
 dependencies = [
  "heck",
- "itertools 0.10.5",
+ "itertools 0.14.0",
  "log",
  "multimap",
  "petgraph",
@@ -5722,7 +5722,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
 dependencies = [
  "anyhow",
- "itertools 0.10.5",
+ "itertools 0.14.0",
  "proc-macro2",
  "quote",
  "syn 2.0.118",
@@ -8592,7 +8592,6 @@ dependencies = [
  "serde",
  "sled",
  "sp1-sdk",
- "sp1-verifier",
  "ssz",
  "strata-asm-common",
  "strata-asm-moho-storage",
@@ -8618,7 +8617,6 @@ dependencies = [
  "tree_hash",
  "zkaleido",
  "zkaleido-native-adapter",
- "zkaleido-sp1-groth16-verifier",
  "zkaleido-sp1-host",
 ]
 
@@ -8700,11 +8698,9 @@ dependencies = [
  "serde_json",
  "sp1-build",
  "sp1-sdk",
- "sp1-verifier",
  "ssz",
  "strata-asm-params",
  "strata-predicate",
- "zkaleido-sp1-groth16-verifier",
 ]
 
 [[package]]
@@ -9025,13 +9021,15 @@ dependencies = [
 [[package]]
 name = "strata-predicate"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/strata-common?tag=v0.6.0#80bf497552e631886aaa3f9c3326c4098266a975"
+source = "git+https://github.com/alpenlabs//strata-common?branch=feat%2Fproof-migrate#59f097e0530b9a0f1f61beec2c0cf15e83361071"
 dependencies = [
  "arbitrary",
  "hex",
  "k256 0.14.0",
  "serde",
+ "sha2 0.10.9",
  "signature 3.0.0",
+ "sp1-verifier",
  "ssz",
  "ssz_codegen",
  "ssz_derive",
@@ -9384,7 +9382,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.52.0",

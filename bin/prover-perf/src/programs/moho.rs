@@ -1,7 +1,8 @@
 use std::{fs, path::Path};
 
 use moho_recursive_proof::{
-    test_utils::create_predicate_inclusion_proof, MohoRecursiveInput, MohoRecursiveProgram,
+    test_utils::create_predicate_inclusion_proof, MohoProgramInput, MohoRecursiveInput,
+    MohoRecursiveProgram,
 };
 use moho_types::{
     ExportState, InnerStateCommitment, MohoState, StepMohoAttestation, StepMohoProof,
@@ -16,14 +17,22 @@ use crate::programs::{compute_sp1_predicate_key, INITIAL_ASM_STATE_ROOT_FILE};
 
 pub(crate) async fn gen_execution_summary() -> ExecutionSummary {
     let host = init_moho_host().await;
-    let input = create_moho_recursive_input(compute_sp1_predicate_key(host.program_id().0));
+    let input = MohoProgramInput::new(
+        create_moho_recursive_input(compute_sp1_predicate_key(host.program_id().0)),
+        None,
+        None,
+    );
     <MohoRecursiveProgram as ZkVmProgram>::execute(&input, &host)
         .expect("failed to generate execution summary")
 }
 
 pub(crate) async fn gen_proof() -> ProofReceiptWithMetadata {
     let host = init_moho_host().await;
-    let input = create_moho_recursive_input(compute_sp1_predicate_key(host.program_id().0));
+    let input = MohoProgramInput::new(
+        create_moho_recursive_input(compute_sp1_predicate_key(host.program_id().0)),
+        None,
+        None,
+    );
     MohoRecursiveProgram::prove(&input, &host).expect("failed to generate Moho recursive proof")
 }
 

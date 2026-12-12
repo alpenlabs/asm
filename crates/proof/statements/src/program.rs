@@ -29,7 +29,7 @@ impl ZkVmProgram for AsmStfProofProgram {
     }
 
     fn proof_type() -> ProofType {
-        ProofType::Groth16
+        ProofType::Compressed
     }
 
     fn prepare_input<'a, B>(input: &'a Self::Input) -> ZkVmInputResult<B::Input>

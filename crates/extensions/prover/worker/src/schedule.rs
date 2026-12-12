@@ -8,11 +8,15 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use moho_recursive_proof::MohoRecursiveProgram;
+use moho_recursive_proof::{MohoProgramInput, MohoRecursiveProgram};
 use strata_asm_prover_storage::{RemoteProofMappingDb, RemoteProofStatusDb};
 use strata_asm_prover_types::{ProofId, RemoteProofId};
+use strata_predicate::{PredicateKey, PredicateTypeId};
 use tracing::{debug, info, warn};
-use zkaleido::{RemoteProofStatus, ZkVmRemoteHost, ZkVmRemoteProgram};
+use zkaleido::{
+    AggregationInput, ProofReceiptWithMetadata, RemoteProofStatus, VerifyingKey, ZkVmRemoteHost,
+    ZkVmRemoteProgram,
+};
 
 use crate::{
     AsmHostRegistry, ProverContext,
@@ -207,16 +211,27 @@ where
                     .await?
             }
             ProofId::Moho(block) => {
-                let input = match self
+                let ready = match self
                     .input_builder
                     .build_moho_runtime_input(self.ctx, *block)
                     .await?
                 {
-                    MohoInput::Ready(input) => input,
+                    MohoInput::Ready(input) => *input,
                     MohoInput::MissingPrerequisites(missing) => {
                         return Ok(SubmitOutcome::Deferred { missing });
                     }
                 };
+                let step_predicate = ready.input.step_predicate().clone();
+                let step_proof = deferred_proof(&step_predicate, ready.asm_receipt, || {
+                    Ok(self.asm.get(&step_predicate)?.host().vk())
+                })?;
+                let prev_proof = match ready.prev_receipt {
+                    Some(receipt) => deferred_proof(ready.input.moho_predicate(), receipt, || {
+                        Ok(self.moho.vk())
+                    })?,
+                    None => None,
+                };
+                let input = MohoProgramInput::new(ready.input, step_proof, prev_proof);
                 MohoRecursiveProgram::start_proving(&input, self.moho)
                     .await
                     .map_err(ProverError::RemoteSubmit)?
@@ -238,6 +253,20 @@ where
 
         Ok(SubmitOutcome::Submitted(remote_id))
     }
+}
+
+/// Pairs `receipt` with the verifying key of the program that produced it when
+/// `predicate` verifies it as an SP1 deferred proof, and returns `None`
+/// otherwise.
+fn deferred_proof(
+    predicate: &PredicateKey,
+    receipt: ProofReceiptWithMetadata,
+    vk: impl FnOnce() -> ProverResult<VerifyingKey>,
+) -> ProverResult<Option<AggregationInput>> {
+    if predicate.id() != PredicateTypeId::Sp1Compressed.as_u8() {
+        return Ok(None);
+    }
+    Ok(Some(AggregationInput::new(receipt, vk()?)))
 }
 
 /// Whether `proof_id` has a remote job still in flight.

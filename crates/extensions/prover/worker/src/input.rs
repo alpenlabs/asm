@@ -16,6 +16,7 @@ use strata_identifiers::L1BlockCommitment;
 use strata_merkle::{BinaryMerkleTree, MerkleProofB32, Sha256NoPrefixHasher};
 use strata_predicate::PredicateKey;
 use tree_hash::{Sha256Hasher as TreeSha256Hasher, TreeHash};
+use zkaleido::ProofReceiptWithMetadata;
 
 use crate::{
     ProverContext,
@@ -48,10 +49,25 @@ pub struct InputBuilder {
 pub enum MohoInput {
     /// All inputs were available. Boxed: the assembled input carries whole
     /// proofs and dwarfs the other variant.
-    Ready(Box<MohoRecursiveInput>),
+    Ready(Box<MohoReadyInput>),
     /// Prerequisite proofs not yet available, listed for the scheduler to
     /// enqueue.
     MissingPrerequisites(Vec<ProofId>),
+}
+
+/// A Moho recursive proof input together with the receipts it was built from.
+///
+/// The receipts are kept whole because an SP1 compressed proof is handed to
+/// the prover as a deferred proof, which needs the receipt's metadata and not
+/// only the proof bytes copied into the input.
+#[derive(Debug)]
+pub struct MohoReadyInput {
+    /// The guest input.
+    pub input: MohoRecursiveInput,
+    /// The ASM step proof receipt for the block.
+    pub asm_receipt: ProofReceiptWithMetadata,
+    /// The previous Moho proof receipt, absent when the parent is genesis.
+    pub prev_receipt: Option<ProofReceiptWithMetadata>,
 }
 
 impl InputBuilder {
@@ -193,6 +209,8 @@ impl InputBuilder {
         };
 
         // 2. Decode the prerequisites into the proof types the input carries.
+        let asm_receipt_full = asm_proof.0.clone();
+        let prev_receipt_full = prev_moho.as_ref().map(|proof| proof.0.clone());
         let asm_receipt = asm_proof.0.receipt();
         let asm_attestation = StepMohoAttestation::from_ssz_bytes(
             asm_receipt.public_values().as_bytes(),
@@ -242,13 +260,17 @@ impl InputBuilder {
             .expect("proof exists");
         let step_predicate_merkle_proof = MerkleProofB32::from_generic(&generic_proof);
 
-        Ok(MohoInput::Ready(Box::new(MohoRecursiveInput::new(
-            moho_predicate,
-            prev_moho_proof,
-            incremental_step_proof,
-            step_predicate,
-            step_predicate_merkle_proof,
-        ))))
+        Ok(MohoInput::Ready(Box::new(MohoReadyInput {
+            input: MohoRecursiveInput::new(
+                moho_predicate,
+                prev_moho_proof,
+                incremental_step_proof,
+                step_predicate,
+                step_predicate_merkle_proof,
+            ),
+            asm_receipt: asm_receipt_full,
+            prev_receipt: prev_receipt_full,
+        })))
     }
 }
 

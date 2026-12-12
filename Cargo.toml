@@ -211,3 +211,13 @@ tracing = "0.1"
 # but is unreleased (https://github.com/erickt/rust-zmq/issues/420); drop this patch
 # once a zmq-sys release depends on zeromq-src >= 0.3.
 zmq-sys = { git = "https://github.com/erickt/rust-zmq", rev = "5d78967001abb1aece2fba878d6151cb66cd1767" }
+
+# Sp1Compressed predicate and compressed Moho, until they are released.
+[patch."https://github.com/alpenlabs/strata-common"]
+strata-predicate = { git = "https://github.com/alpenlabs//strata-common", branch = "feat/proof-migrate" }
+
+[patch."https://github.com/alpenlabs/moho"]
+moho-recursive-proof = { git = "https://github.com/alpenlabs//moho", branch = "feat/proof-migrate" }
+moho-runtime-impl = { git = "https://github.com/alpenlabs//moho", branch = "feat/proof-migrate" }
+moho-runtime-interface = { git = "https://github.com/alpenlabs//moho", branch = "feat/proof-migrate" }
+moho-types = { git = "https://github.com/alpenlabs//moho", branch = "feat/proof-migrate" }

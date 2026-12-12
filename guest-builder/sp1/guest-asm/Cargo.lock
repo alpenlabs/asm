@@ -960,7 +960,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 [[package]]
 name = "moho-runtime-impl"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?tag=v0.6.0#6c2ec2d37bb376a74be914d779b72e67afecf99c"
+source = "git+https://github.com/alpenlabs//moho?branch=feat%2Fproof-migrate#2480063ec62c7bd56453d1d253a77f303848739c"
 dependencies = [
  "moho-runtime-interface",
  "moho-types",
@@ -971,7 +971,7 @@ dependencies = [
 [[package]]
 name = "moho-runtime-interface"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?tag=v0.6.0#6c2ec2d37bb376a74be914d779b72e67afecf99c"
+source = "git+https://github.com/alpenlabs//moho?branch=feat%2Fproof-migrate#2480063ec62c7bd56453d1d253a77f303848739c"
 dependencies = [
  "moho-types",
  "ssz",
@@ -981,7 +981,7 @@ dependencies = [
 [[package]]
 name = "moho-types"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?tag=v0.6.0#6c2ec2d37bb376a74be914d779b72e67afecf99c"
+source = "git+https://github.com/alpenlabs//moho?branch=feat%2Fproof-migrate#2480063ec62c7bd56453d1d253a77f303848739c"
 dependencies = [
  "hex",
  "sha2 0.11.0",
@@ -1803,6 +1803,7 @@ dependencies = [
  "libm",
  "rand 0.8.8",
  "sha2 0.10.9",
+ "slop-algebra",
  "sp1-lib",
  "sp1-primitives",
 ]
@@ -2453,12 +2454,13 @@ dependencies = [
 [[package]]
 name = "strata-predicate"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/strata-common?tag=v0.6.0#80bf497552e631886aaa3f9c3326c4098266a975"
+source = "git+https://github.com/alpenlabs//strata-common?branch=feat%2Fproof-migrate#59f097e0530b9a0f1f61beec2c0cf15e83361071"
 dependencies = [
  "arbitrary",
  "hex",
  "k256 0.14.0",
  "serde",
+ "sha2 0.10.9",
  "signature 3.0.0",
  "ssz",
  "ssz_codegen",
@@ -2840,6 +2842,12 @@ dependencies = [
  "bincode",
  "cfg-if",
  "serde",
+ "sha2 0.11.0",
  "sp1-zkvm",
  "zkaleido",
 ]
+
+[[patch.unused]]
+name = "moho-recursive-proof"
+version = "0.6.0"
+source = "git+https://github.com/alpenlabs//moho?branch=feat%2Fproof-migrate#2480063ec62c7bd56453d1d253a77f303848739c"
