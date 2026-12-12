@@ -37,7 +37,7 @@ All files land in `generated/`, which is gitignored.
 | File | Contents |
 |---|---|
 | `asm.elf` | The compiled guest program. |
-| `asm-predicate.txt` | The SP1 Groth16 predicate, as `Sp1Groth16:<hex>`. The runner's `[[execution.targets]]` entries use it. |
+| `asm-predicate.txt` | The SP1 compressed proof predicate, as `Sp1Compressed:<hex>`. The runner's `[[execution.targets]]` entries use it. |
 | `asm-vkey-hash.txt` | SP1's program vkey hash, as `0x<hex>`. It is the same value `cargo prove vkey` prints for the ELF. Release notes show it, but it is not a published file. |
 | `asm-spec-v2-params.ssz` | The baked-in section, as SSZ. The guest includes these bytes at compile time. |
 | `asm-runtime-params.json` | The same section as a runtime part. Native runs such as `prover-perf` read it so they use the same values as the guest. |

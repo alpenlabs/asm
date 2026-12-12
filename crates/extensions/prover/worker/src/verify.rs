@@ -5,8 +5,8 @@
 //!
 //! - Does the receipt satisfy the predicate its proofs are filed under? Checking it as a
 //!   claim/witness pair against the [`PredicateKey`] is the same check the Moho guest runs on the
-//!   proofs it recurses over, so a receipt accepted here is one the guest will accept — a Groth16
-//!   verification under SP1, a Schnorr check over the public values natively.
+//!   proofs it recurses over, so a receipt accepted here is one the guest will accept: a compressed
+//!   SP1 proof verification under SP1, a Schnorr check over the public values natively.
 //! - Is it the receipt for *this* transition? Verification alone only says "some valid run of this
 //!   program", and the pre-state is an unconstrained input to both guests — a genuine run over a
 //!   fabricated pre-state yields a valid receipt whose target is still the real block.

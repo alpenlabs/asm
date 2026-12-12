@@ -37,7 +37,7 @@ COPY guest-builder guest-builder
 COPY tests tests
 
 # --features sp1 matches the deployed image and the bare-metal binary: testnet
-# uses Sp1Groth16 predicates, and without the feature an SP1 operator config
+# uses Sp1Compressed predicates, and without the feature an SP1 operator config
 # cannot start. The binary also runs with no [orchestrator] section, but the
 # sp1 feature compiles the native backend out, so `kind = "native"` configs
 # are rejected at startup, as with the image strata-bridge builds. BUILD_ELF and

@@ -103,8 +103,9 @@ pub async fn load_spec_host<S: AsmSpec + Send + Sync + 'static>(
 ///
 /// # Errors
 ///
-/// - For SP1 hosts, returns an error if the verifying key cannot be decoded or the Groth16 verifier
-///   cannot be loaded (and, when built without the `sp1` feature, that the feature is required).
+/// - For SP1 hosts, returns an error if the verifying key cannot be decoded or the `Sp1Compressed`
+///   predicate key cannot be built (and, when built without the `sp1` feature, that the feature is
+///   required).
 /// - For Risc0 hosts, returns an error because predicate resolution is not yet implemented.
 fn resolve_predicate(host: &impl ZkVmHost) -> ProverResult<PredicateKey> {
     match host.zkvm() {

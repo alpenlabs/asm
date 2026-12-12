@@ -7,7 +7,7 @@ name: Publish Bare-Metal Binaries (S3)
 #
 # Built WITH --features sp1 to match the deployed asm-runner image, which
 # strata-bridge's production build matrix produces with ASM_FEATURES=--features=sp1
-# (build_matrix.py) — testnet uses Sp1Groth16 predicates, so the native build
+# (build_matrix.py). Testnet uses Sp1Compressed predicates, so the native build
 # can't verify them. No SP1 toolchain needed for the binary: guest/vkey
 # compilation is opt-in via BUILD_ELF/BUILD_VKEY and this job sets neither; the
 # sp1 feature only links the verifier/host crates.
