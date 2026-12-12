@@ -261,7 +261,7 @@ BUNDLE_FILES = GUEST_FILES + ("SHA256SUMS",)
 # Built alongside, and shown in the release notes, but not published.
 VKEY_HASH_FILE = "asm-vkey-hash.txt"
 # The notes print these as-is, so check their shape first.
-PREDICATE_RE = re.compile(r"^Sp1Groth16:[0-9a-f]+$")
+PREDICATE_RE = re.compile(r"^Sp1Compressed:[0-9a-f]{64}$")
 VKEY_HASH_RE = re.compile(r"^0x[0-9a-f]{64}$")
 
 
