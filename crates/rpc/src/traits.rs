@@ -13,7 +13,7 @@ use strata_asm_prover_types::{AsmProof, MohoProof, ProverStatus};
 use strata_asm_worker::AsmWorkerStatus;
 use strata_identifiers::Buf32;
 
-use crate::types::ExportEntryWithProof;
+use crate::types::{AdminSeqNoBlock, ExportEntryWithProof};
 
 /// Control-plane ASM RPCs: liveness and overall worker status.
 #[cfg_attr(not(feature = "client"), rpc(server, namespace = "strata_asm"))]
@@ -38,13 +38,18 @@ pub trait AsmControlApi {
 #[cfg_attr(not(feature = "client"), rpc(server, namespace = "strata_asm"))]
 #[cfg_attr(feature = "client", rpc(server, client, namespace = "strata_asm"))]
 pub trait AsmStateApi {
-    /// Return the authority's last consumed sequence number at the provided Bitcoin block hash.
+    /// Return the authority's last consumed sequence number at a Bitcoin block hash or
+    /// at this runner's latest processed Bitcoin block (the string `"latest"`).
     ///
     /// A signed action can consume its sequence number even if the action is subsequently rejected.
     /// Returns `None` when the state, admin section, or authority is absent. Unsupported section
     /// versions and malformed state are RPC errors.
     #[method(name = "getAdminSeqNo")]
-    async fn get_admin_seq_no(&self, block_hash: BlockHash, role: Role) -> RpcResult<Option<u64>>;
+    async fn get_admin_seq_no(
+        &self,
+        block_hash: AdminSeqNoBlock,
+        role: Role,
+    ) -> RpcResult<Option<u64>>;
 
     /// Return the assignment state for the provided Bitcoin block hash.
     #[method(name = "getAssignments")]

@@ -32,7 +32,7 @@ use strata_asm_prover_types::{AsmProof, L1Range, MohoProof, ProverStatus};
 use strata_asm_prover_worker::ProverWorkerHandle;
 use strata_asm_rpc::{
     traits::{AsmControlApiServer, AsmMohoApiServer, AsmProofApiServer, AsmStateApiServer},
-    types::ExportEntryWithProof,
+    types::{AdminSeqNoBlock, AdminSeqNoBlockTag, ExportEntryWithProof},
 };
 use strata_asm_worker::{AsmWorkerHandle, AsmWorkerStatus};
 use strata_btc_types::BlockHashExt;
@@ -178,8 +178,18 @@ impl AsmControlApiServer for AsmRpcServer {
 
 #[async_trait]
 impl AsmStateApiServer for AsmRpcServer {
-    async fn get_admin_seq_no(&self, block_hash: BlockHash, role: Role) -> RpcResult<Option<u64>> {
-        let Some(state) = self.get_anchor_state(block_hash).await? else {
+    async fn get_admin_seq_no(
+        &self,
+        block_hash: AdminSeqNoBlock,
+        role: Role,
+    ) -> RpcResult<Option<u64>> {
+        let state = match block_hash {
+            AdminSeqNoBlock::Hash(hash) => self.get_anchor_state(hash).await?,
+            AdminSeqNoBlock::Tag(AdminSeqNoBlockTag::Latest) => {
+                self.asm_worker.monitor().get_current().cur_state
+            }
+        };
+        let Some(state) = state else {
             return Ok(None);
         };
         let Some(section) = state.find_section(AdministrationSubprotocol::ID) else {
