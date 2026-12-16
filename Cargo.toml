@@ -7,6 +7,7 @@ members = [
   "crates/logs",
   "crates/manifest-types",
   "crates/params",
+  "crates/extensions/prover/rpc",
   "crates/extensions/prover/storage",
   "crates/extensions/prover/types",
   "crates/extensions/prover/worker",
@@ -91,6 +92,7 @@ strata-asm-proto-checkpoint = { path = "crates/subprotocols/checkpoint/subprotoc
 strata-asm-proto-checkpoint-msgs = { path = "crates/subprotocols/checkpoint/msgs" }
 strata-asm-proto-checkpoint-txs = { path = "crates/subprotocols/checkpoint/txs" }
 strata-asm-proto-txs-test-utils = { path = "crates/subprotocols/txs-test-utils" }
+strata-asm-prover-rpc = { path = "crates/extensions/prover/rpc" }
 strata-asm-prover-storage = { path = "crates/extensions/prover/storage" }
 strata-asm-prover-types = { path = "crates/extensions/prover/types" }
 strata-asm-prover-worker = { path = "crates/extensions/prover/worker" }

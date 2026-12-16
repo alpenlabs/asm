@@ -27,11 +27,12 @@ use strata_asm_proto_bridge::{AssignmentEntry, BridgeStateV1, DepositEntry};
 use strata_asm_proto_bridge_txs::BRIDGE_SUBPROTOCOL_ID;
 use strata_asm_proto_checkpoint::CheckpointState;
 use strata_asm_proto_checkpoint_txs::CHECKPOINT_SUBPROTOCOL_ID;
+use strata_asm_prover_rpc::AsmProofApiServer;
 use strata_asm_prover_storage::{ProofDb, SledProofDb};
 use strata_asm_prover_types::{AsmProof, L1Range, MohoProof, ProverStatus};
 use strata_asm_prover_worker::ProverWorkerHandle;
 use strata_asm_rpc::{
-    traits::{AsmControlApiServer, AsmMohoApiServer, AsmProofApiServer, AsmStateApiServer},
+    traits::{AsmControlApiServer, AsmMohoApiServer, AsmStateApiServer},
     types::{AdminSeqNoBlock, AdminSeqNoBlockTag, ExportEntryWithProof},
 };
 use strata_asm_worker::{AsmWorkerHandle, AsmWorkerStatus};

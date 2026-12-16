@@ -26,8 +26,8 @@
 
 use async_trait::async_trait;
 use jsonrpsee::http_client::HttpClient;
+use strata_asm_prover_rpc::AsmProofApiClient;
 use strata_asm_prover_types::{ProofId, ProverStatus};
-use strata_asm_rpc::traits::AsmProofApiClient;
 use strata_btc_types::L1BlockIdBitcoinExt;
 use strata_identifiers::L1BlockCommitment;
 use tracing::{debug, info, warn};

@@ -22,6 +22,7 @@ strata-asm-proto-bridge.workspace = true
 strata-asm-proto-bridge-txs.workspace = true
 strata-asm-proto-checkpoint.workspace = true
 strata-asm-proto-checkpoint-txs.workspace = true
+strata-asm-prover-rpc.workspace = true
 strata-asm-prover-storage.workspace = true
 strata-asm-prover-types.workspace = true
 strata-asm-prover-worker.workspace = true

@@ -43,8 +43,10 @@ Under [`crates/subprotocols`](../crates/subprotocols). See
 - [`crates/extensions/prover/worker`](../crates/extensions/prover/worker),
   [`storage`](../crates/extensions/prover/storage), and
   [`types`](../crates/extensions/prover/types): runs ASM and Moho proofs and stores them.
+  [`rpc`](../crates/extensions/prover/rpc) (`strata-asm-prover-rpc`) holds the proof
+  JSON-RPC trait.
 - [`crates/rpc`](../crates/rpc) (`strata-asm-rpc`): the `strata_asm` JSON-RPC traits and
-  types.
+  types for status, state, and Moho queries.
 
 ## Proofs
 
