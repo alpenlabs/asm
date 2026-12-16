@@ -9,10 +9,9 @@ use strata_asm_checkpoint_types::CheckpointTip;
 use strata_asm_common::{AnchorState, AsmManifest};
 use strata_asm_params::AsmParams;
 use strata_asm_proto_bridge::{AssignmentEntry, DepositEntry};
-use strata_asm_worker::AsmWorkerStatus;
 use strata_identifiers::Buf32;
 
-use crate::types::{AdminSeqNoBlock, ExportEntryWithProof};
+use crate::types::{AdminSeqNoBlock, AsmStatus, ExportEntryWithProof};
 
 /// Control-plane ASM RPCs: liveness and overall worker status.
 #[cfg_attr(not(feature = "client"), rpc(server, namespace = "strata_asm"))]
@@ -26,7 +25,7 @@ pub trait AsmControlApi {
 
     /// Return the current ASM worker status.
     #[method(name = "getStatus")]
-    async fn get_status(&self) -> RpcResult<AsmWorkerStatus>;
+    async fn get_status(&self) -> RpcResult<AsmStatus>;
 
     /// Return the static ASM parameters this instance was launched with.
     #[method(name = "getParams")]

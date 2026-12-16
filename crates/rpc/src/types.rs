@@ -2,7 +2,8 @@
 
 use bitcoin::BlockHash;
 use serde::{Deserialize, Serialize};
-use strata_identifiers::Buf32;
+use strata_asm_common::AnchorState;
+use strata_identifiers::{Buf32, L1BlockCommitment};
 use strata_merkle::MerkleProof;
 
 /// Selects the ASM snapshot used for an admin sequence-number lookup.
@@ -23,6 +24,20 @@ pub enum AdminSeqNoBlockTag {
     Latest,
 }
 
+/// ASM worker status returned by `getStatus`.
+///
+/// This has the same fields and JSON shape as the worker's own status type. It is defined
+/// here so that RPC clients do not depend on the worker crate.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AsmStatus {
+    /// Whether the worker has loaded its state.
+    pub is_initialized: bool,
+    /// Last block the worker processed.
+    pub cur_block: Option<L1BlockCommitment>,
+    /// Anchor state after `cur_block`.
+    pub cur_state: Option<AnchorState>,
+}
+
 /// An export leaf hash and its inclusion proof against the requested block's MMR.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportEntryWithProof {
@@ -35,6 +50,8 @@ pub struct ExportEntryWithProof {
 #[cfg(test)]
 mod tests {
     use serde_json::{from_value, json, to_value};
+    use strata_asm_worker::AsmWorkerStatus;
+    use strata_identifiers::L1BlockId;
 
     use super::*;
 
@@ -68,6 +85,25 @@ mod tests {
         ] {
             assert!(from_value::<AdminSeqNoBlock>(value).is_err());
         }
+    }
+
+    #[test]
+    fn asm_status_json_matches_worker_status() {
+        let cur_block = L1BlockCommitment::new(7, L1BlockId::from(Buf32::from([0x11; 32])));
+        let status = AsmStatus {
+            is_initialized: true,
+            cur_block: Some(cur_block),
+            cur_state: None,
+        };
+        let worker_status = AsmWorkerStatus {
+            is_initialized: true,
+            cur_block: Some(cur_block),
+            cur_state: None,
+        };
+        assert_eq!(
+            to_value(&status).unwrap(),
+            to_value(&worker_status).unwrap()
+        );
     }
 
     #[test]
