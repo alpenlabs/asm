@@ -14,7 +14,7 @@ use crate::{
     group_txs_by_subprotocol,
     manager::SubprotoManager,
     stage::{FinishStage, LoaderStage, ProcessStage},
-    types::AsmStfOutput,
+    types::{AsmBlockInput, AsmStfBatchOutput, AsmStfOutput},
 };
 
 /// Computes the next AnchorState by applying the Anchor State Machine (ASM) state transition
@@ -107,4 +107,51 @@ pub fn compute_asm_transition<S: AsmSpec>(
     };
     let output = AsmStfOutput { state, manifest };
     Ok(output)
+}
+
+/// Applies [`compute_asm_transition`] to each block in `blocks` in order, feeding
+/// each block's post-state into the next.
+///
+/// The result matches calling [`compute_asm_transition`] once per block. A block
+/// that does not extend the one before it fails the header continuity check.
+///
+/// # Errors
+///
+/// Returns [`AsmError::EmptyBatch`] if `blocks` is empty, and otherwise the first
+/// error any block's transition returns.
+pub fn compute_asm_batch_transition<S: AsmSpec>(
+    spec: &S,
+    pre_state: &AnchorState,
+    blocks: &[AsmBlockInput<'_>],
+) -> AsmResult<AsmStfBatchOutput> {
+    let (first, rest) = blocks.split_first().ok_or(AsmError::EmptyBatch)?;
+    let mut manifests = Vec::with_capacity(blocks.len());
+
+    let AsmStfOutput {
+        mut state,
+        manifest,
+    } = apply_block(spec, pre_state, first)?;
+    manifests.push(manifest);
+
+    for input in rest {
+        let output = apply_block(spec, &state, input)?;
+        state = output.state;
+        manifests.push(output.manifest);
+    }
+
+    Ok(AsmStfBatchOutput::new(state, manifests))
+}
+
+fn apply_block<S: AsmSpec>(
+    spec: &S,
+    pre_state: &AnchorState,
+    input: &AsmBlockInput<'_>,
+) -> AsmResult<AsmStfOutput> {
+    compute_asm_transition(
+        spec,
+        pre_state,
+        input.block,
+        input.aux_data,
+        input.coinbase_inclusion_proof,
+    )
 }
