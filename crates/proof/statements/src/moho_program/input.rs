@@ -1,11 +1,13 @@
 //! Input types for the ASM STF Moho program.
 //!
-//! This module defines [`AsmStepInput`], the per-step input consumed by the
-//! [`MohoProgram`](moho_runtime_interface::MohoProgram) implementation.
+//! This module defines [`AsmStepInput`], the per-step input consumed by the single-block
+//! [`MohoProgram`](moho_runtime_interface::MohoProgram) implementation, and [`AsmStepBatch`],
+//! the per-step input of the batched one.
 use bitcoin::{hashes::Hash, Block};
 use moho_types::StateReference;
 use ssz_derive::{Decode, Encode};
 use strata_asm_common::AuxData;
+use strata_asm_stf::AsmBlockInput;
 use strata_btc_verification::{compute_block_hash, TxidInclusionProof};
 
 /// Private input for a single ASM STF step.
@@ -67,6 +69,60 @@ impl AsmStepInput {
     /// Returns the optional coinbase inclusion proof.
     pub fn coinbase_inclusion_proof(&self) -> Option<&TxidInclusionProof> {
         self.coinbase_inclusion_proof.as_ref()
+    }
+
+    /// Borrows this input in the form the STF takes.
+    pub fn as_block_input(&self) -> AsmBlockInput<'_> {
+        AsmBlockInput {
+            block: &self.block,
+            aux_data: &self.aux_data,
+            coinbase_inclusion_proof: self.coinbase_inclusion_proof.as_ref(),
+        }
+    }
+}
+
+/// Private input for one batched ASM STF step: consecutive L1 blocks, oldest first.
+///
+/// Nothing here checks that the batch is non-empty or that its blocks are consecutive.
+/// The STF rejects both, so a decoded batch needs no checks of its own.
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub struct AsmStepBatch {
+    steps: Vec<AsmStepInput>,
+}
+
+impl AsmStepBatch {
+    /// Creates a batch from per-block inputs, oldest first.
+    pub fn new(steps: Vec<AsmStepInput>) -> Self {
+        Self { steps }
+    }
+
+    /// Returns the per-block inputs, oldest first.
+    pub fn steps(&self) -> &[AsmStepInput] {
+        &self.steps
+    }
+
+    /// Computes the state reference of the last block.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the batch is empty.
+    pub fn compute_ref(&self) -> StateReference {
+        self.steps
+            .last()
+            .expect("batch has a last block")
+            .compute_ref()
+    }
+
+    /// Computes the parent reference of the first block.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the batch is empty.
+    pub fn compute_prev_ref(&self) -> StateReference {
+        self.steps
+            .first()
+            .expect("batch has a first block")
+            .compute_prev_ref()
     }
 }
 #[expect(unreachable_pub, reason = "used by ssz_derive field adapters")]
