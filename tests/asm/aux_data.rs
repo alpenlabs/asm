@@ -17,7 +17,7 @@ use ssz::Encode;
 use strata_asm_common::{AsmError, AuxData, AuxError, VerifiableManifestHash};
 use strata_asm_manifest_types::AsmManifestHash;
 use strata_asm_proof_impl::{
-    moho_program::input::AsmStepInput, program::AsmStfProofProgram, test_utils::create_moho_state,
+    moho_program::single::AsmStepInput, program::AsmStfProofProgram, test_utils::create_moho_state,
 };
 use strata_asm_spec::StrataAsmSpec;
 use strata_asm_stf::compute_asm_transition;

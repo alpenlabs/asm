@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use moho_types::{ExportState, MohoState};
 use strata_asm_common::{AnchorState, AsmLogEntry};
 use strata_asm_logs::NewExportEntry;
-use strata_asm_proof_impl::moho_program::program::{
+use strata_asm_proof_impl::moho_program::{
     advance_export_state_with_logs, compute_anchor_state_commitment,
     extract_next_predicate_from_logs,
 };

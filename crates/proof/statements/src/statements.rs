@@ -6,7 +6,7 @@ use ssz::{Decode, Encode};
 use strata_asm_common::AsmSpec;
 use zkaleido::ZkVmEnv;
 
-use crate::moho_program::program::{AsmStfBatchProgram, AsmStfProgram};
+use crate::moho_program::{batch::AsmStfBatchProgram, single::AsmStfProgram};
 
 /// Processes the ASM state transition function inside the ZKVM guest.
 ///
@@ -25,7 +25,7 @@ pub fn process_asm_stf<S: AsmSpec>(zkvm: &impl ZkVmEnv, spec: &S) {
 /// Processes the batched ASM state transition function inside the ZKVM guest.
 ///
 /// Same as [`process_asm_stf`], but the runtime input carries an
-/// [`AsmStepBatch`](crate::moho_program::input::AsmStepBatch) and one proof covers every block
+/// [`AsmStepBatch`](crate::moho_program::batch::AsmStepBatch) and one proof covers every block
 /// in it. The same note on `spec` applies.
 pub fn process_asm_stf_batch<S: AsmSpec>(zkvm: &impl ZkVmEnv, spec: &S) {
     process_step::<AsmStfBatchProgram<S>>(zkvm, spec);

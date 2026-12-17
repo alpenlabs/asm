@@ -8,7 +8,7 @@ use moho_recursive_proof::{MohoRecursiveInput, MohoRecursiveOutput};
 use moho_runtime_impl::RuntimeInput;
 use moho_types::{MohoState, RecursiveMohoProof, StepMohoAttestation, StepMohoProof};
 use ssz::{Decode, Encode};
-use strata_asm_proof_impl::moho_program::input::AsmStepInput;
+use strata_asm_proof_impl::moho_program::single::AsmStepInput;
 use strata_asm_prover_types::{L1Range, ProofId};
 use strata_btc_types::BlockHashExt;
 use strata_btc_verification::TxidInclusionProof;

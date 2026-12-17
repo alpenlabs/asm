@@ -1,115 +1,63 @@
-//! [`MohoProgram`] implementation for the ASM STF.
+//! Batched ASM STF program for the Moho runtime.
 //!
-//! This module contains the [`AsmStfProgram`] and [`AsmStfBatchProgram`] types that implement
-//! [`MohoProgram`], wiring the ASM state transition function into the Moho runtime. They handle
-//! state commitment via SSZ tree hashing, transition execution, and extraction of
-//! post-transition artifacts such as predicate updates and export state entries.
+//! [`AsmStfBatchProgram`] proves a run of consecutive L1 blocks per step, reading an
+//! [`AsmStepBatch`].
 use std::marker::PhantomData;
 
 use moho_runtime_interface::MohoProgram;
-use moho_types::{ExportContainer, ExportState, InnerStateCommitment, StateReference};
-use strata_asm_common::{AnchorState, AsmLogEntry, AsmManifest, AsmSpec};
-use strata_asm_logs::{ExportExtraDataUpdate, NewExportEntry};
-use strata_asm_stf::{
-    compute_asm_batch_transition, compute_asm_transition, AsmStfBatchOutput, AsmStfOutput,
-};
+use moho_types::{ExportState, InnerStateCommitment, StateReference};
+use ssz_derive::{Decode, Encode};
+use strata_asm_common::{AnchorState, AsmManifest, AsmSpec};
+use strata_asm_stf::{compute_asm_batch_transition, AsmStfBatchOutput};
 use strata_predicate::PredicateKey;
-use tree_hash::{Sha256Hasher, TreeHash};
 
-use crate::moho_program::input::{AsmStepBatch, AsmStepInput};
+use super::{
+    advance_export_state_with_logs, compute_anchor_state_commitment,
+    extract_next_predicate_from_logs, single::AsmStepInput,
+};
 
-/// Computes the commitment for the shared anchor representation.
-pub fn compute_anchor_state_commitment(state: &AnchorState) -> InnerStateCommitment {
-    InnerStateCommitment::new(state.tree_hash_root::<Sha256Hasher>().0)
-}
-
-pub use strata_asm_logs::extract_next_predicate_from_logs;
-
-/// Applies each export-related log in `logs` to `prev`, returning the updated
-/// export state.
+/// Private input for one batched ASM STF step: consecutive L1 blocks, oldest first.
 ///
-/// [`NewExportEntry`] appends to the target container's MMR, while
-/// [`ExportExtraDataUpdate`] overwrites the target container's `extra_data`.
-/// Both create the container on first reference.
-pub fn advance_export_state_with_logs(prev: ExportState, logs: &[AsmLogEntry]) -> ExportState {
-    let mut containers = prev.containers().to_vec();
-    for log in logs {
-        if let Ok(export) = log.try_into_log::<NewExportEntry>() {
-            container_mut(&mut containers, export.container_id())
-                .add_entry(*export.entry_data())
-                .expect("failed to add entry");
-        } else if let Ok(update) = log.try_into_log::<ExportExtraDataUpdate>() {
-            container_mut(&mut containers, update.container_id())
-                .update_extra_data(*update.extra_data());
-        }
-    }
-    ExportState::new(containers).expect("export containers stay unique and within capacity")
+/// Nothing here checks that the batch is non-empty or that its blocks are consecutive.
+/// The STF rejects both, so a decoded batch needs no checks of its own.
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub struct AsmStepBatch {
+    steps: Vec<AsmStepInput>,
 }
 
-/// Returns a mutable reference to the container with `container_id`, creating
-/// and appending an empty one if it does not already exist.
-fn container_mut(containers: &mut Vec<ExportContainer>, container_id: u8) -> &mut ExportContainer {
-    if let Some(pos) = containers
-        .iter()
-        .position(|c| c.container_id() == container_id)
-    {
-        &mut containers[pos]
-    } else {
-        containers.push(ExportContainer::new(container_id));
-        containers.last_mut().expect("just pushed a container")
-    }
-}
-
-/// The ASM STF program adapted for the Moho runtime.
-///
-/// Implements [`MohoProgram`] to define how L1 Bitcoin blocks drive ASM state transitions
-/// within the recursive proof system. Each step validates a block, executes the ASM STF,
-/// and produces updated state, predicate keys, and export entries.
-#[derive(Debug)]
-pub struct AsmStfProgram<S>(PhantomData<S>);
-
-impl<S: AsmSpec> MohoProgram for AsmStfProgram<S> {
-    type State = AnchorState;
-
-    type StepInput = AsmStepInput;
-
-    type Spec = S;
-
-    type StepOutput = AsmStfOutput;
-
-    fn compute_input_reference(input: &AsmStepInput) -> StateReference {
-        input.compute_ref()
+impl AsmStepBatch {
+    /// Creates a batch from per-block inputs, oldest first.
+    pub fn new(steps: Vec<AsmStepInput>) -> Self {
+        Self { steps }
     }
 
-    fn extract_prev_reference(input: &Self::StepInput) -> StateReference {
-        input.compute_prev_ref()
+    /// Returns the per-block inputs, oldest first.
+    pub fn steps(&self) -> &[AsmStepInput] {
+        &self.steps
     }
 
-    fn compute_state_commitment(state: &AnchorState) -> InnerStateCommitment {
-        compute_anchor_state_commitment(state)
+    /// Computes the state reference of the last block.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the batch is empty.
+    pub fn compute_ref(&self) -> StateReference {
+        self.steps
+            .last()
+            .expect("batch has a last block")
+            .compute_ref()
     }
 
-    fn process_transition(pre_state: &AnchorState, spec: &S, input: &AsmStepInput) -> AsmStfOutput {
-        compute_asm_transition(
-            spec,
-            pre_state,
-            input.block(),
-            input.aux_data(),
-            input.coinbase_inclusion_proof(),
-        )
-        .unwrap_or_else(|e| panic!("asm: compute transition failed: {e}"))
-    }
-
-    fn extract_post_state(output: &Self::StepOutput) -> &Self::State {
-        &output.state
-    }
-
-    fn extract_next_predicate(output: &Self::StepOutput) -> Option<PredicateKey> {
-        extract_next_predicate_from_logs(&output.manifest.logs)
-    }
-
-    fn compute_next_export_state(prev: ExportState, output: &Self::StepOutput) -> ExportState {
-        advance_export_state_with_logs(prev, &output.manifest.logs)
+    /// Computes the parent reference of the first block.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the batch is empty.
+    pub fn compute_prev_ref(&self) -> StateReference {
+        self.steps
+            .first()
+            .expect("batch has a first block")
+            .compute_prev_ref()
     }
 }
 
@@ -215,7 +163,7 @@ mod tests {
     use strata_test_utils_btc::BtcMainnetSegment;
 
     use super::*;
-    use crate::test_utils::create_moho_state;
+    use crate::{moho_program::single::AsmStfProgram, test_utils::create_moho_state};
 
     /// Height of the block the anchor state sits at. The fixtures after it are consecutive
     /// and share its difficulty epoch, so they extend the anchor without a retarget.
