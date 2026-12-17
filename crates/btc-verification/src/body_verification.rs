@@ -25,13 +25,13 @@
 //! them.
 
 use bitcoin::{
-    Block, Transaction, TxMerkleNode, WitnessCommitment, WitnessMerkleNode, consensus::Encodable,
-    hashes::Hash, io::Write,
+    Block, Transaction, TxMerkleNode, WitnessCommitment, WitnessMerkleNode, Wtxid,
+    consensus::Encodable, hashes::Hash, io::Write,
 };
 use strata_identifiers::Buf32;
 
 use crate::{
-    compute_txid, compute_wtxid,
+    BlockWithWtxids, compute_txid, compute_wtxid,
     errors::L1BodyError,
     inclusion_proof::TxidInclusionProof,
     utils_btc::{Sha256dWriter, calculate_root},
@@ -71,6 +71,27 @@ pub fn check_block_integrity(
     block: &Block,
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> Result<Buf32, L1BodyError> {
+    check_integrity(block, None, coinbase_inclusion_proof)
+}
+
+/// Same as [`check_block_integrity`], but uses the wtxids that `block` already carries.
+pub fn check_block_integrity_with_wtxids(
+    block: &BlockWithWtxids,
+    coinbase_inclusion_proof: Option<&TxidInclusionProof>,
+) -> Result<Buf32, L1BodyError> {
+    check_integrity(
+        block.block(),
+        Some(block.wtxids()),
+        coinbase_inclusion_proof,
+    )
+}
+
+/// `wtxids`, if given, must hold the wtxid of each transaction in `block`, in block order.
+fn check_integrity(
+    block: &Block,
+    wtxids: Option<&[Wtxid]>,
+    coinbase_inclusion_proof: Option<&TxidInclusionProof>,
+) -> Result<Buf32, L1BodyError> {
     let Block { header, txdata } = block;
     if txdata.is_empty() {
         return Err(L1BodyError::EmptyBlock);
@@ -95,7 +116,7 @@ pub fn check_block_integrity(
         }
 
         // Compute the witness root once and reuse it for both the commitment check and return.
-        let witness_root = compute_witness_root(txdata)?;
+        let witness_root = compute_witness_root(txdata, wtxids)?;
 
         // Verify the witness commitment using the computed witness root.
         let mut writer = Sha256dWriter::new();
@@ -211,13 +232,15 @@ pub(crate) fn compute_merkle_root(block: &Block) -> Result<TxMerkleNode, L1BodyE
 /// rejected. See [`calculate_root_no_dups`].
 pub(crate) fn compute_witness_root(
     transactions: &[Transaction],
+    wtxids: Option<&[Wtxid]>,
 ) -> Result<WitnessMerkleNode, L1BodyError> {
     let hashes = transactions.iter().enumerate().map(|(i, t)| {
         if i == 0 {
             // Replace the first hash with zeroes.
             Buf32::zero()
         } else {
-            Buf32::from(compute_wtxid(t).to_byte_array())
+            let wtxid = wtxids.map_or_else(|| compute_wtxid(t), |w| w[i]);
+            Buf32::from(wtxid.to_byte_array())
         }
     });
     calculate_root_no_dups(hashes).map(|root| WitnessMerkleNode::from_byte_array(root.0))

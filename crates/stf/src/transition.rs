@@ -8,7 +8,10 @@ use strata_asm_common::{
     AnchorState, AsmError, AsmManifest, AsmResult, AsmSpec, AuxData, ChainViewState,
     VerifiedAuxData,
 };
-use strata_btc_verification::{TxidInclusionProof, check_block_integrity};
+use strata_btc_verification::{
+    BlockWithWtxids, TxidInclusionProof, check_block_integrity, check_block_integrity_with_wtxids,
+};
+use strata_identifiers::Buf32;
 
 use crate::{
     group_txs_by_subprotocol,
@@ -31,12 +34,35 @@ pub fn compute_asm_transition<S: AsmSpec>(
     aux_data: &AuxData,
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> AsmResult<AsmStfOutput> {
+    let wtxids_root = check_block_integrity(block, coinbase_inclusion_proof)?;
+    apply_checked_block(spec, pre_state, block, wtxids_root, aux_data)
+}
+
+/// Same as [`compute_asm_transition`], but uses the wtxids that `block` already carries.
+pub fn compute_asm_transition_with_wtxids<S: AsmSpec>(
+    spec: &S,
+    pre_state: &AnchorState,
+    block: &BlockWithWtxids,
+    aux_data: &AuxData,
+    coinbase_inclusion_proof: Option<&TxidInclusionProof>,
+) -> AsmResult<AsmStfOutput> {
+    let wtxids_root = check_block_integrity_with_wtxids(block, coinbase_inclusion_proof)?;
+    apply_checked_block(spec, pre_state, block.block(), wtxids_root, aux_data)
+}
+
+/// Runs the transition for a block whose body already passed the integrity check, which returned
+/// `wtxids_root`: the witness txids root (segwit) or txids root (legacy).
+fn apply_checked_block<S: AsmSpec>(
+    spec: &S,
+    pre_state: &AnchorState,
+    block: &Block,
+    wtxids_root: Buf32,
+    aux_data: &AuxData,
+) -> AsmResult<AsmStfOutput> {
     // 0. Prepare compatible working state before loading subprotocols, preserving the parent.
     let pre_state = spec.prepare(pre_state);
 
-    // 1. Validate that the block body merkle is consistent with the header.
-    // Returns the witness txids root (segwit) or txids root (legacy) for use below.
-    let wtxids_root = check_block_integrity(block, coinbase_inclusion_proof)?;
+    // 1. The caller has already checked the block body against the header.
 
     // 2. Validate and update PoW header continuity for the new block.
     // This ensures the block header follows proper Bitcoin consensus rules and chain continuity.

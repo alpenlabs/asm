@@ -11,7 +11,7 @@ use moho_runtime_interface::MohoProgram;
 use moho_types::{ExportContainer, ExportState, InnerStateCommitment, StateReference};
 use strata_asm_common::{AnchorState, AsmLogEntry, AsmSpec};
 use strata_asm_logs::{ExportExtraDataUpdate, NewExportEntry};
-use strata_asm_stf::{compute_asm_transition, AsmStfOutput};
+use strata_asm_stf::{compute_asm_transition_with_wtxids, AsmStfOutput};
 use strata_predicate::PredicateKey;
 use tree_hash::{Sha256Hasher, TreeHash};
 
@@ -89,10 +89,10 @@ impl<S: AsmSpec> MohoProgram for AsmStfProgram<S> {
     }
 
     fn process_transition(pre_state: &AnchorState, spec: &S, input: &AsmStepInput) -> AsmStfOutput {
-        compute_asm_transition(
+        compute_asm_transition_with_wtxids(
             spec,
             pre_state,
-            input.block(),
+            input.block_with_wtxids(),
             input.aux_data(),
             input.coinbase_inclusion_proof(),
         )
