@@ -149,14 +149,13 @@ Check again when the SP1 patches, the guest lockfile, or the baked-in params cha
 
 ### Memory limits
 
-A transition that needs more memory than the guest has cannot be proven, even if it runs fine natively. These are the limits in SP1 6.10.0:
+A transition that needs more memory than the guest has cannot be proven, even if it runs fine natively. The guest uses `sp1-zkvm`'s `bump` allocator, which never frees, so what counts is everything the guest allocates over the run. These are the limits in SP1 6.10.0:
 
 | Limit | Value | Where it is set |
 | --- | --- | --- |
-| Guest address space | 2^37 bytes (128 GiB) | `SP1_ZKVM_MAX_MEMORY` default in `sp1-zkvm`'s `build.rs` |
-| Input region, part of that space | 2^34 bytes (16 GiB) | `SP1_ZKVM_INPUT_REGION_SIZE` default in `sp1-zkvm`'s `build.rs` |
+| Guest heap | 2^48 bytes | `MAXIMUM_MEMORY_SIZE` in `sp1-primitives`'s `consts.rs` |
 | Executor process memory | 24 GiB | `DEFAULT_MEMORY_LIMIT` in `sp1-core-executor`'s `opts.rs` |
 
-The guest panics with `Input region overflowed` or `Memory limit exceeded` when it passes the first two. We set none of the three ourselves, so the defaults apply.
+The guest panics with `Memory limit exceeded` when it passes the first. We set neither ourselves, so the defaults apply.
 
 A Bitcoin block is a few megabytes, far below these limits. The aux data can be larger, since it holds whole previous transactions, and it has no size bound of its own. What can bring the limits closer is state that grows without bound, or code that allocates in proportion to something an attacker controls. Treat a change that does either as a change to what can be proven, and check the limits again when the SP1 version changes.
