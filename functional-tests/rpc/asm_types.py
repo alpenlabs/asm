@@ -14,13 +14,13 @@ class L1BlockCommitment:
 
 
 @dataclass
-class AsmWorkerStatus:
+class AsmStatus:
     is_initialized: bool
     cur_block: L1BlockCommitment | None
     cur_state: dict | None
 
     @classmethod
-    def from_dict(cls, data: dict) -> AsmWorkerStatus:
+    def from_dict(cls, data: dict) -> AsmStatus:
         cur_block = None
         if data.get("cur_block") is not None:
             cur_block = L1BlockCommitment.from_dict(data["cur_block"])

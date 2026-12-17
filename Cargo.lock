@@ -8552,6 +8552,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "strata-asm-prover-rpc"
+version = "0.6.0"
+dependencies = [
+ "bitcoin",
+ "jsonrpsee",
+ "strata-asm-prover-types",
+]
+
+[[package]]
 name = "strata-asm-prover-storage"
 version = "0.6.0"
 dependencies = [
@@ -8599,9 +8608,9 @@ dependencies = [
  "strata-asm-proof-impl",
  "strata-asm-proto-admin",
  "strata-asm-proto-admin-txs",
+ "strata-asm-prover-rpc",
  "strata-asm-prover-storage",
  "strata-asm-prover-types",
- "strata-asm-rpc",
  "strata-asm-spec",
  "strata-asm-worker",
  "strata-btc-types",
@@ -8637,7 +8646,6 @@ dependencies = [
  "strata-asm-common",
  "strata-asm-params",
  "strata-asm-proto-bridge",
- "strata-asm-prover-types",
  "strata-asm-worker",
  "strata-identifiers",
  "strata-merkle",
@@ -8673,6 +8681,7 @@ dependencies = [
  "strata-asm-proto-bridge-txs",
  "strata-asm-proto-checkpoint",
  "strata-asm-proto-checkpoint-txs",
+ "strata-asm-prover-rpc",
  "strata-asm-prover-storage",
  "strata-asm-prover-types",
  "strata-asm-prover-worker",

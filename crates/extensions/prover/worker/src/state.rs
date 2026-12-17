@@ -65,7 +65,7 @@ pub struct ProverServiceState<C, H> {
 #[derive(Debug)]
 pub(crate) struct Peer {
     /// RPC client for the peer asm-runner, used through the
-    /// `AsmProofApiClient` trait `strata-asm-rpc` generates.
+    /// `AsmProofApiClient` trait `strata-asm-prover-rpc` generates.
     pub(crate) client: HttpClient,
 
     /// What the follower has seen of this peer so far.

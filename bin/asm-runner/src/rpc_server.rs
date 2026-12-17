@@ -27,12 +27,13 @@ use strata_asm_proto_bridge::{AssignmentEntry, BridgeStateV1, DepositEntry};
 use strata_asm_proto_bridge_txs::BRIDGE_SUBPROTOCOL_ID;
 use strata_asm_proto_checkpoint::CheckpointState;
 use strata_asm_proto_checkpoint_txs::CHECKPOINT_SUBPROTOCOL_ID;
+use strata_asm_prover_rpc::AsmProofApiServer;
 use strata_asm_prover_storage::{ProofDb, SledProofDb};
 use strata_asm_prover_types::{AsmProof, L1Range, MohoProof, ProverStatus};
 use strata_asm_prover_worker::ProverWorkerHandle;
 use strata_asm_rpc::{
-    traits::{AsmControlApiServer, AsmMohoApiServer, AsmProofApiServer, AsmStateApiServer},
-    types::{AdminSeqNoBlock, AdminSeqNoBlockTag, ExportEntryWithProof},
+    traits::{AsmControlApiServer, AsmMohoApiServer, AsmStateApiServer},
+    types::{AdminSeqNoBlock, AdminSeqNoBlockTag, AsmStatus, ExportEntryWithProof},
 };
 use strata_asm_worker::{AsmWorkerHandle, AsmWorkerStatus};
 use strata_btc_types::BlockHashExt;
@@ -167,8 +168,17 @@ impl AsmControlApiServer for AsmRpcServer {
         Ok(self.start_time.elapsed().as_secs())
     }
 
-    async fn get_status(&self) -> RpcResult<AsmWorkerStatus> {
-        Ok(self.asm_worker.monitor().get_current())
+    async fn get_status(&self) -> RpcResult<AsmStatus> {
+        let AsmWorkerStatus {
+            is_initialized,
+            cur_block,
+            cur_state,
+        } = self.asm_worker.monitor().get_current();
+        Ok(AsmStatus {
+            is_initialized,
+            cur_block,
+            cur_state,
+        })
     }
 
     async fn get_params(&self) -> RpcResult<AsmParams> {

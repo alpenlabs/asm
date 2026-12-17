@@ -15,9 +15,9 @@ strata-asm-moho-storage.workspace = true
 strata-asm-proof-impl.workspace = true
 strata-asm-proto-admin.workspace = true
 strata-asm-proto-admin-txs.workspace = true
+strata-asm-prover-rpc = { workspace = true, features = ["client"] }
 strata-asm-prover-storage.workspace = true
 strata-asm-prover-types.workspace = true
-strata-asm-rpc = { workspace = true, features = ["client"] }
 strata-asm-worker.workspace = true
 strata-btc-types.workspace = true
 strata-btc-verification.workspace = true

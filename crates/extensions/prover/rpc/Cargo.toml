@@ -1,0 +1,17 @@
+[package]
+edition = "2024"
+name = "strata-asm-prover-rpc"
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+strata-asm-prover-types.workspace = true
+
+bitcoin.workspace = true
+jsonrpsee = { workspace = true, features = ["server", "macros"] }
+
+[features]
+default = []
+client = ["jsonrpsee/client"]

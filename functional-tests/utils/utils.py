@@ -3,7 +3,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from rpc.asm_types import AsmWorkerStatus
+from rpc.asm_types import AsmStatus
 
 
 def wait_until(
@@ -134,7 +134,7 @@ def wait_until_asm_reaches_height(asm_rpc, min_height: int, timeout: int = 180) 
 
     def check():
         try:
-            status = AsmWorkerStatus.from_dict(asm_rpc.strata_asm_getStatus())
+            status = AsmStatus.from_dict(asm_rpc.strata_asm_getStatus())
             if status.cur_block is None:
                 return False
             cur_height = status.cur_block.height

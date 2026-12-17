@@ -13,8 +13,6 @@ strata-asm-checkpoint-types.workspace = true
 strata-asm-common.workspace = true
 strata-asm-params.workspace = true
 strata-asm-proto-bridge.workspace = true
-strata-asm-prover-types.workspace = true
-strata-asm-worker.workspace = true
 strata-identifiers.workspace = true
 strata-merkle.workspace = true
 
@@ -24,6 +22,8 @@ moho-types = { workspace = true, features = ["serde"] }
 serde.workspace = true
 
 [dev-dependencies]
+strata-asm-worker.workspace = true
+
 serde_json.workspace = true
 
 [features]
