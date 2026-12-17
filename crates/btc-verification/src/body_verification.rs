@@ -201,17 +201,31 @@ fn calculate_root_no_dups<I>(hashes: I) -> Result<Buf32, L1BodyError>
 where
     I: ExactSizeIterator<Item = Buf32>,
 {
-    let mut leaves: Vec<Buf32> = hashes.collect();
+    let leaves: Vec<Buf32> = hashes.collect();
 
     // Take the root before sorting; the merkle root depends on the block's own ordering.
     let root = calculate_root(leaves.iter().copied()).ok_or(L1BodyError::EmptyBlock)?;
 
-    leaves.sort_unstable();
-    if leaves.windows(2).any(|w| w[0] == w[1]) {
+    // Sort small (prefix, index) pairs instead of the 32-byte leaves. Ties on the prefix fall back
+    // to the full leaf, so this is still a total order on leaf values and equal leaves end up
+    // adjacent.
+    let mut order: Vec<(u64, usize)> = leaves
+        .iter()
+        .enumerate()
+        .map(|(i, leaf)| (leaf_prefix(leaf), i))
+        .collect();
+    order.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| leaves[a.1].cmp(&leaves[b.1])));
+    if order.windows(2).any(|w| leaves[w[0].1] == leaves[w[1].1]) {
         return Err(L1BodyError::DuplicateTransaction);
     }
 
     Ok(root)
+}
+
+fn leaf_prefix(leaf: &Buf32) -> u64 {
+    let mut prefix = [0u8; 8];
+    prefix.copy_from_slice(&leaf.0[..8]);
+    u64::from_le_bytes(prefix)
 }
 
 /// Computes the transaction merkle root.
@@ -535,6 +549,24 @@ mod tests {
         );
 
         let err = check_block_integrity(&mutated, Some(&proof)).unwrap_err();
+        assert!(matches!(err, L1BodyError::DuplicateTransaction), "{err}");
+    }
+
+    /// Leaves that share the sort prefix but differ later are distinct, and a duplicate hidden
+    /// among them is still found.
+    #[test]
+    fn test_duplicate_check_with_shared_prefixes() {
+        let leaf = |last: u8| {
+            let mut bytes = [7u8; 32];
+            bytes[31] = last;
+            Buf32::from(bytes)
+        };
+
+        let distinct = [leaf(3), leaf(1), leaf(2), leaf(0)];
+        calculate_root_no_dups(distinct.into_iter()).expect("shared prefixes are not duplicates");
+
+        let repeated = [leaf(3), leaf(1), leaf(2), leaf(1), leaf(0)];
+        let err = calculate_root_no_dups(repeated.into_iter()).unwrap_err();
         assert!(matches!(err, L1BodyError::DuplicateTransaction), "{err}");
     }
 
