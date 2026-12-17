@@ -38,8 +38,10 @@ chain.
      `AsmRuntimeParams`, named after the spec (`spec_v2`), and takes the section as constructor
      arguments. The native catalog, the runner's proof host, and the guest each build it from
      that section. A network whose file has no section keeps the values already in state, so the
-     spec takes the section as an `Option`. Install the values into state in `prepare`, so no
-     later spec reads an earlier spec's section.
+     spec takes the section as an `Option`. Install the values into state in `prepare`, so a
+     later spec doesn't need the section. Spec 3 still reads `spec_v2`, because it can take over
+     from spec 0 or 1 and then installs the same values spec 2 would. Taking over from spec 2, it
+     installs nothing.
 2. **Register it in the native catalog.** Add a `CompiledSpec` variant in
    `crates/spec/src/host.rs`, and extend `CompiledSpec::resolve`, `construct_genesis_state`, and
    `register_execution`. Native callers (the runner and OL) get it through
