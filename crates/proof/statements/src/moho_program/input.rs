@@ -112,8 +112,7 @@ mod block_ssz {
         }
 
         pub fn from_ssz_bytes(bytes: &[u8]) -> Result<Block, DecodeError> {
-            let raw = Vec::<u8>::from_ssz_bytes(bytes)?;
-            deserialize(&raw).map_err(|err| DecodeError::BytesInvalid(err.to_string()))
+            deserialize(bytes).map_err(|err| DecodeError::BytesInvalid(err.to_string()))
         }
     }
 }
