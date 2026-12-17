@@ -772,6 +772,7 @@ dependencies = [
 name = "guest-sp1-asm"
 version = "0.1.0"
 dependencies = [
+ "sp1-zkvm",
  "ssz",
  "strata-asm-params",
  "strata-asm-proof-impl",

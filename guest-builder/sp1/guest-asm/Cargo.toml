@@ -6,6 +6,7 @@ version = "0.1.0"
 [workspace]
 
 [dependencies]
+sp1-zkvm = { version = "6.10.0", features = ["bump"] }
 ssz = { git = "https://github.com/alpenlabs/ssz-gen", tag = "v0.19.0" }
 strata-asm-params = { path = "../../../crates/params" }
 strata-asm-proof-impl = { path = "../../../crates/proof/statements" }
