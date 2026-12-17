@@ -43,7 +43,7 @@ To run with SP1 proof generation enabled:
 ASM_PROVER_BACKEND=sp1 SP1_PROOF_STRATEGY="" NETWORK_PRIVATE_KEY="" ./run_test.sh fn_asm_proof_test
 ```
 
-The local guest build compiles the newest spec. Spec 0 runs the guest from the v0.4.0 release instead. The prover envs download it, together with the release's `asm-predicate.txt`, and check both against the release's `SHA256SUMS`. `run_test.sh` derives the local guest's predicate when it builds it. Startup rejects a loaded artifact whose predicate differs from the one the test reads.
+The local guest build compiles the newest spec. Older specs run the guest of the release that shipped them instead: spec 0 from v0.4.0, spec 1 from v0.5.0-rc.2, and spec 2 from v0.6.2. The prover envs download each guest together with its predicate. For v0.4.0 and v0.5.0-rc.2 they check both against the release's `SHA256SUMS`. v0.6.2 has no `SHA256SUMS` and one guest per network, so the envs take the guest of the network whose params file `ASM_PARAMS_PATH` names. `dev` has none, so run `fn_asm_upgrade_v1_v2_test` on this backend with `ASM_PARAMS_PATH=crates/params/envs/staging.json`. `run_test.sh` derives the local guest's predicate when it builds it. Startup rejects a loaded artifact whose predicate differs from the one the test reads.
 
 The local guest bakes in the `spec_v2` section of the params file at `ASM_PARAMS_PATH`, which defaults to `crates/params/envs/dev.json` (see `env.bash`). A relative path is taken from the repo root. The envs write the same runtime part into the params they start the runner with, on both backends. See the [guest builder README](../guest-builder/sp1/README.md) for how the guest is built.
 

@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import flexitest
 
@@ -11,7 +12,7 @@ from factory.asm_rpc.config_cfg import (
     Sp1Artifact,
 )
 
-from .prover_env import SP1_GENERATED_DIR, ProverEnv
+from .prover_env import ASM_V2_RELEASE, ProverEnv, fetch_network_release_guest
 from .upgrade_env import (
     ASM_V1_SPEC_ID,
     UPGRADE_ADMIN_CONFIRMATION_DEPTH,
@@ -67,16 +68,33 @@ def _asm_v2_artifact() -> tuple[ArtifactSource, str]:
     predicate it must resolve to."""
     backend = os.environ.get("ASM_PROVER_BACKEND", "native")
     if backend == "sp1":
-        # The local guest build compiles the newest spec, which is spec 2. run_test.sh derives
-        # its predicate from that same build, so the startup predicate check only catches a
-        # mix-up between files, not a wrong guest.
-        return (
-            Sp1Artifact(elf_path=str(SP1_GENERATED_DIR / "asm.elf")),
-            (SP1_GENERATED_DIR / "asm-predicate.txt").read_text().strip(),
-        )
+        # The local guest build compiles a newer spec, so spec 2 comes from its release. That
+        # release has a guest per network, and each bakes in its network's spec_v2 section. The
+        # runner executes with the section of the file at ASM_PARAMS_PATH, so take the guest of
+        # the network that file is for.
+        elf, predicate = fetch_network_release_guest(ASM_V2_RELEASE, _params_network())
+        return Sp1Artifact(elf_path=str(elf)), predicate
     if backend == "native":
         return (
             NativeArtifact(signing_key=NATIVE_TEST_ASM_V2_SIGNING_KEY),
             NATIVE_TEST_ASM_V2_PREDICATE,
         )
     raise ValueError(f"Unknown ASM_PROVER_BACKEND: {backend!r} (expected: native|sp1)")
+
+
+# Networks with a released spec 2 guest. `dev` gets none.
+RELEASED_NETWORKS = ("staging", "testnet", "mainnet")
+
+
+def _params_network() -> str:
+    """Return the network of the params file at `ASM_PARAMS_PATH`, named like `staging.json`."""
+    path = os.environ.get("ASM_PARAMS_PATH")
+    if path is None:
+        raise RuntimeError("ASM_PARAMS_PATH is unset; source env.bash first")
+    network = Path(path).stem
+    if network not in RELEASED_NETWORKS:
+        raise RuntimeError(
+            f"spec 2 has no released guest for {network!r}. On the sp1 backend, set "
+            "ASM_PARAMS_PATH to crates/params/envs/staging.json."
+        )
+    return network
