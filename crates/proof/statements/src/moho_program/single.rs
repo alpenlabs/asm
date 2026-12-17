@@ -9,7 +9,7 @@ use moho_types::{ExportState, InnerStateCommitment, StateReference};
 use ssz_derive::{Decode, Encode};
 use strata_asm_common::{AnchorState, AsmSpec, AuxData};
 use strata_asm_stf::{compute_asm_transition, AsmBlockInput, AsmStfOutput};
-use strata_btc_verification::{compute_block_hash, TxidInclusionProof};
+use strata_btc_verification::{compute_block_hash, BlockWithWtxids, TxidInclusionProof};
 use strata_predicate::PredicateKey;
 
 use super::{
@@ -23,9 +23,8 @@ use super::{
 /// transition.
 #[derive(Clone, Debug, PartialEq, Encode, Decode)]
 pub struct AsmStepInput {
-    /// Consensus-encoded Bitcoin block bytes.
-    #[ssz(with = "block_ssz")]
-    block: Block,
+    /// The Bitcoin block and its wtxids, SSZ-encoded as the block's consensus bytes.
+    block: BlockWithWtxids,
     /// SSZ-encoded auxiliary data required to run the ASM STF.
     aux_data: AuxData,
     /// Optional txid inclusion proof for the coinbase transaction.
@@ -40,14 +39,14 @@ impl AsmStepInput {
         coinbase_inclusion_proof: Option<TxidInclusionProof>,
     ) -> Self {
         Self {
-            block,
+            block: block.into(),
             aux_data,
             coinbase_inclusion_proof,
         }
     }
 
-    /// Returns the block being processed
-    pub fn block(&self) -> &Block {
+    /// Returns the block being processed, with its wtxids.
+    pub fn block(&self) -> &BlockWithWtxids {
         &self.block
     }
 
@@ -84,54 +83,6 @@ impl AsmStepInput {
             block: &self.block,
             aux_data: &self.aux_data,
             coinbase_inclusion_proof: self.coinbase_inclusion_proof.as_ref(),
-        }
-    }
-}
-
-#[expect(unreachable_pub, reason = "used by ssz_derive field adapters")]
-mod block_ssz {
-    use bitcoin::{
-        consensus::{deserialize, serialize},
-        Block,
-    };
-
-    pub mod encode {
-        use ssz::Encode as SszEncode;
-
-        use super::{serialize, Block};
-
-        pub fn is_ssz_fixed_len() -> bool {
-            <Vec<u8> as SszEncode>::is_ssz_fixed_len()
-        }
-
-        pub fn ssz_fixed_len() -> usize {
-            <Vec<u8> as SszEncode>::ssz_fixed_len()
-        }
-
-        pub fn ssz_bytes_len(value: &Block) -> usize {
-            serialize(value).ssz_bytes_len()
-        }
-
-        pub fn ssz_append(value: &Block, buf: &mut Vec<u8>) {
-            serialize(value).ssz_append(buf);
-        }
-    }
-
-    pub mod decode {
-        use ssz::{Decode as SszDecode, DecodeError};
-
-        use super::{deserialize, Block};
-
-        pub fn is_ssz_fixed_len() -> bool {
-            <Vec<u8> as SszDecode>::is_ssz_fixed_len()
-        }
-
-        pub fn ssz_fixed_len() -> usize {
-            <Vec<u8> as SszDecode>::ssz_fixed_len()
-        }
-
-        pub fn from_ssz_bytes(bytes: &[u8]) -> Result<Block, DecodeError> {
-            deserialize(bytes).map_err(|err| DecodeError::BytesInvalid(err.to_string()))
         }
     }
 }

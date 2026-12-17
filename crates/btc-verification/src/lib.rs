@@ -13,6 +13,7 @@ mod ssz_generated {
     include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 }
 
+mod block;
 mod body_verification;
 mod errors;
 mod hash;
@@ -26,6 +27,7 @@ mod test_utils;
 mod timestamp_store;
 mod work;
 
+pub use block::BlockWithWtxids;
 pub use body_verification::check_block_integrity;
 pub use errors::{L1BodyError, L1VerificationError};
 pub use hash::{compute_block_hash, compute_txid, compute_wtxid};

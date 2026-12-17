@@ -2,13 +2,12 @@
 //! glues together block‐level validation, a set of pluggable subprotocols, and the global chain
 //! view into a single deterministic state transition.
 
-use bitcoin::Block;
 use ssz_types::VariableList;
 use strata_asm_common::{
     AnchorState, AsmError, AsmManifest, AsmResult, AsmSpec, AuxData, ChainViewState,
     VerifiedAuxData,
 };
-use strata_btc_verification::{TxidInclusionProof, check_block_integrity};
+use strata_btc_verification::{BlockWithWtxids, TxidInclusionProof, check_block_integrity};
 
 use crate::{
     group_txs_by_subprotocol,
@@ -27,7 +26,7 @@ use crate::{
 pub fn compute_asm_transition<S: AsmSpec>(
     spec: &S,
     pre_state: &AnchorState,
-    block: &Block,
+    block: &BlockWithWtxids,
     aux_data: &AuxData,
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> AsmResult<AsmStfOutput> {

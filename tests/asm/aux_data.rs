@@ -22,7 +22,7 @@ use strata_asm_proof_impl::{
 use strata_asm_spec::StrataAsmSpec;
 use strata_asm_stf::compute_asm_transition;
 use strata_asm_worker::ManifestMmrStore;
-use strata_btc_verification::TxidInclusionProof;
+use strata_btc_verification::{BlockWithWtxids, TxidInclusionProof};
 use strata_predicate::PredicateKey;
 
 /// A manifest hash whose MMR proof does not verify against the proven history
@@ -54,6 +54,7 @@ async fn test_forged_manifest_hash_is_rejected() {
     let block_hash = harness.mine_block(None).await.unwrap();
     let block = harness.get_block(block_hash).await.unwrap();
     let coinbase_proof = TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
+    let block_with_wtxids = BlockWithWtxids::from(block.clone());
 
     let genuine = AuxData::new(
         vec![VerifiableManifestHash::new(genuine_hash, proof.clone())],
@@ -62,7 +63,7 @@ async fn test_forged_manifest_hash_is_rejected() {
     compute_asm_transition(
         &StrataAsmSpec,
         &pre_state,
-        &block,
+        &block_with_wtxids,
         &genuine,
         Some(&coinbase_proof),
     )
@@ -79,7 +80,7 @@ async fn test_forged_manifest_hash_is_rejected() {
     let err = compute_asm_transition(
         &StrataAsmSpec,
         &pre_state,
-        &block,
+        &block_with_wtxids,
         &forged,
         Some(&coinbase_proof),
     )

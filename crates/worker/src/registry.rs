@@ -50,7 +50,7 @@ impl<S: AsmSpec + Debug + Send + Sync> AsmExecutor for S {
         aux: &AuxData,
         coinbase: Option<&TxidInclusionProof>,
     ) -> AsmResult<AsmStfOutput> {
-        compute_asm_transition(self, state, block, aux, coinbase)
+        compute_asm_transition(self, state, &block.clone().into(), aux, coinbase)
     }
 }
 
