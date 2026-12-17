@@ -25,7 +25,7 @@
 //! them.
 
 use bitcoin::{
-    Block, Transaction, TxMerkleNode, WitnessCommitment, WitnessMerkleNode, Wtxid,
+    Block, Transaction, TxMerkleNode, WitnessCommitment, WitnessMerkleNode, Wtxid, block::Header,
     consensus::Encodable, hashes::Hash, io::Write,
 };
 use strata_identifiers::Buf32;
@@ -71,7 +71,14 @@ pub fn check_block_integrity(
     block: &Block,
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> Result<Buf32, L1BodyError> {
-    check_integrity(block, None, coinbase_inclusion_proof)
+    check_integrity(
+        &block.header,
+        Body::Full {
+            txdata: &block.txdata,
+            wtxids: None,
+        },
+        coinbase_inclusion_proof,
+    )
 }
 
 /// Same as [`check_block_integrity`], but uses the wtxids that `block` already carries.
@@ -79,25 +86,44 @@ pub fn check_block_integrity_with_wtxids(
     block: &BlockWithWtxids,
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> Result<Buf32, L1BodyError> {
-    check_integrity(
-        block.block(),
-        Some(block.wtxids()),
-        coinbase_inclusion_proof,
-    )
+    let body = match block.txdata() {
+        Some(txdata) => Body::Full {
+            txdata,
+            wtxids: Some(block.wtxids()),
+        },
+        None => Body::Committed {
+            coinbase: block
+                .coinbase()
+                .expect("a body without txdata has a coinbase"),
+            wtxids: block.wtxids(),
+        },
+    };
+    check_integrity(block.header(), body, coinbase_inclusion_proof)
 }
 
-/// `wtxids`, if given, must hold the wtxid of each transaction in `block`, in block order.
+/// The parts of a block body that the integrity check reads.
+enum Body<'a> {
+    /// Every transaction. `wtxids`, if given, holds the wtxid of each, in block order.
+    Full {
+        txdata: &'a [Transaction],
+        wtxids: Option<&'a [Wtxid]>,
+    },
+    /// The coinbase, which carries a witness commitment, and the wtxid of each transaction.
+    Committed {
+        coinbase: &'a Transaction,
+        wtxids: &'a [Wtxid],
+    },
+}
+
 fn check_integrity(
-    block: &Block,
-    wtxids: Option<&[Wtxid]>,
+    header: &Header,
+    body: Body<'_>,
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> Result<Buf32, L1BodyError> {
-    let Block { header, txdata } = block;
-    if txdata.is_empty() {
-        return Err(L1BodyError::EmptyBlock);
-    }
-
-    let coinbase = &txdata[0];
+    let (coinbase, tx_count) = match body {
+        Body::Full { txdata, .. } => (txdata.first().ok_or(L1BodyError::EmptyBlock)?, txdata.len()),
+        Body::Committed { coinbase, wtxids } => (coinbase, wtxids.len()),
+    };
     if !coinbase.is_coinbase() {
         return Err(L1BodyError::NotCoinbase);
     }
@@ -116,7 +142,17 @@ fn check_integrity(
         }
 
         // Compute the witness root once and reuse it for both the commitment check and return.
-        let witness_root = compute_witness_root(txdata, wtxids)?;
+        let witness_root = match body {
+            Body::Full {
+                wtxids: Some(wtxids),
+                ..
+            }
+            | Body::Committed { wtxids, .. } => compute_witness_root(wtxids.iter().copied()),
+            Body::Full {
+                txdata,
+                wtxids: None,
+            } => compute_witness_root(txdata.iter().map(compute_wtxid)),
+        }?;
 
         // Verify the witness commitment using the computed witness root.
         let mut writer = Sha256dWriter::new();
@@ -140,13 +176,17 @@ fn check_integrity(
         if !proof.verify(
             coinbase,
             header.merkle_root.to_byte_array().into(),
-            txdata.len(),
+            tx_count,
         ) {
             return Err(L1BodyError::InvalidInclusionProof);
         }
 
         Ok(Buf32::from(witness_root.to_byte_array()))
     } else {
+        let Body::Full { txdata, .. } = body else {
+            unreachable!("a body is decoded in full when its coinbase has no witness commitment");
+        };
+
         // The merkle root commits only to txids, which exclude witness data, so it cannot detect
         // witness attached to a commitment-free block. Enforce the BIP141 rule explicitly: reject
         // any block that omits the commitment yet carries witness data. Without this, a tampered
@@ -161,7 +201,7 @@ fn check_integrity(
         // No witness commitment in the coinbase. Per BIP141 the commitment may be omitted only
         // when *no* transaction carries witness data, so validate the header's merkle root against
         // the txids.
-        if compute_merkle_root(block)? != header.merkle_root {
+        if compute_merkle_root(txdata)? != header.merkle_root {
             return Err(L1BodyError::MerkleRootMismatch);
         }
 
@@ -232,9 +272,8 @@ fn leaf_prefix(leaf: &Buf32) -> u64 {
 ///
 /// Equivalent to [`compute_merkle_root`](Block::compute_merkle_root), except that duplicate
 /// transactions are rejected. See [`calculate_root_no_dups`].
-pub(crate) fn compute_merkle_root(block: &Block) -> Result<TxMerkleNode, L1BodyError> {
-    let hashes = block
-        .txdata
+pub(crate) fn compute_merkle_root(txdata: &[Transaction]) -> Result<TxMerkleNode, L1BodyError> {
+    let hashes = txdata
         .iter()
         .map(|tx| Buf32::from(compute_txid(tx).to_byte_array()));
     calculate_root_no_dups(hashes).map(|root| TxMerkleNode::from_byte_array(root.0))
@@ -244,16 +283,15 @@ pub(crate) fn compute_merkle_root(block: &Block) -> Result<TxMerkleNode, L1BodyE
 ///
 /// Equivalent to [`witness_root`](Block::witness_root), except that duplicate transactions are
 /// rejected. See [`calculate_root_no_dups`].
-pub(crate) fn compute_witness_root(
-    transactions: &[Transaction],
-    wtxids: Option<&[Wtxid]>,
-) -> Result<WitnessMerkleNode, L1BodyError> {
-    let hashes = transactions.iter().enumerate().map(|(i, t)| {
+pub(crate) fn compute_witness_root<I>(wtxids: I) -> Result<WitnessMerkleNode, L1BodyError>
+where
+    I: ExactSizeIterator<Item = Wtxid>,
+{
+    let hashes = wtxids.enumerate().map(|(i, wtxid)| {
         if i == 0 {
             // Replace the first hash with zeroes.
             Buf32::zero()
         } else {
-            let wtxid = wtxids.map_or_else(|| compute_wtxid(t), |w| w[i]);
             Buf32::from(wtxid.to_byte_array())
         }
     });
@@ -291,10 +329,24 @@ pub(crate) fn witness_commitment_from_coinbase(
 
 #[cfg(test)]
 mod tests {
-    use bitcoin::Witness;
+    use bitcoin::{Witness, consensus::serialize};
     use strata_test_utils_btc::BtcMainnetSegment;
 
     use super::*;
+
+    /// Runs [`super::check_block_integrity`] on `block`, and the same check on `block` decoded
+    /// as a [`BlockWithWtxids`], which is selective when the coinbase commits to witness data.
+    /// Panics if the two disagree.
+    fn check_block_integrity(
+        block: &Block,
+        proof: Option<&TxidInclusionProof>,
+    ) -> Result<Buf32, L1BodyError> {
+        let full = super::check_block_integrity(block, proof);
+        let decoded = BlockWithWtxids::decode(&serialize(block)).expect("an encoded block decodes");
+        let selective = check_block_integrity_with_wtxids(&decoded, proof);
+        assert_eq!(format!("{full:?}"), format!("{selective:?}"));
+        full
+    }
 
     #[test]
     fn test_block_with_valid_witness() {
@@ -387,7 +439,7 @@ mod tests {
 
         // The merkle root still matches (txids are unchanged by witness edits)...
         assert_eq!(
-            compute_merkle_root(&block).unwrap(),
+            compute_merkle_root(&block.txdata).unwrap(),
             block.header.merkle_root,
             "witness edits must not change the txid merkle root"
         );

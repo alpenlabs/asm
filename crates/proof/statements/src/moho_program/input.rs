@@ -2,7 +2,7 @@
 //!
 //! This module defines [`AsmStepInput`], the per-step input consumed by the
 //! [`MohoProgram`](moho_runtime_interface::MohoProgram) implementation.
-use bitcoin::{hashes::Hash, Block};
+use bitcoin::{block::Header, hashes::Hash, Block};
 use moho_types::StateReference;
 use ssz_derive::{Decode, Encode};
 use strata_asm_common::AuxData;
@@ -37,9 +37,15 @@ impl AsmStepInput {
         }
     }
 
-    /// Returns the block being processed
-    pub fn block(&self) -> &Block {
+    /// Returns the block being processed, if every transaction was decoded. An input built with
+    /// [`Self::new`] always has it.
+    pub fn block(&self) -> Option<&Block> {
         self.block.block()
+    }
+
+    /// Returns the header of the block being processed.
+    pub fn header(&self) -> &Header {
+        self.block.header()
     }
 
     /// Returns the block together with its wtxids.
@@ -56,7 +62,7 @@ impl AsmStepInput {
     ///
     /// In concrete terms, this just computes the blkid/blockhash.
     pub fn compute_ref(&self) -> StateReference {
-        let raw_ref = compute_block_hash(&self.block().header);
+        let raw_ref = compute_block_hash(self.header());
         StateReference::new(raw_ref.to_byte_array())
     }
 
@@ -65,7 +71,7 @@ impl AsmStepInput {
     /// In concrete terms, this just extracts the parent blkid from the block's
     /// header.
     pub fn compute_prev_ref(&self) -> StateReference {
-        let parent_ref = self.block().header.prev_blockhash.to_byte_array();
+        let parent_ref = self.header().prev_blockhash.to_byte_array();
         StateReference::new(parent_ref)
     }
 
@@ -77,13 +83,12 @@ impl AsmStepInput {
 
 #[expect(unreachable_pub, reason = "used by ssz_derive field adapters")]
 mod block_ssz {
-    use bitcoin::consensus::serialize;
     use strata_btc_verification::BlockWithWtxids;
 
     pub mod encode {
         use ssz::Encode as SszEncode;
 
-        use super::{serialize, BlockWithWtxids};
+        use super::BlockWithWtxids;
 
         pub fn is_ssz_fixed_len() -> bool {
             <Vec<u8> as SszEncode>::is_ssz_fixed_len()
@@ -94,11 +99,11 @@ mod block_ssz {
         }
 
         pub fn ssz_bytes_len(value: &BlockWithWtxids) -> usize {
-            serialize(value.block()).ssz_bytes_len()
+            value.to_bytes().len()
         }
 
         pub fn ssz_append(value: &BlockWithWtxids, buf: &mut Vec<u8>) {
-            serialize(value.block()).ssz_append(buf);
+            buf.extend_from_slice(&value.to_bytes());
         }
     }
 

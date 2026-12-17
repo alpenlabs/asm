@@ -116,7 +116,8 @@ mod tests {
     /// Creates a runtime input for a single ASM STF step.
     fn create_runtime_input() -> RuntimeInput {
         let step_input = create_asm_step_input();
-        let inner_pre_state = create_genesis_anchor_state(step_input.block());
+        let inner_pre_state =
+            create_genesis_anchor_state(step_input.block().expect("built from a block"));
         let moho_pre_state = create_moho_state(&inner_pre_state, PredicateKey::always_accept());
         RuntimeInput::new(
             moho_pre_state,

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use bitcoin::Block;
+use bitcoin::{Block, Transaction};
 use strata_asm_common::{SubprotocolId, TxInputRef};
 use strata_l1_txfmt::{MagicBytes, ParseConfig};
 
@@ -27,10 +27,19 @@ pub fn group_txs_by_subprotocol(
     magic: MagicBytes,
     block: &Block,
 ) -> BTreeMap<SubprotocolId, Vec<TxInputRef<'_>>> {
-    let parser = ParseConfig::new(magic);
-    let mut map: BTreeMap<SubprotocolId, Vec<TxInputRef<'_>>> = BTreeMap::new();
+    group_non_coinbase_txs(magic, block.txdata.iter().skip(1))
+}
 
-    for tx in block.txdata.iter().skip(1) {
+/// Same as [`group_txs_by_subprotocol`], but takes the block's non-coinbase transactions, in block
+/// order. Transactions that cannot carry an SPS-50 tag may be left out.
+pub(crate) fn group_non_coinbase_txs<'b>(
+    magic: MagicBytes,
+    txs: impl IntoIterator<Item = &'b Transaction>,
+) -> BTreeMap<SubprotocolId, Vec<TxInputRef<'b>>> {
+    let parser = ParseConfig::new(magic);
+    let mut map: BTreeMap<SubprotocolId, Vec<TxInputRef<'b>>> = BTreeMap::new();
+
+    for tx in txs {
         if let Ok(payload) = parser.try_parse_tx(tx) {
             map.entry(payload.subproto_id())
                 .or_default()
