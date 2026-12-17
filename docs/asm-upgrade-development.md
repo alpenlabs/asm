@@ -46,7 +46,10 @@ chain.
    `build_execution_registry`.
 3. **Register the proof host.** Add the matching arm to `load_asm_host` in
    `bin/asm-runner/src/bootstrap.rs`. It is kept out of `strata-asm-spec::host` so native callers
-   take no prover dependency.
+   take no prover dependency. The arm also declares the step format the spec's guest reads. The
+   guests released for specs 0 to 2 read one block per step (`AsmStepFormat::Single`). Later
+   guests read a batch of consecutive blocks (`AsmStepFormat::Batch`), and the prover encodes
+   each step to match the host that proves it.
 4. **Build its guest.** Each guest compiles one concrete spec; the witness cannot select rules.
    The local guest (`guest-builder/sp1/guest-asm/src/main.rs`) always compiles the newest spec,
    so point it at the new one. Older specs keep the guest from the

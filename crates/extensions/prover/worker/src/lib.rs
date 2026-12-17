@@ -43,10 +43,11 @@ pub use config::{
 };
 pub use errors::{ProverError, ProverResult};
 pub use handle::ProverWorkerHandle;
-pub use input::{InputBuilder, MohoInput};
+pub use input::{InputBuilder, MohoInput, UnboundAsmProofInput};
 pub use message::ProverMessage;
 pub use service::ProverService;
 pub use state::ProverServiceState;
+pub use strata_asm_proof_impl::program::AsmStepFormat;
 pub use traits::{AnchorStateReader, AuxDataReader, L1BlockProvider, ProverContext};
 pub use verify::{EndpointMismatch, ExpectedAttestation, ProofVerifier, VerifyError};
 // In `sp1` builds the native host path is compiled out, leaving the

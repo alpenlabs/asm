@@ -146,6 +146,7 @@ mod tests {
     use {
         crate::{ProofBackend, ProverError, load_spec_host},
         std::str::FromStr,
+        strata_asm_proof_impl::program::AsmStepFormat,
         strata_asm_spec::StrataAsmSpec,
         strata_predicate::PredicateKey,
     };
@@ -178,7 +179,7 @@ mod tests {
             "Bip340Schnorr:1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
         )
         .unwrap();
-        let host = load_spec_host(source, &expected, StrataAsmSpec)
+        let host = load_spec_host(source, &expected, StrataAsmSpec, AsmStepFormat::Single)
             .await
             .unwrap();
         assert_eq!(host.descriptor().predicate(), &expected);
@@ -187,7 +188,13 @@ mod tests {
 
         // Loading must check the derived key, not just trust the expected one.
         assert!(matches!(
-            load_spec_host(source, &PredicateKey::always_accept(), StrataAsmSpec).await,
+            load_spec_host(
+                source,
+                &PredicateKey::always_accept(),
+                StrataAsmSpec,
+                AsmStepFormat::Single,
+            )
+            .await,
             Err(ProverError::AsmArtifactMismatch { .. })
         ));
     }

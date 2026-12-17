@@ -202,8 +202,8 @@ where
                     .build_asm_proof_input(self.ctx, range)
                     .await?;
                 self.asm
-                    .get(input.moho_pre_state().next_predicate())?
-                    .start_proving(&input)
+                    .get(input.parent_predicate())?
+                    .start_proving(input)
                     .await?
             }
             ProofId::Moho(block) => {

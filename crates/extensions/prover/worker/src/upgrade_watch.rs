@@ -78,7 +78,7 @@ fn unprovable_asm_upgrades<'a, H>(
 #[cfg(test)]
 mod tests {
     use k256::schnorr::SigningKey;
-    use strata_asm_proof_impl::statements::process_asm_stf;
+    use strata_asm_proof_impl::program::AsmStepFormat;
     use strata_asm_proto_admin_txs::actions::updates::{AsmStfVkUpdate, OlStfVkUpdate};
     use strata_asm_spec::StrataAsmSpec;
     use zkaleido_native_adapter::NativeHost;
@@ -89,8 +89,11 @@ mod tests {
     /// Returns a registry with one host, and that host's predicate.
     fn registry() -> (AsmHostRegistry<NativeHost>, PredicateKey) {
         let key = SigningKey::from_slice(&[1; 32]).expect("valid test key");
-        let host = NativeHost::new(key, |zkvm| process_asm_stf(zkvm, &StrataAsmSpec));
-        let host = AsmProofHost::bind::<StrataAsmSpec>(host).expect("native host binds");
+        let host = NativeHost::new(key, |zkvm| {
+            AsmStepFormat::Single.process(zkvm, &StrataAsmSpec)
+        });
+        let host = AsmProofHost::bind::<StrataAsmSpec>(host, AsmStepFormat::Single)
+            .expect("native host binds");
         let predicate = host.descriptor().predicate().clone();
         let registry = AsmHostRegistry::new(vec![host]).expect("one host is a valid registry");
         (registry, predicate)

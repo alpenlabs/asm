@@ -1,10 +1,11 @@
 //! Native (in-process) proof host construction and predicate resolution.
 
 use k256::schnorr::SigningKey;
+#[cfg(not(feature = "sp1"))]
+use strata_asm_common::AsmSpec;
+use strata_asm_proof_impl::program::AsmStepFormat;
 use strata_predicate::{PredicateKey, PredicateTypeId};
 use zkaleido::ZkVmHost;
-#[cfg(not(feature = "sp1"))]
-use {strata_asm_common::AsmSpec, strata_asm_proof_impl::statements::process_asm_stf};
 
 use super::ProofHost;
 use crate::errors::{ProverError, ProverResult};
@@ -22,19 +23,21 @@ pub(super) fn resolve_native_predicate(host: &impl ZkVmHost) -> ProverResult<Pre
     .map_err(|e| ProverError::backend("failed to construct native predicate key", e))
 }
 
-/// Builds native execution with the concrete spec captured outside the witness.
+/// Builds native execution with the concrete spec captured outside the witness,
+/// reading steps in `step_format`.
 #[cfg(not(feature = "sp1"))]
 pub(super) fn asm_host<S: AsmSpec + Send + Sync + 'static>(
     key: SigningKey,
     spec: S,
+    step_format: AsmStepFormat,
 ) -> ProverResult<ProofHost> {
     Ok(ProofHost::new(key, move |zkvm| {
-        process_asm_stf(zkvm, &spec)
+        step_format.process(zkvm, &spec)
     }))
 }
 
 #[cfg(feature = "sp1")]
-pub(super) fn asm_host<S>(_: SigningKey, _: S) -> ProverResult<ProofHost> {
+pub(super) fn asm_host<S>(_: SigningKey, _: S, _: AsmStepFormat) -> ProverResult<ProofHost> {
     Err(ProverError::BackendUnavailable(
         "native ASM artifact requested but binary was built with the `sp1` feature",
     ))

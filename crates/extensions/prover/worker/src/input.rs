@@ -7,6 +7,7 @@
 use moho_recursive_proof::{MohoRecursiveInput, MohoRecursiveOutput};
 use moho_types::{MohoState, RecursiveMohoProof, StepMohoAttestation, StepMohoProof};
 use ssz::Decode;
+use strata_asm_common::AnchorState;
 use strata_asm_proof_impl::{
     moho_program::single::AsmStepInput,
     program::{AsmStepFormat, AsmStfProofInput},
@@ -56,6 +57,47 @@ pub enum MohoInput {
     MissingPrerequisites(Vec<ProofId>),
 }
 
+/// An ASM step proof input that no host has taken yet.
+///
+/// Guests read different step formats, and the parent's Moho state picks the
+/// host that proves the step. So this input leaves the format out, and the
+/// host adds the one it declares.
+#[derive(Debug)]
+pub struct UnboundAsmProofInput {
+    moho_pre_state: MohoState,
+    anchor_pre_state: AnchorState,
+    step: AsmStepInput,
+}
+
+impl UnboundAsmProofInput {
+    pub(crate) fn new(
+        moho_pre_state: MohoState,
+        anchor_pre_state: AnchorState,
+        step: AsmStepInput,
+    ) -> Self {
+        Self {
+            moho_pre_state,
+            anchor_pre_state,
+            step,
+        }
+    }
+
+    /// Returns the predicate the parent's Moho state authorizes for this step.
+    pub fn parent_predicate(&self) -> &PredicateKey {
+        self.moho_pre_state.next_predicate()
+    }
+
+    /// Completes the input for a guest that reads `format`.
+    pub(crate) fn into_proof_input(self, format: AsmStepFormat) -> AsmStfProofInput {
+        AsmStfProofInput::new(
+            format,
+            self.moho_pre_state,
+            self.anchor_pre_state,
+            self.step,
+        )
+    }
+}
+
 impl InputBuilder {
     /// Creates a new input builder.
     pub fn new(genesis: L1BlockCommitment, moho_predicate: PredicateKey) -> Self {
@@ -95,15 +137,16 @@ impl InputBuilder {
         ProofVerifier::new(&self.moho_predicate, self.genesis)
     }
 
-    /// Builds the [`AsmStfProofInput`] for a single-block ASM proof.
+    /// Gathers the input for a single-block ASM proof.
     ///
-    /// This fetches the Bitcoin block and auxiliary data and reconstructs the
-    /// pre-state. Every guest the prover runs reads one block per step.
+    /// This fetches the Bitcoin block and auxiliary data and the parent's
+    /// anchor and Moho states. The step format stays open until the host that
+    /// proves the step is known.
     pub async fn build_asm_proof_input<C: ProverContext>(
         &self,
         ctx: &C,
         range: &L1Range,
-    ) -> ProverResult<AsmStfProofInput> {
+    ) -> ProverResult<UnboundAsmProofInput> {
         // The current ASM input contains one block. Reject larger ranges
         // rather than proving only the first block of the requested range.
         // Future multi-block support must cover every requested block and handle
@@ -125,7 +168,7 @@ impl InputBuilder {
         let coinbase_inclusion_proof = TxidInclusionProof::generate(&block.txdata, 0);
 
         // 3. Build the step input.
-        let step_input = AsmStepInput::new(block, aux_data, coinbase_inclusion_proof);
+        let step = AsmStepInput::new(block, aux_data, coinbase_inclusion_proof);
 
         // 4. Fetch the pre-state (anchor state for the parent block).
         let parent = parent_commitment(ctx, commitment).await?;
@@ -135,11 +178,10 @@ impl InputBuilder {
         // 5. Compute the Moho pre-state from the anchor state.
         let moho_pre_state = self.get_moho_state(ctx, parent).await?;
 
-        Ok(AsmStfProofInput::new(
-            AsmStepFormat::Single,
+        Ok(UnboundAsmProofInput::new(
             moho_pre_state,
             anchor_state,
-            step_input,
+            step,
         ))
     }
 
