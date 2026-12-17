@@ -1,14 +1,16 @@
 //! Input preparation for proof generation.
 //!
-//! Builds the [`RuntimeInput`] required by the ZkVM program for each proof type,
-//! reading every dependency (proofs, Moho state, anchor state, aux data, L1
-//! blocks) through the [`ProverContext`] rather than holding concrete handles.
+//! Builds the input each proof type's ZkVM program needs, reading every
+//! dependency (proofs, Moho state, anchor state, aux data, L1 blocks) through
+//! the [`ProverContext`] rather than holding concrete handles.
 
 use moho_recursive_proof::{MohoRecursiveInput, MohoRecursiveOutput};
-use moho_runtime_impl::RuntimeInput;
 use moho_types::{MohoState, RecursiveMohoProof, StepMohoAttestation, StepMohoProof};
-use ssz::{Decode, Encode};
-use strata_asm_proof_impl::moho_program::single::AsmStepInput;
+use ssz::Decode;
+use strata_asm_proof_impl::{
+    moho_program::single::AsmStepInput,
+    program::{AsmStepFormat, AsmStfProofInput},
+};
 use strata_asm_prover_types::{L1Range, ProofId};
 use strata_btc_types::BlockHashExt;
 use strata_btc_verification::TxidInclusionProof;
@@ -27,7 +29,7 @@ use crate::{
 /// leaves are `inner_state`, `next_predicate`, `export_state`, and padding.
 const NEXT_PREDICATE_LEAF_INDEX: usize = 1;
 
-/// Builds [`RuntimeInput`] for proof generation, dispatching by proof type.
+/// Builds the inputs for proof generation, dispatching by proof type.
 ///
 /// Holds only the values that are fixed for the lifetime of the prover (the
 /// genesis commitment and the Moho predicate); all per-block data is read
@@ -93,15 +95,15 @@ impl InputBuilder {
         ProofVerifier::new(&self.moho_predicate, self.genesis)
     }
 
-    /// Builds the [`RuntimeInput`] for a single-block ASM proof.
+    /// Builds the [`AsmStfProofInput`] for a single-block ASM proof.
     ///
-    /// This fetches the Bitcoin block and auxiliary data, reconstructs the
-    /// pre-state, and assembles the input the ZkVM program expects.
-    pub async fn build_asm_runtime_input<C: ProverContext>(
+    /// This fetches the Bitcoin block and auxiliary data and reconstructs the
+    /// pre-state. Every guest the prover runs reads one block per step.
+    pub async fn build_asm_proof_input<C: ProverContext>(
         &self,
         ctx: &C,
         range: &L1Range,
-    ) -> ProverResult<RuntimeInput> {
+    ) -> ProverResult<AsmStfProofInput> {
         // The current ASM input contains one block. Reject larger ranges
         // rather than proving only the first block of the requested range.
         // Future multi-block support must cover every requested block and handle
@@ -133,14 +135,12 @@ impl InputBuilder {
         // 5. Compute the Moho pre-state from the anchor state.
         let moho_pre_state = self.get_moho_state(ctx, parent).await?;
 
-        // 6. Build RuntimeInput.
-        let runtime_input = RuntimeInput::new(
+        Ok(AsmStfProofInput::new(
+            AsmStepFormat::Single,
             moho_pre_state,
-            anchor_state.as_ssz_bytes(),
-            step_input.as_ssz_bytes(),
-        );
-
-        Ok(runtime_input)
+            anchor_state,
+            step_input,
+        ))
     }
 
     /// Assembles the [`MohoRecursiveInput`] for a Moho recursive proof at

@@ -12,12 +12,12 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use harness::test_harness::{AsmTestHarnessBuilder, Setup};
 use integration_tests::harness;
-use moho_runtime_impl::RuntimeInput;
-use ssz::Encode;
 use strata_asm_common::{AsmError, AuxData, AuxError, VerifiableManifestHash};
 use strata_asm_manifest_types::AsmManifestHash;
 use strata_asm_proof_impl::{
-    moho_program::single::AsmStepInput, program::AsmStfProofProgram, test_utils::create_moho_state,
+    moho_program::single::AsmStepInput,
+    program::{AsmStepFormat, AsmStfProofInput, AsmStfProofProgram},
+    test_utils::create_moho_state,
 };
 use strata_asm_spec::StrataAsmSpec;
 use strata_asm_stf::compute_asm_transition;
@@ -94,14 +94,15 @@ async fn test_forged_manifest_hash_is_rejected() {
     );
 
     let step_input = AsmStepInput::new(block, forged, Some(coinbase_proof));
-    let runtime_input = RuntimeInput::new(
+    let input = AsmStfProofInput::new(
+        AsmStepFormat::Single,
         create_moho_state(&pre_state, PredicateKey::always_accept()),
-        pre_state.as_ssz_bytes(),
-        step_input.as_ssz_bytes(),
+        pre_state,
+        step_input,
     );
     assert!(
         catch_unwind(AssertUnwindSafe(|| {
-            AsmStfProofProgram::execute(&runtime_input, StrataAsmSpec)
+            AsmStfProofProgram::execute(&input, StrataAsmSpec)
         }))
         .is_err(),
         "the proof program must not prove a transition with a forged manifest hash"

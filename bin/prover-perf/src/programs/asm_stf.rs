@@ -1,11 +1,9 @@
 use std::{fs, path::Path};
 
-use moho_runtime_impl::RuntimeInput;
-use moho_types::MohoState;
 use ssz::Encode;
 use strata_asm_params::AsmRuntimeParams;
 use strata_asm_proof_impl::{
-    program::AsmStfProofProgram,
+    program::{AsmStepFormat, AsmStfProofInput, AsmStfProofProgram},
     test_utils::{
         create_asm_step_input, create_deterministic_genesis_anchor_state, create_moho_state,
     },
@@ -19,7 +17,7 @@ use crate::programs::{compute_sp1_predicate_key, INITIAL_ASM_STATE_ROOT_FILE};
 
 pub(crate) async fn gen_execution_summary() -> ExecutionSummary {
     let host = init_asm_host().await;
-    let (input, _) = create_runtime_input(&host);
+    let input = create_proof_input(&host);
     let summary = <AsmStfProofProgram as ZkVmProgram>::execute(&input, &host)
         .expect("failed to generate execution summary");
     // The guest compiles spec 2 with the runtime params it was built with, so the native side
@@ -41,9 +39,10 @@ pub(crate) async fn gen_execution_summary() -> ExecutionSummary {
 
 pub(crate) async fn gen_proof_and_initial_root() -> (ProofReceiptWithMetadata, [u8; 32]) {
     let host = init_asm_host().await;
-    let (input, moho_pre_state) = create_runtime_input(&host);
+    let input = create_proof_input(&host);
     let proof = AsmStfProofProgram::prove(&input, &host).expect("failed to generate proof");
-    let initial_asm_state_root = moho_pre_state
+    let initial_asm_state_root = input
+        .moho_pre_state()
         .inner_state()
         .as_bytes()
         .try_into()
@@ -66,22 +65,20 @@ async fn init_asm_host() -> SP1Host {
     SP1Host::init(&elf).await
 }
 
-/// Returns the runtime input for a single ASM STF step together with the moho pre-state it
-/// transitions from. The pre-state is returned so `gen_proof_and_initial_root` can extract its
-/// inner-state commitment for the caller to persist alongside the proof.
-fn create_runtime_input(host: &SP1Host) -> (RuntimeInput, MohoState) {
+/// Returns the proof input for a single ASM STF step.
+fn create_proof_input(host: &SP1Host) -> AsmStfProofInput {
     let step_input = create_asm_step_input();
     let inner_pre_state = create_deterministic_genesis_anchor_state(step_input.block());
     let moho_pre_state = create_moho_state(
         &inner_pre_state,
         compute_sp1_predicate_key(host.program_id().0),
     );
-    let runtime_input = RuntimeInput::new(
-        moho_pre_state.clone(),
-        inner_pre_state.as_ssz_bytes(),
-        step_input.as_ssz_bytes(),
-    );
-    (runtime_input, moho_pre_state)
+    AsmStfProofInput::new(
+        AsmStepFormat::Single,
+        moho_pre_state,
+        inner_pre_state,
+        step_input,
+    )
 }
 
 /// Persists the moho pre-state's inner-state commitment so the moho recursive eval can rebuild a

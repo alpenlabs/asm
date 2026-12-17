@@ -15,7 +15,6 @@ doc = false
 
 [dependencies]
 moho-recursive-proof = { workspace = true, features = ["test-utils"] }
-moho-runtime-impl.workspace = true
 moho-types.workspace = true
 strata-asm-params.workspace = true
 strata-asm-proof-impl = { workspace = true, features = ["test-utils"] }

@@ -1,8 +1,7 @@
 //! Binding between a loaded ASM proof host and its declared spec.
 
-use moho_runtime_impl::RuntimeInput;
 use strata_asm_common::{AsmSpec, SpecId};
-use strata_asm_proof_impl::program::AsmStfProofProgram;
+use strata_asm_proof_impl::program::{AsmStfProofInput, AsmStfProofProgram};
 use strata_predicate::PredicateKey;
 use zkaleido::{ZkVmHost, ZkVmRemoteHost, ZkVmRemoteProgram};
 
@@ -74,7 +73,7 @@ impl<H: ZkVmHost> AsmProofHost<H> {
 
 impl<H: ZkVmRemoteHost + Sync> AsmProofHost<H> {
     /// Submits only inputs whose parent predicate matches this bound host.
-    pub(crate) async fn start_proving(&self, input: &RuntimeInput) -> ProverResult<H::ProofId> {
+    pub(crate) async fn start_proving(&self, input: &AsmStfProofInput) -> ProverResult<H::ProofId> {
         self.require_predicate(input.moho_pre_state().next_predicate())?;
         AsmStfProofProgram::start_proving(input, &self.host)
             .await
@@ -177,7 +176,10 @@ mod tests {
             atomic::{AtomicUsize, Ordering},
         };
 
-        use moho_types::{ExportState, InnerStateCommitment, MohoState};
+        use strata_asm_proof_impl::{
+            program::AsmStepFormat,
+            test_utils::{create_asm_step_input, create_genesis_anchor_state, create_moho_state},
+        };
 
         let calls = Arc::new(AtomicUsize::new(0));
         let observed = calls.clone();
@@ -189,14 +191,14 @@ mod tests {
         );
         let bound = AsmProofHost::bind::<StrataAsmSpec>(host).unwrap();
         let input = |predicate| {
-            RuntimeInput::new(
-                MohoState::new(
-                    InnerStateCommitment::new([0; 32]),
-                    predicate,
-                    ExportState::new(vec![]).unwrap(),
-                ),
-                vec![],
-                vec![],
+            let step = create_asm_step_input();
+            let anchor_pre_state = create_genesis_anchor_state(step.block());
+            let moho_pre_state = create_moho_state(&anchor_pre_state, predicate);
+            AsmStfProofInput::new(
+                AsmStepFormat::Single,
+                moho_pre_state,
+                anchor_pre_state,
+                step,
             )
         };
 
