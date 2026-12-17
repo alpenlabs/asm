@@ -9,7 +9,7 @@ use strata_asm_proof_impl::{
     },
 };
 use strata_asm_sp1_guest_builder::{ASM_ELF_PATH, ASM_RUNTIME_PARAMS_PATH};
-use strata_asm_spec::StrataAsmSpecV2;
+use strata_asm_spec::StrataAsmSpecV3;
 use zkaleido::{ExecutionSummary, ProofReceiptWithMetadata, ZkVmExecutor, ZkVmProgram};
 use zkaleido_sp1_host::SP1Host;
 
@@ -20,12 +20,12 @@ pub(crate) async fn gen_execution_summary() -> ExecutionSummary {
     let input = create_proof_input(&host);
     let summary = <AsmStfProofProgram as ZkVmProgram>::execute(&input, &host)
         .expect("failed to generate execution summary");
-    // The guest compiles spec 2 with the runtime params it was built with, so the native side
+    // The guest compiles spec 3 with the runtime params it was built with, so the native side
     // must run the same spec with the same params.
     let depths = load_runtime_params()
         .spec_v2
         .map(|section| section.confirmation_depths);
-    let spec = StrataAsmSpecV2::new(depths);
+    let spec = StrataAsmSpecV3::new(depths);
     let native = AsmStfProofProgram::execute(&input, spec).expect("native ASM execution failed");
     // Compare the same witness and parent predicate to detect guest/native
     // semantic drift on this fixture, beyond merely checking successful execution.
@@ -65,7 +65,7 @@ async fn init_asm_host() -> SP1Host {
     SP1Host::init(&elf).await
 }
 
-/// Returns the proof input for a single ASM STF step.
+/// Returns the proof input for a one-block batch step.
 fn create_proof_input(host: &SP1Host) -> AsmStfProofInput {
     let step_input = create_asm_step_input();
     let inner_pre_state = create_deterministic_genesis_anchor_state(step_input.block());
@@ -74,7 +74,7 @@ fn create_proof_input(host: &SP1Host) -> AsmStfProofInput {
         compute_sp1_predicate_key(host.program_id().0),
     );
     AsmStfProofInput::new(
-        AsmStepFormat::Single,
+        AsmStepFormat::Batch,
         moho_pre_state,
         inner_pre_state,
         step_input,

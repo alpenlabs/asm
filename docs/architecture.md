@@ -191,7 +191,8 @@ the runner stays up. We accept this window rather than prune orphans.
 
 The ASM step proof runs the same STF as the ASM worker, inside the SP1 zkVM.
 [`crates/proof/statements`](../crates/proof/statements) implements Moho's `MohoProgram` trait
-for it. [`guest-builder/sp1`](../guest-builder/sp1) compiles the SP1 guest, which always runs
-the newest spec. The Moho recursive guest comes from the
+for it, once for a single block per step and once for a batch of consecutive blocks.
+[`guest-builder/sp1`](../guest-builder/sp1) compiles the SP1 guest, which always runs the newest
+spec. Guests from spec 3 on read batches. The Moho recursive guest comes from the
 [moho](https://github.com/alpenlabs/moho) release, fetched by
 [`contrib/fetch_moho_artifacts.sh`](../contrib/fetch_moho_artifacts.sh).
