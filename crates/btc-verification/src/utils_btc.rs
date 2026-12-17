@@ -1,11 +1,14 @@
 use std::cmp;
 
 use bitcoin::{
-    BlockHash, Transaction, Txid, Wtxid,
+    Block, BlockHash, Transaction, Txid, Wtxid,
     block::Header,
-    consensus::Encodable,
+    consensus::{
+        Decodable, Encodable,
+        encode::{Error as EncodeError, VarInt},
+    },
     hashes::Hash,
-    io::{Result as IoResult, Write},
+    io::{Cursor, Result as IoResult, Write},
 };
 use sha2::{Digest, Sha256};
 use strata_crypto::hash::sha256d;
@@ -92,6 +95,64 @@ pub fn compute_wtxid(tx: &Transaction) -> Wtxid {
     Wtxid::from_byte_array(writer.finalize_double().0)
 }
 
+/// A block and the [`Wtxid`] of each of its transactions.
+///
+/// It can only be built by decoding consensus bytes or from a block, so the wtxids always match
+/// the transactions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockWithWtxids {
+    block: Block,
+    wtxids: Vec<Wtxid>,
+}
+
+impl BlockWithWtxids {
+    /// Decodes a consensus-encoded block.
+    ///
+    /// Accepts exactly the bytes [`bitcoin::consensus::deserialize`] accepts. Each wtxid is the
+    /// double SHA-256 of the transaction's own bytes in `bytes`. That equals [`compute_wtxid`],
+    /// since every encoding the decoder accepts is the one it re-encodes to.
+    pub fn decode(bytes: &[u8]) -> Result<Self, EncodeError> {
+        let mut cursor = Cursor::new(bytes);
+        let header = Header::consensus_decode_from_finite_reader(&mut cursor)?;
+        let len = VarInt::consensus_decode_from_finite_reader(&mut cursor)?.0;
+        let capacity = cmp::min(len as usize, bytes.len() / 60);
+        let mut txdata = Vec::with_capacity(capacity);
+        let mut wtxids = Vec::with_capacity(capacity);
+        for _ in 0..len {
+            let start = cursor.position() as usize;
+            let tx = Transaction::consensus_decode_from_finite_reader(&mut cursor)?;
+            let end = cursor.position() as usize;
+            wtxids.push(Wtxid::from_byte_array(sha256d(&bytes[start..end]).0));
+            txdata.push(tx);
+        }
+        if cursor.position() as usize != bytes.len() {
+            return Err(EncodeError::ParseFailed(
+                "data not consumed entirely when explicitly deserializing",
+            ));
+        }
+        Ok(Self {
+            block: Block { header, txdata },
+            wtxids,
+        })
+    }
+
+    /// Computes the wtxids of `block`'s transactions.
+    pub fn from_block(block: Block) -> Self {
+        let wtxids = block.txdata.iter().map(compute_wtxid).collect();
+        Self { block, wtxids }
+    }
+
+    /// Returns the block.
+    pub fn block(&self) -> &Block {
+        &self.block
+    }
+
+    /// Returns the wtxid of each transaction, in block order.
+    pub fn wtxids(&self) -> &[Wtxid] {
+        &self.wtxids
+    }
+}
+
 /// Hashes two 32-byte nodes together (SHA-256d of their concatenation).
 fn hash_pair(h1: &Buf32, h2: &Buf32) -> Buf32 {
     let mut buf = [0u8; 64];
@@ -153,7 +214,13 @@ fn merkle_root_r(hashes: &mut [Buf32]) -> Buf32 {
 
 #[cfg(test)]
 mod tests {
-    use bitcoin::{TxMerkleNode, merkle_tree};
+    use bitcoin::{
+        Amount, ScriptBuf, TxIn, TxMerkleNode, TxOut, Witness,
+        absolute::LockTime,
+        consensus::{deserialize, serialize},
+        merkle_tree,
+        transaction::Version,
+    };
     use rand::Rng;
     use strata_test_utils_btc::BtcMainnetSegment;
 
@@ -182,6 +249,97 @@ mod tests {
         for tx in &block.txdata {
             assert_eq!(tx.compute_wtxid(), compute_wtxid(tx))
         }
+    }
+
+    /// Decodes `bytes` with [`BlockWithWtxids::decode`] and with rust-bitcoin, and checks that
+    /// both accept or both reject, and agree on the block and its wtxids.
+    fn assert_decodes_like_rust_bitcoin(bytes: &[u8]) -> bool {
+        match (BlockWithWtxids::decode(bytes), deserialize::<Block>(bytes)) {
+            (Ok(ours), Ok(theirs)) => {
+                assert_eq!(ours, BlockWithWtxids::from_block(theirs));
+                true
+            }
+            (Err(_), Err(_)) => false,
+            (ours, theirs) => panic!("decoders disagree: {ours:?} vs {theirs:?}"),
+        }
+    }
+
+    fn block_bytes(header: &Header, tx_count: &[u8], txs: &[&[u8]]) -> Vec<u8> {
+        let mut bytes = serialize(header);
+        bytes.extend_from_slice(tx_count);
+        for tx in txs {
+            bytes.extend_from_slice(tx);
+        }
+        bytes
+    }
+
+    fn tx(input: Vec<TxIn>) -> Transaction {
+        Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input,
+            output: vec![TxOut {
+                value: Amount::from_sat(1),
+                script_pubkey: ScriptBuf::new(),
+            }],
+        }
+    }
+
+    #[test]
+    fn test_block_with_wtxids_decode() {
+        let block = BtcMainnetSegment::load_full_block();
+        let header = block.header;
+        let bytes = serialize(&block);
+        assert!(assert_decodes_like_rust_bitcoin(&bytes));
+
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(!assert_decodes_like_rust_bitcoin(&trailing));
+        assert!(!assert_decodes_like_rust_bitcoin(&bytes[..bytes.len() - 1]));
+
+        let zero_inputs = serialize(&tx(vec![]));
+        assert!(assert_decodes_like_rust_bitcoin(&block_bytes(
+            &header,
+            &[1],
+            &[&zero_inputs]
+        )));
+
+        let empty_witness_element = serialize(&tx(vec![TxIn {
+            witness: Witness::from_slice(&[Vec::<u8>::new()]),
+            ..TxIn::default()
+        }]));
+        assert!(assert_decodes_like_rust_bitcoin(&block_bytes(
+            &header,
+            &[1],
+            &[&empty_witness_element]
+        )));
+
+        let legacy = serialize(&tx(vec![TxIn::default()]));
+        assert!(!assert_decodes_like_rust_bitcoin(&block_bytes(
+            &header,
+            &[0xfd, 1, 0],
+            &[&legacy]
+        )));
+
+        let mut unsupported_flag = zero_inputs;
+        unsupported_flag[5] = 2;
+        assert!(!assert_decodes_like_rust_bitcoin(&block_bytes(
+            &header,
+            &[1],
+            &[&unsupported_flag]
+        )));
+
+        // Marker and flag inserted after the version, then one empty witness per input.
+        let mut flag_without_witness = legacy[..4].to_vec();
+        flag_without_witness.extend_from_slice(&[0, 1]);
+        flag_without_witness.extend_from_slice(&legacy[4..legacy.len() - 4]);
+        flag_without_witness.push(0);
+        flag_without_witness.extend_from_slice(&legacy[legacy.len() - 4..]);
+        assert!(!assert_decodes_like_rust_bitcoin(&block_bytes(
+            &header,
+            &[1],
+            &[&flag_without_witness]
+        )));
     }
 
     #[test]

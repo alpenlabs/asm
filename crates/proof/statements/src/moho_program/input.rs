@@ -6,7 +6,7 @@ use bitcoin::{hashes::Hash, Block};
 use moho_types::StateReference;
 use ssz_derive::{Decode, Encode};
 use strata_asm_common::AuxData;
-use strata_btc_verification::{compute_block_hash, TxidInclusionProof};
+use strata_btc_verification::{compute_block_hash, BlockWithWtxids, TxidInclusionProof};
 
 /// Private input for a single ASM STF step.
 ///
@@ -16,7 +16,7 @@ use strata_btc_verification::{compute_block_hash, TxidInclusionProof};
 pub struct AsmStepInput {
     /// Consensus-encoded Bitcoin block bytes.
     #[ssz(with = "block_ssz")]
-    block: Block,
+    block: BlockWithWtxids,
     /// SSZ-encoded auxiliary data required to run the ASM STF.
     aux_data: AuxData,
     /// Optional txid inclusion proof for the coinbase transaction.
@@ -31,7 +31,7 @@ impl AsmStepInput {
         coinbase_inclusion_proof: Option<TxidInclusionProof>,
     ) -> Self {
         Self {
-            block,
+            block: BlockWithWtxids::from_block(block),
             aux_data,
             coinbase_inclusion_proof,
         }
@@ -39,6 +39,11 @@ impl AsmStepInput {
 
     /// Returns the block being processed
     pub fn block(&self) -> &Block {
+        self.block.block()
+    }
+
+    /// Returns the block together with its wtxids.
+    pub fn block_with_wtxids(&self) -> &BlockWithWtxids {
         &self.block
     }
 
@@ -51,7 +56,7 @@ impl AsmStepInput {
     ///
     /// In concrete terms, this just computes the blkid/blockhash.
     pub fn compute_ref(&self) -> StateReference {
-        let raw_ref = compute_block_hash(&self.block.header);
+        let raw_ref = compute_block_hash(&self.block().header);
         StateReference::new(raw_ref.to_byte_array())
     }
 
@@ -60,7 +65,7 @@ impl AsmStepInput {
     /// In concrete terms, this just extracts the parent blkid from the block's
     /// header.
     pub fn compute_prev_ref(&self) -> StateReference {
-        let parent_ref = self.block.header.prev_blockhash.to_byte_array();
+        let parent_ref = self.block().header.prev_blockhash.to_byte_array();
         StateReference::new(parent_ref)
     }
 
@@ -69,17 +74,16 @@ impl AsmStepInput {
         self.coinbase_inclusion_proof.as_ref()
     }
 }
+
 #[expect(unreachable_pub, reason = "used by ssz_derive field adapters")]
 mod block_ssz {
-    use bitcoin::{
-        consensus::{deserialize, serialize},
-        Block,
-    };
+    use bitcoin::consensus::serialize;
+    use strata_btc_verification::BlockWithWtxids;
 
     pub mod encode {
         use ssz::Encode as SszEncode;
 
-        use super::{serialize, Block};
+        use super::{serialize, BlockWithWtxids};
 
         pub fn is_ssz_fixed_len() -> bool {
             <Vec<u8> as SszEncode>::is_ssz_fixed_len()
@@ -89,19 +93,19 @@ mod block_ssz {
             <Vec<u8> as SszEncode>::ssz_fixed_len()
         }
 
-        pub fn ssz_bytes_len(value: &Block) -> usize {
-            serialize(value).ssz_bytes_len()
+        pub fn ssz_bytes_len(value: &BlockWithWtxids) -> usize {
+            serialize(value.block()).ssz_bytes_len()
         }
 
-        pub fn ssz_append(value: &Block, buf: &mut Vec<u8>) {
-            serialize(value).ssz_append(buf);
+        pub fn ssz_append(value: &BlockWithWtxids, buf: &mut Vec<u8>) {
+            serialize(value.block()).ssz_append(buf);
         }
     }
 
     pub mod decode {
         use ssz::{Decode as SszDecode, DecodeError};
 
-        use super::{deserialize, Block};
+        use super::BlockWithWtxids;
 
         pub fn is_ssz_fixed_len() -> bool {
             <Vec<u8> as SszDecode>::is_ssz_fixed_len()
@@ -111,9 +115,8 @@ mod block_ssz {
             <Vec<u8> as SszDecode>::ssz_fixed_len()
         }
 
-        pub fn from_ssz_bytes(bytes: &[u8]) -> Result<Block, DecodeError> {
-            let raw = Vec::<u8>::from_ssz_bytes(bytes)?;
-            deserialize(&raw).map_err(|err| DecodeError::BytesInvalid(err.to_string()))
+        pub fn from_ssz_bytes(bytes: &[u8]) -> Result<BlockWithWtxids, DecodeError> {
+            BlockWithWtxids::decode(bytes).map_err(|err| DecodeError::BytesInvalid(err.to_string()))
         }
     }
 }
@@ -133,7 +136,7 @@ mod tests {
         let serialized = input.as_ssz_bytes();
         let decoded = AsmStepInput::from_ssz_bytes(&serialized).unwrap();
 
-        assert_eq!(input.block(), decoded.block());
+        assert_eq!(input.block_with_wtxids(), decoded.block_with_wtxids());
         assert_eq!(input.aux_data(), decoded.aux_data());
     }
 }

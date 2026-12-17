@@ -23,7 +23,7 @@ mod timestamp_store;
 mod utils_btc;
 mod work;
 
-pub use body_verification::check_block_integrity;
+pub use body_verification::{check_block_integrity, check_block_integrity_with_wtxids};
 pub use errors::{L1BodyError, L1VerificationError};
 pub use header_verification::{
     HeaderVerificationState, L1Anchor, get_relative_difficulty_adjustment_height,
@@ -32,5 +32,5 @@ pub use inclusion_proof::TxidInclusionProof;
 #[cfg(feature = "ssz")]
 pub use ssz_delegate::HeaderVerificationStateRef;
 pub use timestamp_store::{TIMESTAMPS_FOR_MEDIAN, TimestampStore};
-pub use utils_btc::{compute_block_hash, compute_txid, compute_wtxid};
+pub use utils_btc::{BlockWithWtxids, compute_block_hash, compute_txid, compute_wtxid};
 pub use work::BtcWork;
