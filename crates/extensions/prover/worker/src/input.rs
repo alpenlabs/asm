@@ -4,6 +4,7 @@
 //! dependency (proofs, Moho state, anchor state, aux data, L1 blocks) through
 //! the [`ProverContext`] rather than holding concrete handles.
 
+use bitcoin::Block;
 use moho_recursive_proof::{MohoRecursiveInput, MohoRecursiveOutput};
 use moho_types::{MohoState, RecursiveMohoProof, StepMohoAttestation, StepMohoProof};
 use ssz::Decode;
@@ -21,7 +22,7 @@ use strata_predicate::PredicateKey;
 use tree_hash::{Sha256Hasher as TreeSha256Hasher, TreeHash};
 
 use crate::{
-    ProverContext,
+    L1BlockProvider, ProverContext,
     errors::{ProverError, ProverResult},
     verify::ProofVerifier,
 };
@@ -66,19 +67,20 @@ pub enum MohoInput {
 pub struct UnboundAsmProofInput {
     moho_pre_state: MohoState,
     anchor_pre_state: AnchorState,
-    step: AsmStepInput,
+    steps: Vec<AsmStepInput>,
 }
 
 impl UnboundAsmProofInput {
+    /// Creates the input that proves `steps`, consecutive blocks oldest first.
     pub(crate) fn new(
         moho_pre_state: MohoState,
         anchor_pre_state: AnchorState,
-        step: AsmStepInput,
+        steps: Vec<AsmStepInput>,
     ) -> Self {
         Self {
             moho_pre_state,
             anchor_pre_state,
-            step,
+            steps,
         }
     }
 
@@ -87,13 +89,22 @@ impl UnboundAsmProofInput {
         self.moho_pre_state.next_predicate()
     }
 
+    /// Returns how many blocks the step proves.
+    pub fn block_count(&self) -> usize {
+        self.steps.len()
+    }
+
     /// Completes the input for a guest that reads `format`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if one step in `format` cannot carry [`block_count`](Self::block_count) blocks.
     pub(crate) fn into_proof_input(self, format: AsmStepFormat) -> AsmStfProofInput {
         AsmStfProofInput::new(
             format,
             self.moho_pre_state,
             self.anchor_pre_state,
-            vec![self.step],
+            self.steps,
         )
     }
 }
@@ -137,51 +148,46 @@ impl InputBuilder {
         ProofVerifier::new(&self.moho_predicate, self.genesis)
     }
 
-    /// Gathers the input for a single-block ASM proof.
+    /// Gathers the input for the ASM step proof over `range`.
     ///
-    /// This fetches the Bitcoin block and auxiliary data and the parent's
-    /// anchor and Moho states. The step format stays open until the host that
-    /// proves the step is known.
+    /// This fetches every block in the range with its auxiliary data, and the
+    /// anchor and Moho states of the block before the range. The step format
+    /// stays open until the host that proves the step is known.
     pub async fn build_asm_proof_input<C: ProverContext>(
         &self,
         ctx: &C,
         range: &L1Range,
     ) -> ProverResult<UnboundAsmProofInput> {
-        // The current ASM input contains one block. Reject larger ranges
-        // rather than proving only the first block of the requested range.
-        // Future multi-block support must cover every requested block and handle
-        // upgrade boundaries, where the authorized execution predicate changes:
-        // split the range at those boundaries or compose proofs across programs.
-        if range.start() != range.end() {
-            return Err(ProverError::UnsupportedAsmRange);
+        let blocks = fetch_range_blocks(ctx, range).await?;
+
+        let parent_height = range
+            .start()
+            .height()
+            .checked_sub(1)
+            .ok_or(ProverError::NotFound(
+                "block at height 0 has no parent block",
+            ))?;
+        let parent = L1BlockCommitment::new(
+            parent_height,
+            blocks[0].1.header.prev_blockhash.to_l1_block_id(),
+        );
+
+        let mut steps = Vec::with_capacity(blocks.len());
+        for (commitment, block) in blocks {
+            let aux_data = ctx.get_aux_data(&commitment)?;
+            // `None` only for a block with no transactions. The guest rejects that when it
+            // re-runs the STF, so there is nothing to check here.
+            let coinbase_inclusion_proof = TxidInclusionProof::generate(&block.txdata, 0);
+            steps.push(AsmStepInput::new(block, aux_data, coinbase_inclusion_proof));
         }
-        let commitment = range.start();
-
-        // 1. Fetch the Bitcoin block.
-        let block = ctx.get_l1_block(commitment.blkid()).await?;
-
-        // 2. Fetch the auxiliary data stored during STF execution.
-        let aux_data = ctx.get_aux_data(&commitment)?;
-
-        // `None` only for a block with no transactions. The guest rejects that when it re-runs
-        // the STF, so there is nothing to check here.
-        let coinbase_inclusion_proof = TxidInclusionProof::generate(&block.txdata, 0);
-
-        // 3. Build the step input.
-        let step = AsmStepInput::new(block, aux_data, coinbase_inclusion_proof);
-
-        // 4. Fetch the pre-state (anchor state for the parent block).
-        let parent = parent_commitment(ctx, commitment).await?;
 
         let anchor_state = ctx.get_anchor_state(&parent)?;
-
-        // 5. Compute the Moho pre-state from the anchor state.
         let moho_pre_state = self.get_moho_state(ctx, parent).await?;
 
         Ok(UnboundAsmProofInput::new(
             moho_pre_state,
             anchor_state,
-            step,
+            steps,
         ))
     }
 
@@ -294,6 +300,34 @@ impl InputBuilder {
     }
 }
 
+/// Fetches the blocks of `range`, oldest first, by following parent hashes back
+/// from its end.
+///
+/// The range names its blocks only by its two ends, so the walk is what ties
+/// the blocks in between to it. It has to land on the range's start.
+async fn fetch_range_blocks<C: L1BlockProvider>(
+    ctx: &C,
+    range: &L1Range,
+) -> ProverResult<Vec<(L1BlockCommitment, Block)>> {
+    let start = range.start();
+    let mut blocks = Vec::new();
+    let mut cursor = range.end();
+    loop {
+        let block = ctx.get_l1_block(cursor.blkid()).await?;
+        let parent = block.header.prev_blockhash.to_l1_block_id();
+        blocks.push((cursor, block));
+        if cursor.height() == start.height() {
+            break;
+        }
+        cursor = L1BlockCommitment::new(cursor.height() - 1, parent);
+    }
+    if cursor != start {
+        return Err(ProverError::DisconnectedRange(*range));
+    }
+    blocks.reverse();
+    Ok(blocks)
+}
+
 /// Resolves the commitment of the block `l1_ref` builds on, by reading its
 /// header and pairing `prev_blockhash` with the height below it.
 ///
@@ -318,4 +352,106 @@ pub(crate) async fn parent_commitment<C: ProverContext>(
         parent_height,
         parent_hash.to_l1_block_id(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use bitcoin::{
+        CompactTarget, TxMerkleNode,
+        block::{Header, Version},
+        hashes::Hash,
+    };
+    use strata_btc_types::L1BlockIdBitcoinExt;
+    use strata_identifiers::{Buf32, L1BlockId};
+
+    use super::*;
+
+    /// Empty blocks linked through their headers.
+    #[derive(Default)]
+    struct FakeChain {
+        blocks: HashMap<L1BlockId, Block>,
+    }
+
+    impl FakeChain {
+        /// Adds `count` blocks on top of `parent`. `branch` keeps blocks at the
+        /// same height on different branches apart.
+        fn extend(
+            &mut self,
+            parent: L1BlockCommitment,
+            count: u32,
+            branch: u32,
+        ) -> Vec<L1BlockCommitment> {
+            let mut prev = parent;
+            (0..count)
+                .map(|_| {
+                    let block = Block {
+                        header: Header {
+                            version: Version::ONE,
+                            prev_blockhash: prev.blkid().to_block_hash(),
+                            merkle_root: TxMerkleNode::all_zeros(),
+                            time: 0,
+                            bits: CompactTarget::from_consensus(0),
+                            nonce: branch,
+                        },
+                        txdata: Vec::new(),
+                    };
+                    prev = L1BlockCommitment::new(
+                        prev.height() + 1,
+                        block.block_hash().to_l1_block_id(),
+                    );
+                    self.blocks.insert(*prev.blkid(), block);
+                    prev
+                })
+                .collect()
+        }
+    }
+
+    impl L1BlockProvider for FakeChain {
+        async fn get_l1_block(&self, blockid: &L1BlockId) -> ProverResult<Block> {
+            self.blocks
+                .get(blockid)
+                .cloned()
+                .ok_or(ProverError::NotFound("no block in fake chain"))
+        }
+
+        async fn get_l1_block_header(&self, blockid: &L1BlockId) -> ProverResult<Header> {
+            Ok(self.get_l1_block(blockid).await?.header)
+        }
+    }
+
+    fn base() -> L1BlockCommitment {
+        L1BlockCommitment::new(100, L1BlockId::from(Buf32::zero()))
+    }
+
+    #[tokio::test]
+    async fn range_blocks_come_oldest_first() {
+        let mut chain = FakeChain::default();
+        let blocks = chain.extend(base(), 4, 0);
+        let range = L1Range::new(blocks[1], blocks[3]).unwrap();
+
+        let fetched = fetch_range_blocks(&chain, &range).await.unwrap();
+
+        let commitments: Vec<_> = fetched.iter().map(|(block, _)| *block).collect();
+        assert_eq!(commitments, blocks[1..]);
+        for (commitment, block) in &fetched {
+            assert_eq!(block.block_hash().to_l1_block_id(), *commitment.blkid());
+        }
+    }
+
+    /// A range whose start is not an ancestor of its end names no run of
+    /// blocks.
+    #[tokio::test]
+    async fn range_from_another_branch_is_disconnected() {
+        let mut chain = FakeChain::default();
+        let blocks = chain.extend(base(), 3, 0);
+        let fork = chain.extend(blocks[0], 1, 1)[0];
+        let range = L1Range::new(fork, blocks[2]).unwrap();
+
+        assert!(matches!(
+            fetch_range_blocks(&chain, &range).await,
+            Err(ProverError::DisconnectedRange(r)) if r == range
+        ));
+    }
 }

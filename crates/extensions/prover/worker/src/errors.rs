@@ -16,6 +16,7 @@
 use std::error::Error as StdError;
 
 use strata_asm_common::SpecId;
+use strata_asm_prover_types::L1Range;
 use strata_predicate::PredicateKey;
 use thiserror::Error;
 
@@ -43,9 +44,13 @@ pub enum ProverError {
     #[error("ASM artifact is not configured: {0:?}")]
     UnknownArtifact(PredicateKey),
 
-    /// Only single-block ASM inputs are currently supported.
-    #[error("ASM proofs require a single-block range")]
-    UnsupportedAsmRange,
+    /// The ASM program the parent authorizes cannot prove this many blocks in one step.
+    #[error("ASM artifact for spec {spec_id} cannot prove {blocks} blocks in one step")]
+    UnsupportedAsmRange { spec_id: SpecId, blocks: usize },
+
+    /// The blocks of a range do not form one chain from its start to its end.
+    #[error("ASM range {0} is not one chain of blocks")]
+    DisconnectedRange(L1Range),
 
     /// The loaded ASM host does not match the expected artifact record.
     #[error("loaded ASM artifact does not match the expected predicate for spec {spec_id}")]
@@ -191,7 +196,7 @@ impl ProverError {
         matches!(
             self,
             Self::UnsupportedAsmPredicate { .. }
-                | Self::UnsupportedAsmRange
+                | Self::UnsupportedAsmRange { .. }
                 | Self::UnknownArtifact(_)
         )
     }
