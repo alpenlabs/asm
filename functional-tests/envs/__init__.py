@@ -1,4 +1,5 @@
 from .basic_env import BasicEnv
+from .batch_env import BatchEnv
 from .follower_env import FollowerEnv
 from .prover_env import ProverEnv
 from .upgrade_env import UpgradeEnv
@@ -7,6 +8,7 @@ from .zmq_forwarder_env import ZmqForwarderEnv
 
 __all__ = [
     "BasicEnv",
+    "BatchEnv",
     "FollowerEnv",
     "ProverEnv",
     "UpgradeEnv",

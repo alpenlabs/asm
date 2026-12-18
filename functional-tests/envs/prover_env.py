@@ -50,41 +50,44 @@ class ProverEnv(BasicEnv):
     ) -> OrchestratorConfig:
         envdd_path = Path(ectx.envdd_path)
         proof_db_path = str((envdd_path / service_name / "proof_db").resolve())
-        moho, asm_source, _ = _artifact_sources()
         return OrchestratorConfig(
             tick_interval=Duration(secs=1, nanos=0),
             max_concurrent_proofs=4,
             proof_db_path=proof_db_path,
-            moho=moho,
-            asm_artifacts=[AsmArtifact(spec_id=0, source=asm_source)],
+            moho=_moho_source(),
+            asm_artifacts=self._asm_artifacts(),
         )
 
+    def _asm_artifacts(self) -> list[AsmArtifact]:
+        """Return the ASM programs the prover loads."""
+        asm_source, _ = _asm_v0_artifact()
+        return [AsmArtifact(spec_id=0, source=asm_source)]
+
     def _asm_predicate(self) -> str:
-        _, _, asm_predicate = _artifact_sources()
+        _, asm_predicate = _asm_v0_artifact()
         return asm_predicate
 
 
-def _artifact_sources() -> tuple[ArtifactSource, ArtifactSource, str]:
-    """Pick the Moho and ASM sources matching the binary built by run_test.sh.
+def _moho_source() -> ArtifactSource:
+    """Pick the Moho source matching the binary built by run_test.sh."""
+    backend = os.environ.get("ASM_PROVER_BACKEND", "native")
+    if backend == "sp1":
+        return Sp1Artifact(elf_path=str(SP1_GENERATED_DIR / "moho.elf"))
+    if backend == "native":
+        return NativeArtifact(signing_key=NATIVE_TEST_MOHO_SIGNING_KEY)
+    raise ValueError(f"Unknown ASM_PROVER_BACKEND: {backend!r} (expected: native|sp1)")
 
-    Returns the Moho source, the ASM source, and the predicate the ASM host must
-    resolve to.
-    """
+
+def _asm_v0_artifact() -> tuple[ArtifactSource, str]:
+    """Pick the spec 0 ASM source matching the binary built by run_test.sh, together with the
+    predicate it must resolve to."""
     backend = os.environ.get("ASM_PROVER_BACKEND", "native")
     if backend == "sp1":
         # The local guest build compiles the newest spec, so spec 0 comes from its release.
-        asm_v0_elf, asm_v0_predicate = fetch_release_guest(ASM_V0_RELEASE)
-        return (
-            Sp1Artifact(elf_path=str(SP1_GENERATED_DIR / "moho.elf")),
-            Sp1Artifact(elf_path=str(asm_v0_elf)),
-            asm_v0_predicate,
-        )
+        elf, predicate = fetch_release_guest(ASM_V0_RELEASE)
+        return Sp1Artifact(elf_path=str(elf)), predicate
     if backend == "native":
-        return (
-            NativeArtifact(signing_key=NATIVE_TEST_MOHO_SIGNING_KEY),
-            NativeArtifact(signing_key=NATIVE_TEST_ASM_SIGNING_KEY),
-            NATIVE_TEST_ASM_PREDICATE,
-        )
+        return NativeArtifact(signing_key=NATIVE_TEST_ASM_SIGNING_KEY), NATIVE_TEST_ASM_PREDICATE
     raise ValueError(f"Unknown ASM_PROVER_BACKEND: {backend!r} (expected: native|sp1)")
 
 
