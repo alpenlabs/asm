@@ -64,15 +64,28 @@ impl SledProofDb {
             .transpose()
     }
 
-    /// Removes both ASM and Moho proofs for blocks below `before_height`.
+    /// Removes the Moho proofs anchored below `before_height` and the ASM
+    /// proofs whose range ends below it.
     pub fn prune_before(&self, before_height: u32) -> Result<(), sled::Error> {
         self.prune_moho_before(before_height)?;
         self.prune_asm_before(before_height)
     }
 
-    /// Removes the ASM proofs whose range starts below `before_height`.
+    /// Removes the ASM proofs whose range ends below `before_height`.
+    ///
+    /// A range that starts below the cutoff and ends at or above it is kept:
+    /// the Moho proof at its end still needs it.
     pub fn prune_asm_before(&self, before_height: u32) -> Result<(), sled::Error> {
-        prune_tree_before(&self.asm_proofs, before_height)
+        // Keys sort by start height, and a range ends at or above its start, so
+        // every range that ends below the cutoff also starts below it.
+        let upper: &[u8] = &before_height.to_be_bytes();
+        for key in self.asm_proofs.range(..upper).keys() {
+            let key = key?;
+            if range_from_key(&key).end().height() < before_height {
+                self.asm_proofs.remove(key)?;
+            }
+        }
+        Ok(())
     }
 
     /// Removes the Moho proofs anchored below `before_height`.
@@ -157,8 +170,8 @@ impl SledProofDb {
 
 /// Removes every entry in `tree` below `before_height`.
 ///
-/// Both proof trees key on a big-endian height prefix (the Moho anchor height,
-/// or the ASM range's start height), so a byte-range scan selects by height.
+/// The tree must key on a big-endian height prefix, so a byte-range scan
+/// selects by height.
 fn prune_tree_before(tree: &sled::Tree, before_height: u32) -> Result<(), sled::Error> {
     let upper: &[u8] = &before_height.to_be_bytes();
     for key in tree.range(..upper).keys() {
@@ -396,6 +409,25 @@ mod tests {
             .unwrap();
 
         assert_eq!(walked, vec![block(9, 1), block(5, 2), block(5, 1)]);
+    }
+
+    /// A range that starts below the cutoff but ends at or above it is kept,
+    /// because the Moho proof at its end still needs it.
+    #[test]
+    fn asm_prune_keeps_ranges_that_end_at_or_above_the_cutoff() {
+        let (db, _dir) = temp_db();
+        let mut runner = TestRunner::deterministic();
+        let proof = arb_asm_proof().new_tree(&mut runner).unwrap().current();
+        let below = L1Range::new(block(4, 7), block(9, 7)).unwrap();
+        let straddling = L1Range::new(block(8, 7), block(12, 7)).unwrap();
+        let at_cutoff = L1Range::new(block(6, 7), block(10, 7)).unwrap();
+        for range in [below, straddling, at_cutoff] {
+            db.store_asm(&range, &proof).unwrap();
+        }
+
+        db.prune_asm_before(10).unwrap();
+
+        assert_eq!(db.list_asm().unwrap(), vec![at_cutoff, straddling]);
     }
 
     #[test]
