@@ -167,7 +167,7 @@ async fn test_proof_program_reflects_predicate_update() {
         AsmStepFormat::Single,
         moho_pre_state,
         pre_anchor_state,
-        step_input,
+        vec![step_input],
     );
     let attestation = AsmStfProofProgram::execute(&input, StrataAsmSpec)
         .expect("AsmStfProofProgram::execute failed");

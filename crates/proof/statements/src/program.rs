@@ -36,42 +36,60 @@ impl AsmStepFormat {
         }
     }
 
-    /// Encodes one block's input as the step payload of a runtime input.
-    fn encode_step(self, step: &AsmStepInput) -> Vec<u8> {
+    /// Whether one step in this format can carry `blocks` blocks.
+    pub fn carries(self, blocks: usize) -> bool {
         match self {
-            Self::Single => step.as_ssz_bytes(),
-            Self::Batch => AsmStepBatch::new(vec![step.clone()]).as_ssz_bytes(),
+            Self::Single => blocks == 1,
+            Self::Batch => blocks > 0,
+        }
+    }
+
+    /// Encodes the blocks' inputs as the step payload of a runtime input.
+    fn encode_steps(self, steps: &AsmStepBatch) -> Vec<u8> {
+        match self {
+            Self::Single => steps.steps()[0].as_ssz_bytes(),
+            Self::Batch => steps.as_ssz_bytes(),
         }
     }
 }
 
 /// The input of an ASM step proof.
 ///
-/// It names the format of the guest that proves it and keeps the step unencoded.
-/// [`AsmStfProofProgram`] encodes the step in that format when it prepares the guest's input, and
+/// It names the format of the guest that proves it and keeps the blocks unencoded.
+/// [`AsmStfProofProgram`] encodes them in that format when it prepares the guest's input, and
 /// native execution runs the statement for that format, so the two always agree.
 #[derive(Debug)]
 pub struct AsmStfProofInput {
     format: AsmStepFormat,
     moho_pre_state: MohoState,
     anchor_pre_state: AnchorState,
-    step: AsmStepInput,
+    steps: AsmStepBatch,
 }
 
 impl AsmStfProofInput {
-    /// Creates the input that proves `step` from the given pre-states, for a guest that reads
-    /// `format`.
+    /// Creates the input that proves `steps`, consecutive blocks oldest first, from the given
+    /// pre-states, for a guest that reads `format`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if one step in `format` cannot carry that many blocks. Check with
+    /// [`AsmStepFormat::carries`].
     pub fn new(
         format: AsmStepFormat,
         moho_pre_state: MohoState,
         anchor_pre_state: AnchorState,
-        step: AsmStepInput,
+        steps: Vec<AsmStepInput>,
     ) -> Self {
+        assert!(
+            format.carries(steps.len()),
+            "a {format:?} step cannot carry {} blocks",
+            steps.len()
+        );
         Self {
             format,
             moho_pre_state,
             anchor_pre_state,
-            step,
+            steps: AsmStepBatch::new(steps),
         }
     }
 
@@ -85,12 +103,12 @@ impl AsmStfProofInput {
         &self.moho_pre_state
     }
 
-    /// Assembles the runtime input the guest reads, with the step encoded in its format.
+    /// Assembles the runtime input the guest reads, with the blocks encoded in its format.
     fn to_runtime_input(&self) -> RuntimeInput {
         RuntimeInput::new(
             self.moho_pre_state.clone(),
             self.anchor_pre_state.as_ssz_bytes(),
-            self.format.encode_step(&self.step),
+            self.format.encode_steps(&self.steps),
         )
     }
 }
@@ -210,7 +228,7 @@ mod tests {
                 format,
                 moho_pre_state.clone(),
                 inner_pre_state.clone(),
-                step_input.clone(),
+                vec![step_input.clone()],
             )
         })
     }
@@ -230,6 +248,31 @@ mod tests {
         let summary = <AsmStfProofProgram as ZkVmProgram>::execute(&input, &host).unwrap();
         assert_eq!(summary.public_values().as_bytes(), output.as_ssz_bytes());
         assert_eq!(preparations.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot carry 2 blocks")]
+    fn single_step_input_rejects_a_second_block() {
+        let step_input = create_asm_step_input();
+        let inner_pre_state = create_genesis_anchor_state(step_input.block());
+        let moho_pre_state = create_moho_state(&inner_pre_state, PredicateKey::always_accept());
+
+        AsmStfProofInput::new(
+            AsmStepFormat::Single,
+            moho_pre_state,
+            inner_pre_state,
+            vec![step_input.clone(), step_input],
+        );
+    }
+
+    #[test]
+    fn formats_carry_their_block_counts() {
+        assert!(AsmStepFormat::Single.carries(1));
+        assert!(!AsmStepFormat::Single.carries(2));
+        assert!(AsmStepFormat::Batch.carries(1));
+        assert!(AsmStepFormat::Batch.carries(2));
+        assert!(!AsmStepFormat::Single.carries(0));
+        assert!(!AsmStepFormat::Batch.carries(0));
     }
 
     /// A one-block batch proves the same transition as the single-block step it wraps.
