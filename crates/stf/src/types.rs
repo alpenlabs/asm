@@ -53,8 +53,14 @@ pub struct AsmStfBatchOutput {
 }
 
 impl AsmStfBatchOutput {
-    pub(crate) fn new(state: AnchorState, manifests: Vec<AsmManifest>) -> Self {
-        debug_assert!(!manifests.is_empty(), "batch output has a manifest");
+    /// Creates an output from the state after the last block and each block's manifest, oldest
+    /// first.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `manifests` is empty.
+    pub fn new(state: AnchorState, manifests: Vec<AsmManifest>) -> Self {
+        assert!(!manifests.is_empty(), "batch output has a manifest");
         Self { state, manifests }
     }
 

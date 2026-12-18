@@ -154,9 +154,10 @@ mod tests {
     use moho_types::{MohoState, StepMohoAttestation};
     use ssz::Encode;
     use strata_asm_common::{AsmError, AsmLogEntry, AuxData};
-    use strata_asm_logs::AsmStfUpdate;
+    use strata_asm_logs::{AsmStfUpdate, ExportExtraDataUpdate, NewExportEntry};
     use strata_asm_params::AsmGenesisParams;
     use strata_asm_spec::{construct_genesis_state, StrataAsmSpec};
+    use strata_asm_stf::AsmStfOutput;
     use strata_btc_types::BlockHashExt;
     use strata_btc_verification::{L1Anchor, L1VerificationError, TxidInclusionProof};
     use strata_identifiers::{L1BlockCommitment, L1BlockId, L1Height, WtxidsRoot};
@@ -226,6 +227,14 @@ mod tests {
         AsmLogEntry::from_log(&AsmStfUpdate::new(PredicateKey::never_accept())).unwrap()
     }
 
+    fn export_entry(container_id: u8, entry: u8) -> AsmLogEntry {
+        AsmLogEntry::from_log(&NewExportEntry::new(container_id, [entry; 32])).unwrap()
+    }
+
+    fn extra_data_update(container_id: u8, extra_data: u8) -> AsmLogEntry {
+        AsmLogEntry::from_log(&ExportExtraDataUpdate::new(container_id, [extra_data; 32])).unwrap()
+    }
+
     #[test]
     fn batch_attests_like_chained_single_steps() {
         let steps = step_inputs(&[40_321, 40_322, 40_323, 40_324]);
@@ -265,6 +274,43 @@ mod tests {
 
         assert_eq!(batch.from(), singles.first().unwrap().from());
         assert_eq!(batch.to(), singles.last().unwrap().to());
+    }
+
+    #[test]
+    fn batch_export_state_matches_chained_single_steps() {
+        // The fixture blocks carry no bridge transactions, so they emit no export entries. Build
+        // the manifests directly instead. Entries land in more than one block, and container 0's
+        // extra data is set twice, so the result depends on applying every block in order.
+        let steps = step_inputs(&[40_321]);
+        let state = anchor_state(steps[0].block());
+        let manifests = vec![
+            manifest_with_logs(vec![export_entry(0, 1), extra_data_update(0, 0xa1)]),
+            manifest_with_logs(Vec::new()),
+            manifest_with_logs(vec![
+                export_entry(0, 2),
+                export_entry(1, 3),
+                extra_data_update(1, 0xb1),
+            ]),
+            manifest_with_logs(vec![extra_data_update(0, 0xa2)]),
+        ];
+        let prev = ExportState::new(Vec::new()).unwrap();
+
+        let batched = AsmStfBatchProgram::<StrataAsmSpec>::compute_next_export_state(
+            prev.clone(),
+            &AsmStfBatchOutput::new(state.clone(), manifests.clone()),
+        );
+
+        let chained = manifests.into_iter().fold(prev, |export_state, manifest| {
+            AsmStfProgram::<StrataAsmSpec>::compute_next_export_state(
+                export_state,
+                &AsmStfOutput::new(state.clone(), manifest),
+            )
+        });
+        assert_eq!(batched, chained);
+
+        let container = &batched.containers()[0];
+        assert_eq!(container.entries_mmr().num_entries(), 2);
+        assert_eq!(container.extra_data(), &[0xa2; 32]);
     }
 
     #[test]
