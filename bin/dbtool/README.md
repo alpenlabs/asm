@@ -135,7 +135,8 @@ each verb prints copies straight back into the next command.
 
 `proof prune` drops ASM and Moho proofs together. `proof asm prune` and
 `proof moho prune` drop only their own kind. An ASM proof is pruned by its
-range's start height. None of them touch the mapping and status bookkeeping.
+range's end height, so a range that reaches the cutoff is kept. None of them
+touch the mapping and status bookkeeping.
 The scheduler proves a pruned proof again if it still needs it (see below), so
 pruning past the latest Moho proof re-proves every pruned step of the chain.
 
