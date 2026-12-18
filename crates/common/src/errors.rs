@@ -74,4 +74,8 @@ pub enum AsmError {
     /// Too many sections to fit into the anchor state (`MAX_SECTIONS`).
     #[error("too many sections: {0}")]
     TooManySections(#[source] ssz_types::Error),
+
+    /// A batch transition was given no blocks.
+    #[error("batch has no blocks")]
+    EmptyBatch,
 }

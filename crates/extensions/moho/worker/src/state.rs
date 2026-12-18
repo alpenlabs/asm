@@ -147,7 +147,7 @@ mod tests {
     use strata_asm_common::{AnchorState, AsmLogEntry};
     use strata_asm_logs::NewExportEntry;
     use strata_asm_params::AsmGenesisParams;
-    use strata_asm_proof_impl::moho_program::program::compute_anchor_state_commitment;
+    use strata_asm_proof_impl::moho_program::compute_anchor_state_commitment;
     use strata_asm_spec::construct_genesis_state;
     use strata_identifiers::{Buf32, L1BlockCommitment, L1BlockId};
     use strata_predicate::PredicateKey;

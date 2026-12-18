@@ -16,7 +16,7 @@ use strata_predicate::PredicateKey;
 use strata_test_utils_arb::ArbitraryGenerator;
 use strata_test_utils_btc::BtcMainnetSegment;
 
-use crate::moho_program::{input::AsmStepInput, program::compute_anchor_state_commitment};
+use crate::moho_program::{compute_anchor_state_commitment, single::AsmStepInput};
 
 /// Creates a single-step input from a fixed test Bitcoin block.
 pub fn create_asm_step_input() -> AsmStepInput {

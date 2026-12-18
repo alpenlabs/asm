@@ -19,7 +19,7 @@ use ssz::Encode;
 use strata_asm_common::AuxData;
 use strata_asm_logs::AsmStfUpdate;
 use strata_asm_proof_impl::{
-    moho_program::{input::AsmStepInput, program::advance_export_state_with_logs},
+    moho_program::{advance_export_state_with_logs, single::AsmStepInput},
     program::AsmStfProofProgram,
     test_utils::create_moho_state,
 };

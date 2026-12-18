@@ -13,6 +13,6 @@ mod tx_filter;
 mod types;
 
 pub use preprocess::pre_process_asm;
-pub use transition::compute_asm_transition;
+pub use transition::{compute_asm_batch_transition, compute_asm_transition};
 pub use tx_filter::group_txs_by_subprotocol;
-pub use types::{AsmPreProcessOutput, AsmStfInput, AsmStfOutput};
+pub use types::{AsmBlockInput, AsmPreProcessOutput, AsmStfBatchOutput, AsmStfInput, AsmStfOutput};

@@ -1,12 +1,21 @@
-//! Input types for the ASM STF Moho program.
+//! Single-block ASM STF program for the Moho runtime.
 //!
-//! This module defines [`AsmStepInput`], the per-step input consumed by the
-//! [`MohoProgram`](moho_runtime_interface::MohoProgram) implementation.
+//! [`AsmStfProgram`] proves one L1 block per step, reading an [`AsmStepInput`].
+use std::marker::PhantomData;
+
 use bitcoin::{hashes::Hash, Block};
-use moho_types::StateReference;
+use moho_runtime_interface::MohoProgram;
+use moho_types::{ExportState, InnerStateCommitment, StateReference};
 use ssz_derive::{Decode, Encode};
-use strata_asm_common::AuxData;
+use strata_asm_common::{AnchorState, AsmSpec, AuxData};
+use strata_asm_stf::{compute_asm_transition, AsmBlockInput, AsmStfOutput};
 use strata_btc_verification::{compute_block_hash, TxidInclusionProof};
+use strata_predicate::PredicateKey;
+
+use super::{
+    advance_export_state_with_logs, compute_anchor_state_commitment,
+    extract_next_predicate_from_logs,
+};
 
 /// Private input for a single ASM STF step.
 ///
@@ -68,7 +77,17 @@ impl AsmStepInput {
     pub fn coinbase_inclusion_proof(&self) -> Option<&TxidInclusionProof> {
         self.coinbase_inclusion_proof.as_ref()
     }
+
+    /// Borrows this input in the form the STF takes.
+    pub fn as_block_input(&self) -> AsmBlockInput<'_> {
+        AsmBlockInput {
+            block: &self.block,
+            aux_data: &self.aux_data,
+            coinbase_inclusion_proof: self.coinbase_inclusion_proof.as_ref(),
+        }
+    }
 }
+
 #[expect(unreachable_pub, reason = "used by ssz_derive field adapters")]
 mod block_ssz {
     use bitcoin::{
@@ -114,6 +133,59 @@ mod block_ssz {
         pub fn from_ssz_bytes(bytes: &[u8]) -> Result<Block, DecodeError> {
             deserialize(bytes).map_err(|err| DecodeError::BytesInvalid(err.to_string()))
         }
+    }
+}
+
+/// The ASM STF program adapted for the Moho runtime.
+///
+/// Implements [`MohoProgram`] to define how L1 Bitcoin blocks drive ASM state transitions
+/// within the recursive proof system. Each step validates a block, executes the ASM STF,
+/// and produces updated state, predicate keys, and export entries.
+#[derive(Debug)]
+pub struct AsmStfProgram<S>(PhantomData<S>);
+
+impl<S: AsmSpec> MohoProgram for AsmStfProgram<S> {
+    type State = AnchorState;
+
+    type StepInput = AsmStepInput;
+
+    type Spec = S;
+
+    type StepOutput = AsmStfOutput;
+
+    fn compute_input_reference(input: &AsmStepInput) -> StateReference {
+        input.compute_ref()
+    }
+
+    fn extract_prev_reference(input: &Self::StepInput) -> StateReference {
+        input.compute_prev_ref()
+    }
+
+    fn compute_state_commitment(state: &AnchorState) -> InnerStateCommitment {
+        compute_anchor_state_commitment(state)
+    }
+
+    fn process_transition(pre_state: &AnchorState, spec: &S, input: &AsmStepInput) -> AsmStfOutput {
+        compute_asm_transition(
+            spec,
+            pre_state,
+            input.block(),
+            input.aux_data(),
+            input.coinbase_inclusion_proof(),
+        )
+        .unwrap_or_else(|e| panic!("asm: compute transition failed: {e}"))
+    }
+
+    fn extract_post_state(output: &Self::StepOutput) -> &Self::State {
+        &output.state
+    }
+
+    fn extract_next_predicate(output: &Self::StepOutput) -> Option<PredicateKey> {
+        extract_next_predicate_from_logs(&output.manifest.logs)
+    }
+
+    fn compute_next_export_state(prev: ExportState, output: &Self::StepOutput) -> ExportState {
+        advance_export_state_with_logs(prev, &output.manifest.logs)
     }
 }
 

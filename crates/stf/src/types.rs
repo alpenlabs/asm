@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
-use bitcoin::block::Header;
+use bitcoin::{Block, block::Header};
 use strata_asm_common::{AnchorState, AsmManifest, AuxData, AuxRequests, TxInputRef};
+use strata_btc_verification::TxidInclusionProof;
 use strata_identifiers::Buf32;
 use strata_l1_txfmt::SubprotocolId;
 
@@ -31,5 +32,50 @@ pub struct AsmStfOutput {
 impl AsmStfOutput {
     pub fn new(state: AnchorState, manifest: AsmManifest) -> Self {
         Self { state, manifest }
+    }
+}
+
+/// One block's input to the ASM STF.
+#[derive(Debug, Clone, Copy)]
+pub struct AsmBlockInput<'i> {
+    pub block: &'i Block,
+    pub aux_data: &'i AuxData,
+    pub coinbase_inclusion_proof: Option<&'i TxidInclusionProof>,
+}
+
+/// Output of applying the ASM STF to a run of consecutive blocks.
+///
+/// Holds one manifest per block, oldest first, and is never empty.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AsmStfBatchOutput {
+    state: AnchorState,
+    manifests: Vec<AsmManifest>,
+}
+
+impl AsmStfBatchOutput {
+    /// Creates an output from the state after the last block and each block's manifest, oldest
+    /// first.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `manifests` is empty.
+    pub fn new(state: AnchorState, manifests: Vec<AsmManifest>) -> Self {
+        assert!(!manifests.is_empty(), "batch output has a manifest");
+        Self { state, manifests }
+    }
+
+    /// Returns the state after the last block.
+    pub fn state(&self) -> &AnchorState {
+        &self.state
+    }
+
+    /// Returns each block's manifest, oldest first.
+    pub fn manifests(&self) -> &[AsmManifest] {
+        &self.manifests
+    }
+
+    /// Returns the last block's manifest.
+    pub fn last_manifest(&self) -> &AsmManifest {
+        self.manifests.last().expect("batch output is never empty")
     }
 }
