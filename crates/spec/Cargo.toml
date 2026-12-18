@@ -12,6 +12,7 @@ default = []
 host = ["dep:strata-asm-worker", "dep:strata-predicate", "dep:thiserror"]
 
 [dependencies]
+strata-asm-checkpoint-types.workspace = true
 strata-asm-common.workspace = true
 strata-asm-params.workspace = true
 strata-asm-proto-admin.workspace = true

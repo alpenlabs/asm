@@ -16,6 +16,7 @@ strata-l1-txfmt.workspace = true
 
 arbitrary = { workspace = true, optional = true }
 bitcoin = { workspace = true, optional = true }
+hex.workspace = true
 serde.workspace = true
 ssz.workspace = true
 ssz_derive.workspace = true

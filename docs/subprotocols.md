@@ -81,13 +81,20 @@ So a change to `State`'s encoding is a consensus change. Once a chain runs the o
 the change needs a new `STATE_VERSION`, a new spec, and a migration in that spec's
 `prepare`. The steps are in [asm-upgrade-development.md](asm-upgrade-development.md).
 
+The genesis params can give a subprotocol's state as encoded bytes instead of a config, for a
+chain that starts from the states of one already running. Genesis construction decodes those
+bytes the same way the loader does, so they must be in the schema of the current
+`STATE_VERSION`.
+
 ## Adding a subprotocol
 
 1. Create the crates above and pick an unused ID.
-2. Add its genesis config to `SubprotocolInstance` in
-   [`crates/params`](../crates/params/src/params.rs).
+2. Add a variant to `SubprotocolInstance` in
+   [`crates/params`](../crates/params/src/genesis.rs) that carries a
+   `SubprotocolGenesis` of its genesis config.
 3. Build its genesis section in
-   [`crates/spec/src/genesis.rs`](../crates/spec/src/genesis.rs).
+   [`crates/spec/src/genesis.rs`](../crates/spec/src/genesis.rs) with `genesis_state` and
+   `genesis_section`, which handle both the config and the encoded state.
 4. Add it to a spec's `call_subprotocols`. On a live chain this means a new spec that adds
    the section in `prepare`.
 5. Size the list bounds in its `State` so that no chain can fill them; see

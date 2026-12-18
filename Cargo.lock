@@ -8296,6 +8296,7 @@ version = "0.6.0"
 dependencies = [
  "arbitrary",
  "bitcoin",
+ "hex",
  "proptest",
  "serde",
  "serde_json",
@@ -8722,6 +8723,7 @@ version = "0.6.0"
 dependencies = [
  "arbitrary",
  "strata-asm-admin-types",
+ "strata-asm-checkpoint-types",
  "strata-asm-common",
  "strata-asm-params",
  "strata-asm-proto-admin",

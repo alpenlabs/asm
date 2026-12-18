@@ -4,6 +4,9 @@
 //! questions that need the anchor, or another subprotocol's configuration, to answer.
 //! [`AsmGenesisParams`] runs those as part of its own deserialization, so a parameter file that
 //! parses has already been checked.
+//!
+//! These checks read configurations only. A subprotocol given as an encoded state is checked
+//! when the genesis state is built, because only the subprotocol's own crate can decode it.
 
 use strata_asm_admin_types::SignerNetworkMismatch;
 use strata_asm_bridge_types::SafeHarborNetworkMismatch;

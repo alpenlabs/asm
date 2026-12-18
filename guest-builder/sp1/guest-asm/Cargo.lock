@@ -2044,6 +2044,7 @@ dependencies = [
 name = "strata-asm-params"
 version = "0.6.0"
 dependencies = [
+ "hex",
  "serde",
  "ssz",
  "ssz_derive",
@@ -2232,6 +2233,7 @@ dependencies = [
 name = "strata-asm-spec"
 version = "0.6.0"
 dependencies = [
+ "strata-asm-checkpoint-types",
  "strata-asm-common",
  "strata-asm-params",
  "strata-asm-proto-admin",
