@@ -4,9 +4,10 @@
 //! [`AsmWorkerContext`](crate::worker_context::AsmWorkerContext): it wires the
 //! sled-backed proof store, the Moho-state store, the ASM anchor-state store,
 //! and the Bitcoin client into the concern traits the prover worker drives
-//! against. The proof-store traits are delegated to [`SledProofDb`]; Moho-state
-//! reads to [`SledMohoStateDb`]; anchor reads to [`SledAsmStateDb`]; aux reads to
-//! [`SledAsmAuxDataDb`]; and L1 block reads to the Bitcoin client.
+//! against. The proof-store and batch-plan traits are delegated to
+//! [`SledProofDb`]; Moho-state reads to [`SledMohoStateDb`]; anchor reads to
+//! [`SledAsmStateDb`]; aux reads to [`SledAsmAuxDataDb`]; and L1 block reads to
+//! the Bitcoin client.
 //!
 //! [`ProverContext`]: strata_asm_prover_worker::ProverContext
 
@@ -18,7 +19,7 @@ use moho_types::MohoState;
 use strata_asm_common::{AnchorState, AuxData};
 use strata_asm_moho_storage::{MohoStateDb, SledMohoStateDb};
 use strata_asm_prover_storage::{
-    ProofDb, RemoteProofMappingDb, RemoteProofMappingError, RemoteProofStatusDb,
+    BatchPlanDb, ProofDb, RemoteProofMappingDb, RemoteProofMappingError, RemoteProofStatusDb,
     RemoteProofStatusError, SledProofDb,
 };
 use strata_asm_prover_types::{AsmProof, L1Range, MohoProof, ProofId, RemoteProofId};
@@ -100,6 +101,21 @@ impl ProofDb for AsmProverContext {
 
     async fn prune(&self, before_height: u32) -> Result<(), Self::Error> {
         self.proof_db.prune(before_height).await
+    }
+}
+
+impl BatchPlanDb for AsmProverContext {
+    type Error = sled::Error;
+
+    async fn put_batch(&self, range: L1Range) -> Result<(), Self::Error> {
+        self.proof_db.put_batch(range).await
+    }
+
+    async fn get_batch_ending_at(
+        &self,
+        end: L1BlockCommitment,
+    ) -> Result<Option<L1Range>, Self::Error> {
+        self.proof_db.get_batch_ending_at(end).await
     }
 }
 

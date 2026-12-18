@@ -3,8 +3,9 @@
 //! The orchestrator's dependencies split into concerns, each backed by a
 //! distinct subsystem in production:
 //!
-//! - Proof persistence and remote-job tracking — reused verbatim from `strata-asm-prover-storage`
-//!   ([`ProofDb`], [`RemoteProofMappingDb`], [`RemoteProofStatusDb`], [`MohoStateDb`]).
+//! - Proof persistence, batch planning, and remote-job tracking — reused verbatim from
+//!   `strata-asm-prover-storage` ([`ProofDb`], [`BatchPlanDb`], [`RemoteProofMappingDb`],
+//!   [`RemoteProofStatusDb`]) — and Moho-state reads ([`MohoStateDb`]).
 //! - [`AnchorStateReader`] — reads persisted ASM anchor states.
 //! - [`AuxDataReader`] — reads per-block auxiliary data captured during STF execution.
 //! - [`L1BlockProvider`] — reads L1 blocks/headers from the Bitcoin source.
@@ -19,7 +20,7 @@ use std::error::Error as StdError;
 use bitcoin::{Block, block::Header};
 use strata_asm_common::{AnchorState, AuxData};
 use strata_asm_moho_storage::MohoStateDb;
-use strata_asm_prover_storage::{ProofDb, RemoteProofMappingDb, RemoteProofStatusDb};
+use strata_asm_prover_storage::{BatchPlanDb, ProofDb, RemoteProofMappingDb, RemoteProofStatusDb};
 use strata_identifiers::{L1BlockCommitment, L1BlockId};
 
 use crate::errors::ProverResult;
@@ -64,9 +65,9 @@ pub trait L1BlockProvider {
 /// Umbrella context the [`ProverService`](crate::ProverService) runs
 /// against.
 ///
-/// Combines proof persistence and remote-job tracking (reused from
-/// `strata-asm-prover-storage`), Moho-state reads, and the chain/state reads the
-/// [`InputBuilder`](crate::InputBuilder) needs. The blanket impl means any type
+/// Combines proof persistence, batch planning, and remote-job tracking (reused
+/// from `strata-asm-prover-storage`), Moho-state reads, and the chain/state reads
+/// the [`InputBuilder`](crate::InputBuilder) needs. The blanket impl means any type
 /// that implements all of the concern traits automatically implements
 /// `ProverContext`, so implementors never name it directly.
 ///
@@ -75,6 +76,7 @@ pub trait L1BlockProvider {
 /// backend already satisfies them.
 pub trait ProverContext:
     ProofDb<Error: StdError + Send + Sync + 'static>
+    + BatchPlanDb<Error: StdError + Send + Sync + 'static>
     + RemoteProofMappingDb<Error: StdError + Send + Sync + 'static>
     + RemoteProofStatusDb<Error: StdError + Send + Sync + 'static>
     + MohoStateDb<Error: StdError + Send + Sync + 'static>
@@ -86,6 +88,7 @@ pub trait ProverContext:
 
 impl<T> ProverContext for T where
     T: ProofDb<Error: StdError + Send + Sync + 'static>
+        + BatchPlanDb<Error: StdError + Send + Sync + 'static>
         + RemoteProofMappingDb<Error: StdError + Send + Sync + 'static>
         + RemoteProofStatusDb<Error: StdError + Send + Sync + 'static>
         + MohoStateDb<Error: StdError + Send + Sync + 'static>

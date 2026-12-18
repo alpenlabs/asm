@@ -245,13 +245,15 @@ trait ProofFetcher {
 /// stops at the first one: the peer is already rejected, so every further
 /// round-trip to it can only burn the tick.
 ///
-/// After a restart the queue reseeds with only the committed tip's Moho
-/// proof, so proofs pending at shutdown are not refetched and the local
-/// history can keep holes below the proven frontier. That is deliberate:
-/// the generator's prerequisite cascade exists because building `Moho(N)`
-/// consumes `Asm(N)` and `Moho(N-1)`, but fetching has no such dependency —
-/// a fetched `Moho(N)` subsumes its ancestors. The frontier, not a gapless
-/// history, is the invariant; proofs below it are prunable anyway.
+/// After a restart the planner enqueues only the Moho proof of the highest
+/// planned batch, plus the batches it plans above it. Proofs pending at
+/// shutdown below that batch are not refetched, and the local history can keep
+/// holes below the proven frontier. That is deliberate: the generator's
+/// prerequisite cascade exists because building a Moho proof consumes its
+/// batch's ASM proof and the Moho proof before the batch, but fetching has no
+/// such dependency — a fetched `Moho(N)` subsumes its ancestors. The frontier,
+/// not a gapless history, is the invariant; proofs below it are prunable
+/// anyway.
 // TODO(STR-4012): entries for blocks orphaned by our own reorg are never served by the
 // peer and are re-parked here forever (the generator at least proves its
 // orphans away). Since a Moho proof subsumes everything below it, entries at

@@ -17,6 +17,7 @@ use std::error::Error as StdError;
 
 use strata_asm_common::SpecId;
 use strata_asm_prover_types::L1Range;
+use strata_identifiers::L1BlockCommitment;
 use strata_predicate::PredicateKey;
 use thiserror::Error;
 
@@ -47,6 +48,15 @@ pub enum ProverError {
     /// The ASM program the parent authorizes cannot prove this many blocks in one step.
     #[error("ASM artifact for spec {spec_id} cannot prove {blocks} blocks in one step")]
     UnsupportedAsmRange { spec_id: SpecId, blocks: usize },
+
+    /// No planned batch ends at the block a Moho proof was requested for.
+    #[error("no planned ASM batch ends at {0}")]
+    UnplannedBlock(L1BlockCommitment),
+
+    /// Walking back from this block reached the genesis height without
+    /// reaching the genesis block.
+    #[error("{0} does not descend from the genesis block")]
+    PassedGenesis(L1BlockCommitment),
 
     /// The blocks of a range do not form one chain from its start to its end.
     #[error("ASM range {0} is not one chain of blocks")]
