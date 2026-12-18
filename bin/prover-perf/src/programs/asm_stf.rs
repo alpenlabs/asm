@@ -77,7 +77,7 @@ fn create_proof_input(host: &SP1Host) -> AsmStfProofInput {
         AsmStepFormat::Batch,
         moho_pre_state,
         inner_pre_state,
-        step_input,
+        vec![step_input],
     )
 }
 

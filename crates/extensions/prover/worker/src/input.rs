@@ -93,7 +93,7 @@ impl UnboundAsmProofInput {
             format,
             self.moho_pre_state,
             self.anchor_pre_state,
-            self.step,
+            vec![self.step],
         )
     }
 }
