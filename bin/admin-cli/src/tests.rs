@@ -630,6 +630,31 @@ fn params_file_supplies_the_chain_and_signers() {
 }
 
 #[test]
+fn params_file_with_an_admin_state_asks_for_explicit_signers() {
+    let [k0, _, _] = keys();
+    let mut params: Value = serde_json::from_str(TESTNET_PARAMS).unwrap();
+    let admin = params["genesis"]["subprotocols"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find_map(|s| s.get_mut("Admin"))
+        .unwrap();
+    *admin = json!("00");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("params.json");
+    fs::write(&path, params.to_string()).unwrap();
+    let authority = vec!["--params".to_owned(), path.display().to_string()];
+
+    let sigs = signatures(&asm_stf_vk_action(), 4, Network::Signet, &[(0, &k0)]);
+    let error = run_verify(authority, sigs).unwrap_err();
+
+    assert!(
+        format!("{error:#}").contains("instead of --params"),
+        "unexpected error: {error:#}"
+    );
+}
+
+#[test]
 fn params_file_excludes_explicit_signers() {
     let mut args = vec!["asm-admin", "verify", "--params", "params.json"];
     args.extend([
