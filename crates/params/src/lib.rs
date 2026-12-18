@@ -3,8 +3,10 @@
 //! [`AsmParams`] is the parameter file. It has two parts:
 //!
 //! - [`AsmGenesisParams`] bundles the L1 magic bytes, the genesis L1 view, and the list of active
-//!   [`SubprotocolInstance`]s needed to build the genesis state. The per-subprotocol configurations
-//!   are defined in each subprotocol's own types crate and only aggregated (and re-exported) here.
+//!   [`SubprotocolInstance`]s needed to build the genesis state. Each instance gives either the
+//!   subprotocol's init config or its encoded state; see [`SubprotocolGenesis`]. The
+//!   per-subprotocol configurations are defined in each subprotocol's own types crate and only
+//!   aggregated (and re-exported) here.
 //! - [`AsmRuntimeParams`] holds one optional section per spec after genesis, with the values that
 //!   spec reads while it executes.
 //!
@@ -23,7 +25,7 @@ mod runtime;
 mod test_fixtures;
 mod verification;
 
-pub use genesis::{AsmGenesisParams, SubprotocolInstance};
+pub use genesis::{AsmGenesisParams, SubprotocolGenesis, SubprotocolInstance};
 pub use params::AsmParams;
 pub use runtime::{AsmRuntimeParams, SpecV2Params};
 pub use strata_asm_admin_types::{AdministrationInitConfig, ConfirmationDepths};

@@ -44,7 +44,7 @@ mod transition;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_utils;
 
-pub use config::{CheckpointGenesisHeightMismatch, CheckpointInitConfig};
+pub use config::{CheckpointGenesisHeightMismatch, CheckpointInitConfig, check_genesis_tip_height};
 pub use error::CheckpointPayloadError;
 
 /// SSZ-generated types for serialization and merkleization.

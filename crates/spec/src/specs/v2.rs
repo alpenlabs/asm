@@ -73,7 +73,8 @@ impl AsmSpec for StrataAsmSpecV2 {
 
     fn construct_genesis_state(&self, params: &Self::GenesisParams) -> AnchorState {
         // A chain that starts under spec 2 holds the same state as one that upgrades to it at
-        // genesis, so any depths it carries replace the genesis admin config's here too.
+        // genesis, so any depths it carries replace the genesis admin state's here too, whether
+        // the params build that state from a config or give it as is.
         self.prepare(&crate::construct_genesis_state(params))
     }
 

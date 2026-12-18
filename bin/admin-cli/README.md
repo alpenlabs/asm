@@ -157,7 +157,7 @@ Without `--dry-run`, the commit and reveal transactions go out together as one p
 
 ### A rotated signer set
 
-The params file holds the signer sets from genesis. If a role's signers were rotated on chain, give the chain and the current signer set by hand instead of `--params`:
+The params file holds the signer sets from genesis. If a role's signers were rotated on chain, give the chain and the current signer set by hand instead of `--params`. Do the same when the params give the Admin subprotocol as an encoded state rather than a config, since this tool does not read the state:
 
 ```bash
 asm-admin verify --network bitcoin --magic STRA --threshold 2 \

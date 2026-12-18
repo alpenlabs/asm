@@ -2,7 +2,7 @@
 
 use std::{fs, num::NonZero, path::PathBuf, slice};
 
-use anyhow::{Context, anyhow, ensure};
+use anyhow::{Context, anyhow, bail, ensure};
 use bitcoin::{Address, Network, address::NetworkUnchecked};
 use clap::Args;
 use strata_asm_admin_threshold_sig::{
@@ -10,7 +10,7 @@ use strata_asm_admin_threshold_sig::{
     verify_threshold_signatures,
 };
 use strata_asm_admin_types::{AdministrationInitConfig, Role, UncheckedThresholdConfig};
-use strata_asm_params::AsmParams;
+use strata_asm_params::{AsmParams, SubprotocolGenesis};
 use strata_l1_txfmt::MagicBytes;
 
 /// Where the chain's network, magic and signer set come from.
@@ -117,9 +117,14 @@ fn chain_from_params(json: &str) -> anyhow::Result<Chain> {
     let params: AsmParams = serde_json::from_str(json).context("failed to parse")?;
     let genesis = params.genesis;
     let network = genesis.anchor.network;
-    let admin = genesis
-        .admin_config()
-        .context("no Admin subprotocol configured")?;
+    let admin = match genesis.admin() {
+        Some(SubprotocolGenesis::Config(admin)) => admin,
+        Some(SubprotocolGenesis::State(_)) => bail!(
+            "the params give the Admin subprotocol as an encoded state, which this tool does not \
+             read; give --network, --magic, --threshold and --signer instead of --params"
+        ),
+        None => bail!("no Admin subprotocol configured"),
+    };
     admin.check_signer_networks(network)?;
     Ok(Chain {
         network,

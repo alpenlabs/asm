@@ -25,12 +25,8 @@ pub struct CheckpointInitConfig {
 impl CheckpointInitConfig {
     /// Checks that the genesis L1 height is the height of the anchor the ASM starts from.
     ///
-    /// The genesis verified tip takes its L1 height from this config, while the manifest
-    /// history accumulator and the header verification state take theirs from the anchor.
-    /// Checkpoint coverage starts one block after the verified tip's height, so if the two
-    /// disagree, the first checkpoint asks for manifests the accumulator does not hold at
-    /// those positions. A height above every reachable L1 tip leaves no checkpoint that can
-    /// ever be accepted.
+    /// The genesis verified tip takes its L1 height from this config; see
+    /// [`check_genesis_tip_height`] for why that height must be the anchor's.
     ///
     /// # Errors
     ///
@@ -39,14 +35,36 @@ impl CheckpointInitConfig {
         &self,
         anchor_height: L1Height,
     ) -> Result<(), CheckpointGenesisHeightMismatch> {
-        if self.genesis_l1_height == anchor_height {
-            Ok(())
-        } else {
-            Err(CheckpointGenesisHeightMismatch {
-                checkpoint_height: self.genesis_l1_height,
-                anchor_height,
-            })
-        }
+        check_genesis_tip_height(self.genesis_l1_height, anchor_height)
+    }
+}
+
+/// Checks that the genesis verified tip's L1 height is the height of the anchor the ASM
+/// starts from.
+///
+/// The manifest history accumulator and the header verification state take their height from
+/// the anchor. Checkpoint coverage starts one block after the verified tip's height, so if the
+/// two disagree, the first checkpoint asks for manifests the accumulator does not hold at
+/// those positions. A height above every reachable L1 tip leaves no checkpoint that can ever
+/// be accepted.
+///
+/// The tip comes from a [`CheckpointInitConfig`], or from a genesis checkpoint state given as
+/// is.
+///
+/// # Errors
+///
+/// Returns [`CheckpointGenesisHeightMismatch`] if the heights differ.
+pub fn check_genesis_tip_height(
+    tip_height: L1Height,
+    anchor_height: L1Height,
+) -> Result<(), CheckpointGenesisHeightMismatch> {
+    if tip_height == anchor_height {
+        Ok(())
+    } else {
+        Err(CheckpointGenesisHeightMismatch {
+            checkpoint_height: tip_height,
+            anchor_height,
+        })
     }
 }
 

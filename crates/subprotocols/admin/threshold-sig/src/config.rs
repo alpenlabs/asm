@@ -20,9 +20,10 @@ pub const MAX_SIGNERS: usize = 256;
 ///
 /// [`Self::try_new`] and [`Self::apply_update`] enforce the invariants that span both
 /// fields: no repeated signer, no more than [`MAX_SIGNERS`] of them, and a threshold the
-/// signer set can actually meet. Decoding does not re-check them. The only encoded
-/// configurations are the ones this crate wrote into administration subprotocol state, and
-/// the ASM proof binds that state.
+/// signer set can actually meet. Decoding does not re-check them. Encoded configurations
+/// come from administration subprotocol state, which this crate wrote and the ASM proof
+/// binds, or from genesis params that give that state as is, which are trusted like the rest
+/// of genesis.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct ThresholdConfig {
     /// Addresses of all authorized signers.

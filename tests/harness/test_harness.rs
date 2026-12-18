@@ -44,7 +44,9 @@ use moho_types::MohoState;
 use strata_asm_common::{AnchorState, AsmLogEntry, AsmSpec};
 use strata_asm_manifest_types::AsmLog;
 use strata_asm_moho_worker::{MohoStateStore, MohoWorkerBuilder, MohoWorkerHandle};
-use strata_asm_params::{AdministrationInitConfig, AsmGenesisParams, SubprotocolInstance};
+use strata_asm_params::{
+    AdministrationInitConfig, AsmGenesisParams, SubprotocolGenesis, SubprotocolInstance,
+};
 use strata_asm_spec::StrataAsmSpec;
 use strata_asm_worker::{
     test_utils::{get_l1_anchor, TestAsmWorkerContext},
@@ -903,9 +905,15 @@ impl AsmTestHarnessBuilder {
         asm_params.anchor = genesis_view;
         for instance in &mut asm_params.subprotocols {
             match instance {
-                SubprotocolInstance::Admin(cfg) => *cfg = admin_config.clone(),
-                SubprotocolInstance::Bridge(cfg) => *cfg = bridge_config.clone(),
-                SubprotocolInstance::Checkpoint(cfg) => *cfg = checkpoint_config.clone(),
+                SubprotocolInstance::Admin(genesis) => {
+                    *genesis = SubprotocolGenesis::Config(admin_config.clone());
+                }
+                SubprotocolInstance::Bridge(genesis) => {
+                    *genesis = SubprotocolGenesis::Config(bridge_config.clone());
+                }
+                SubprotocolInstance::Checkpoint(genesis) => {
+                    *genesis = SubprotocolGenesis::Config(checkpoint_config.clone());
+                }
             }
         }
         let asm_params = Arc::new(asm_params);

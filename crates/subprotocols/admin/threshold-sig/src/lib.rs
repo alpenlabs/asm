@@ -20,7 +20,8 @@
 //! reorder. [`P2wpkhAddress`] encodes as its bare 20-byte witness program.
 //!
 //! Decoding checks layout, not meaning: it does not re-run the constructors. Encoded
-//! configurations come only from state this crate wrote and the ASM proof binds, and the two
+//! configurations come only from state this crate wrote and the ASM proof binds, or from
+//! genesis params that give that state, which are trusted like the rest of genesis. The two
 //! types that do arrive from transactions are re-validated by whatever consumes them —
 //! [`ThresholdConfig::apply_update`] for an update, and [`verify_threshold_signatures`] for a
 //! signature set.
