@@ -7,13 +7,12 @@ use crate::actions::UpdateId;
 /// A cancel of a queued update.
 ///
 /// Only `target_id` goes on chain. The handler rebuilds the rest from the update queued under
-/// that id, so a wrong id yields a different signing message and the signatures fail.
+/// that ID. The signing ruleset controls whether the ID itself is included in the message.
 #[derive(Clone, Debug, Eq, PartialEq, Arbitrary)]
 pub struct CancelAction {
     /// ID of the queued update to cancel.
     ///
-    /// Not part of the signing message. Update IDs come from a global counter, so a signer
-    /// cannot check one without looking up the live queue.
+    /// Update IDs come from a global counter, so a signer must check the live queue.
     target_id: UpdateId,
     /// The update queued under `target_id`. The signing message shows it, and its role is
     /// the one that must authorize the cancel.
@@ -57,6 +56,32 @@ mod tests {
         },
         signing_message::SigningMessage,
     };
+
+    #[test]
+    fn queue_bound_cancel_distinguishes_ids_for_identical_updates() {
+        let key = EvenPublicKey::try_from(Buf32::from([7; 32])).expect("valid x-only key");
+        let update = UpdateAction::Sequencer(SequencerUpdate::new(key));
+        let first = CancelAction::new(7, update.clone());
+        let second = CancelAction::new(8, update);
+        let message = SigningMessage::for_queue_bound_cancel(&first, 9, Network::Regtest);
+        let other = SigningMessage::for_queue_bound_cancel(&second, 9, Network::Regtest);
+
+        assert_eq!(
+            message.as_str(),
+            concat!(
+                "Strata ASM Administration v2\n",
+                "Network: regtest\n",
+                "Action: Cancel\n",
+                "Authorized By: Strata Sequencer Manager\n",
+                "Sequence: 9\n",
+                "Action Details:\n",
+                "  Target Update ID: 7\n",
+                "  Target Update: Sequencer Update\n",
+                "  New Sequencer Key: 0707070707070707070707070707070707070707070707070707070707070707",
+            ),
+        );
+        assert_ne!(message.compute_sighash(), other.compute_sighash());
+    }
 
     #[test]
     fn test_cancel_message_renders_target_update() {
