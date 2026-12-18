@@ -123,6 +123,11 @@ where
         // A follower fetches proofs from the peer its config names; the RPC
         // client is derived here so callers only ever supply the config.
         let peer: Option<HttpClient> = match &config.mode {
+            // The peer's proof RPC addresses an ASM proof by one block hash, so a
+            // follower cannot fetch a longer batch until fetches name ranges.
+            ProverMode::Follower(_) if config.batch.max_blocks.get() > 1 => {
+                return Err(ProverError::FollowerBatch(config.batch.max_blocks));
+            }
             ProverMode::Follower(follower) => Some(
                 HttpClientBuilder::default()
                     .build(&follower.peer_url)

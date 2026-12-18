@@ -13,7 +13,7 @@
 //! varies per implementor — are carried as a boxed `dyn Error`, which still
 //! chains through `source()`.
 
-use std::error::Error as StdError;
+use std::{error::Error as StdError, num::NonZeroU32};
 
 use strata_asm_common::SpecId;
 use strata_asm_prover_types::L1Range;
@@ -69,6 +69,10 @@ pub enum ProverError {
     /// The selected ASM host does not match the parent state's predicate.
     #[error("parent predicate does not match the loaded ASM artifact for spec {spec_id}")]
     UnsupportedAsmPredicate { spec_id: SpecId },
+
+    /// Follower mode was configured with batches of more than one block.
+    #[error("follower mode proves one block per ASM proof, but max_blocks is {0}")]
+    FollowerBatch(NonZeroU32),
 
     /// A required dependency was not supplied to the builder.
     #[error("missing required dependency: {0}")]

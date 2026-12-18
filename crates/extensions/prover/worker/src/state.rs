@@ -98,6 +98,7 @@ pub(crate) struct PeerHealth {
 impl<C, H> ProverServiceState<C, H>
 where
     C: ProverContext + Send + Sync,
+    H: Sync,
 {
     /// Creates the service state.
     ///
@@ -122,7 +123,7 @@ where
             .await
             .map_err(|e| ProverError::storage("failed to fetch latest moho proof", e))?
             .map(|(block, _)| block);
-        let planner = BatchPlanner::new(input_builder.genesis());
+        let planner = BatchPlanner::new(input_builder.genesis(), config.batch.max_blocks);
 
         Ok(Self {
             ctx,
@@ -147,7 +148,10 @@ where
     pub(crate) async fn plan_commit(&mut self, block: L1BlockCommitment) -> ProverResult<()> {
         debug!(%block, "moho worker committed block, planning its proofs");
         self.last_committed = Some(block);
-        let store = ContextPlanStore { ctx: &self.ctx };
+        let store = ContextPlanStore {
+            ctx: &self.ctx,
+            asm: &self.asm,
+        };
         self.planner
             .plan_commit(&store, &mut self.queue, block)
             .await
@@ -156,7 +160,10 @@ where
     /// Plans from the last committed block again if the planner has not
     /// planned it yet: at startup, or after a planning step failed.
     pub(crate) async fn recover_plan(&mut self) -> ProverResult<()> {
-        let store = ContextPlanStore { ctx: &self.ctx };
+        let store = ContextPlanStore {
+            ctx: &self.ctx,
+            asm: &self.asm,
+        };
         self.planner
             .recover(&store, &mut self.queue, self.last_committed)
             .await

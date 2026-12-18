@@ -339,7 +339,8 @@ where
         let receipt = match &proof_id {
             ProofId::Asm(range) => {
                 // The peer keys proofs by block hash, which can only address
-                // single-block ranges — the only kind the worker creates.
+                // single-block ranges. A follower plans only those, because it
+                // runs with `max_blocks` at 1.
                 if range.start() != range.end() {
                     return Err(ProverError::PeerUnaddressable("multi-block ASM range"));
                 }
@@ -415,6 +416,7 @@ mod tests {
     fn peer_status(last_proven: Option<u32>) -> ProverStatus {
         ProverStatus {
             pending: 0,
+            open_batch: None,
             last_committed: None,
             last_proven: last_proven.map(commitment),
         }

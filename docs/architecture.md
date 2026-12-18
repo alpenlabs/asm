@@ -149,8 +149,9 @@ bitcoind ─────────────────▶ block watcher �
   keyed by height, so before each fold it makes the stored entries match the parent's export
   state.
 - **Prover worker** ([`crates/extensions/prover/worker`](../crates/extensions/prover/worker))
-  follows the Moho worker. It requests an ASM step proof and a Moho recursive proof per
-  block from a remote or native prover, and stores the results.
+  follows the Moho worker. It groups committed blocks into batches and requests an ASM step
+  proof and a Moho recursive proof per batch from a remote or native prover, and stores the
+  results (see [Proofs](#proofs)).
 - **RPC** serves state, manifests, proofs, and export entry proofs under the `strata_asm`
   namespace. The proof methods are defined in
   [`crates/extensions/prover/rpc`](../crates/extensions/prover/rpc), and the rest in
@@ -172,7 +173,7 @@ The runner uses three sled databases:
 - **Moho DB** ([`crates/extensions/moho/storage`](../crates/extensions/moho/storage)): Moho
   states and export entries.
 - **Proof DB** ([`crates/extensions/prover/storage`](../crates/extensions/prover/storage)):
-  proofs and remote prover bookkeeping. Only opened with an orchestrator.
+  proofs, the batch plan, and remote prover bookkeeping. Only opened with an orchestrator.
 
 Nothing deletes what an abandoned reorg branch wrote. The workers repair the height-keyed
 data, the manifest hash MMR and the export entries, before each step, as described above.
@@ -196,3 +197,19 @@ for it, once for a single block per step and once for a batch of consecutive blo
 spec. Guests from spec 3 on read batches. The Moho recursive guest comes from the
 [moho](https://github.com/alpenlabs/moho) release, fetched by
 [`contrib/fetch_moho_artifacts.sh`](../contrib/fetch_moho_artifacts.sh).
+
+The prover proves a batch of consecutive blocks with one ASM step proof and one Moho
+recursion. Most of a step proof's cost is paid once per proof, so a batch pays it once for all
+of its blocks. Only a batch's last block gets a Moho proof. Committed blocks gather in an open
+batch until it holds `[orchestrator.batch] max_blocks` blocks, which defaults to 1. A batch
+also ends at a block that updates the ASM predicate, and after one block while the authorized
+guest reads one block per step, as the guests for specs 0 to 2 do. A follower fetches proofs by
+block hash, so it runs with `max_blocks` at 1, and so must its peer.
+
+Proofs are keyed by their range, so the prover writes each batch's range to the proof DB
+before it queues the proofs, and never cuts those blocks again. A change to `max_blocks` moves
+only the batches still to be planned. The open batch lives only in memory. On startup, and on a
+commit that does not build on the last planned block, the prover walks back to the last block
+that is proven or that ends a planned batch, and plans every block it passed. That walk also
+finds blocks the Moho worker never announced, such as those of a branch L1 reorganized back
+to.

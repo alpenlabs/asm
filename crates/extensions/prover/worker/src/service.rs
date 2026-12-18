@@ -47,6 +47,7 @@ where
     fn get_status(state: &Self::State) -> Self::Status {
         ProverStatus {
             pending: state.queue.len(),
+            open_batch: state.planner.open_batch(),
             last_committed: state.last_committed,
             last_proven: state.last_proven,
         }

@@ -1,6 +1,6 @@
 //! Configuration for the proof orchestrator.
 
-use std::{fmt, path::PathBuf, time::Duration};
+use std::{fmt, num::NonZeroU32, path::PathBuf, time::Duration};
 
 use k256::schnorr::SigningKey;
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,42 @@ pub struct OrchestratorConfig {
     /// How the worker obtains proofs. Omit for [`ProverMode::Generator`].
     #[serde(default)]
     pub mode: ProverMode,
+
+    /// How committed blocks are grouped into ASM step proofs. Omit to prove
+    /// one block per step.
+    #[serde(default)]
+    pub batch: BatchConfig,
+}
+
+/// How committed blocks are grouped into batches, each proven by one ASM step
+/// proof and consumed by one Moho recursion.
+///
+/// A batch's range is recorded when it is sealed, so changing this moves only
+/// the batches still to be planned.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchConfig {
+    /// Most blocks one ASM step proof covers.
+    ///
+    /// A batch can end earlier: at a block that updates the ASM predicate, and
+    /// after one block while the authorized program reads one block per step,
+    /// as the guests for specs 0 to 2 do.
+    ///
+    /// A follower fetches proofs by block hash, so it needs 1 here, and so does
+    /// the peer it fetches from.
+    #[serde(default = "default_max_blocks")]
+    pub max_blocks: NonZeroU32,
+}
+
+impl Default for BatchConfig {
+    fn default() -> Self {
+        Self {
+            max_blocks: default_max_blocks(),
+        }
+    }
+}
+
+fn default_max_blocks() -> NonZeroU32 {
+    NonZeroU32::MIN
 }
 
 /// How the prover worker obtains proofs.
@@ -226,6 +262,22 @@ mod tests {
     fn mode_defaults_to_generator() {
         let config: OrchestratorConfig = toml::from_str(BASE).expect("should parse");
         assert!(matches!(config.mode, ProverMode::Generator));
+    }
+
+    #[test]
+    fn batch_size_defaults_to_one_block() {
+        let config: OrchestratorConfig = toml::from_str(BASE).expect("should parse");
+        assert_eq!(config.batch.max_blocks.get(), 1);
+    }
+
+    #[test]
+    fn batch_size_parses() {
+        let src = format!("{BASE}\n[batch]\nmax_blocks = 8\n");
+        let config: OrchestratorConfig = toml::from_str(&src).expect("should parse");
+        assert_eq!(config.batch.max_blocks.get(), 8);
+
+        let src = format!("{BASE}\n[batch]\nmax_blocks = 0\n");
+        assert!(toml::from_str::<OrchestratorConfig>(&src).is_err());
     }
 
     #[test]

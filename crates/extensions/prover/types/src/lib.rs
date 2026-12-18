@@ -16,6 +16,11 @@ pub struct ProverStatus {
     /// Number of proofs queued but not yet submitted or fetched.
     pub pending: usize,
 
+    /// Blocks committed but not yet sealed into a batch, so not yet counted in
+    /// `pending`. `None` when there are none.
+    #[serde(default)]
+    pub open_batch: Option<L1Range>,
+
     /// Most recent block the Moho worker committed, if any — from the
     /// current session's commit subscription, or persisted state after a
     /// restart.
