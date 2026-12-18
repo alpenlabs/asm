@@ -13,9 +13,11 @@
 //! varies per implementor — are carried as a boxed `dyn Error`, which still
 //! chains through `source()`.
 
-use std::error::Error as StdError;
+use std::{error::Error as StdError, num::NonZeroU32};
 
 use strata_asm_common::SpecId;
+use strata_asm_prover_types::L1Range;
+use strata_identifiers::L1BlockCommitment;
 use strata_predicate::PredicateKey;
 use thiserror::Error;
 
@@ -43,9 +45,22 @@ pub enum ProverError {
     #[error("ASM artifact is not configured: {0:?}")]
     UnknownArtifact(PredicateKey),
 
-    /// Only single-block ASM inputs are currently supported.
-    #[error("ASM proofs require a single-block range")]
-    UnsupportedAsmRange,
+    /// The ASM program the parent authorizes cannot prove this many blocks in one step.
+    #[error("ASM artifact for spec {spec_id} cannot prove {blocks} blocks in one step")]
+    UnsupportedAsmRange { spec_id: SpecId, blocks: usize },
+
+    /// No planned batch ends at the block a Moho proof was requested for.
+    #[error("no planned ASM batch ends at {0}")]
+    UnplannedBlock(L1BlockCommitment),
+
+    /// Walking back from this block reached the genesis height without
+    /// reaching the genesis block.
+    #[error("{0} does not descend from the genesis block")]
+    PassedGenesis(L1BlockCommitment),
+
+    /// The blocks of a range do not form one chain from its start to its end.
+    #[error("ASM range {0} is not one chain of blocks")]
+    DisconnectedRange(L1Range),
 
     /// The loaded ASM host does not match the expected artifact record.
     #[error("loaded ASM artifact does not match the expected predicate for spec {spec_id}")]
@@ -54,6 +69,10 @@ pub enum ProverError {
     /// The selected ASM host does not match the parent state's predicate.
     #[error("parent predicate does not match the loaded ASM artifact for spec {spec_id}")]
     UnsupportedAsmPredicate { spec_id: SpecId },
+
+    /// Follower mode was configured with batches of more than one block.
+    #[error("follower mode proves one block per ASM proof, but max_blocks is {0}")]
+    FollowerBatch(NonZeroU32),
 
     /// A required dependency was not supplied to the builder.
     #[error("missing required dependency: {0}")]
@@ -191,7 +210,7 @@ impl ProverError {
         matches!(
             self,
             Self::UnsupportedAsmPredicate { .. }
-                | Self::UnsupportedAsmRange
+                | Self::UnsupportedAsmRange { .. }
                 | Self::UnknownArtifact(_)
         )
     }

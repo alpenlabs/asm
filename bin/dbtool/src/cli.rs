@@ -95,7 +95,8 @@ pub(crate) enum ProofResource {
     /// Bulk-remove ASM and Moho proofs below a height. Leaves the mapping and
     /// status bookkeeping untouched.
     Prune {
-        /// Remove proofs with (start) height strictly below this.
+        /// Remove Moho proofs anchored, and ASM proofs whose range ends,
+        /// strictly below this height.
         #[arg(long)]
         before: u32,
     },
@@ -114,7 +115,7 @@ pub(crate) enum ProofAsmVerb {
     /// Bulk-remove ASM proofs below a height. Leaves Moho proofs and the
     /// mapping and status bookkeeping untouched.
     Prune {
-        /// Remove proofs whose range starts strictly below this height.
+        /// Remove proofs whose range ends strictly below this height.
         #[arg(long)]
         before: u32,
     },

@@ -1,5 +1,6 @@
 //! [Sled](https://docs.rs/sled)-backed implementation of [`super::ProofDb`],
-//! [`super::RemoteProofMappingDb`], and [`super::RemoteProofStatusDb`].
+//! [`super::RemoteProofMappingDb`], [`super::RemoteProofStatusDb`], and
+//! [`super::BatchPlanDb`].
 //!
 //! All data is stored in a single sled database with separate trees for each
 //! concern. Keys use big-endian height encoding so that sled's lexicographic
@@ -9,6 +10,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use strata_asm_prover_types::L1Range;
 use strata_identifiers::{Buf32, L1BlockCommitment, L1BlockId};
 
+mod batch_plan;
 mod proof_db;
 mod remote_mapping;
 mod remote_status;
@@ -17,8 +19,9 @@ pub use self::{remote_mapping::RemoteProofMappingError, remote_status::RemotePro
 
 /// Sled-backed proof database.
 ///
-/// Implements [`super::ProofDb`], [`super::RemoteProofMappingDb`], and
-/// [`super::RemoteProofStatusDb`] using five sled trees within a single database.
+/// Implements [`super::ProofDb`], [`super::RemoteProofMappingDb`],
+/// [`super::RemoteProofStatusDb`], and [`super::BatchPlanDb`] using six sled
+/// trees within a single database.
 /// Proof keys are encoded with big-endian heights so that sled's lexicographic
 /// ordering matches block-height ordering.
 /// Remote proof IDs use their inner byte vector verbatim, without a serialization wrapper.
@@ -34,16 +37,19 @@ pub struct SledProofDb {
     pub(crate) remote_to_proof: sled::Tree,
     /// Status tracking: `RemoteProofId` (raw bytes) → `RemoteProofStatus` (CBOR-encoded).
     pub(crate) remote_proof_status: sled::Tree,
+    /// Planned ASM batches: end `[height‖blkid]` (36 bytes) → start `[height‖blkid]` (36 bytes).
+    pub(crate) asm_batch_plan: sled::Tree,
 }
 
 impl SledProofDb {
     /// Tree names the store occupies within its sled database.
-    const TREE_NAMES: [&'static str; 5] = [
+    const TREE_NAMES: [&'static str; 6] = [
         "asm_proofs",
         "moho_proofs",
         "proof_to_remote",
         "remote_to_proof",
         "remote_proof_status",
+        "asm_batch_plan",
     ];
 
     /// Opens the proof trees on an already-open sled database.
@@ -58,6 +64,7 @@ impl SledProofDb {
             proof_to_remote,
             remote_to_proof,
             remote_proof_status,
+            asm_batch_plan,
         ] = Self::TREE_NAMES;
         Ok(Self {
             asm_proofs: db.open_tree(asm_proofs)?,
@@ -65,6 +72,7 @@ impl SledProofDb {
             proof_to_remote: db.open_tree(proof_to_remote)?,
             remote_to_proof: db.open_tree(remote_to_proof)?,
             remote_proof_status: db.open_tree(remote_proof_status)?,
+            asm_batch_plan: db.open_tree(asm_batch_plan)?,
         })
     }
 
@@ -75,7 +83,9 @@ impl SledProofDb {
     /// operator-supplied path — check this before opening.
     pub fn exists_in(db: &sled::Db) -> bool {
         let names = db.tree_names();
-        Self::TREE_NAMES
+        // Proof databases written before the batch plan existed lack its tree.
+        // They are still proof databases, and opening one adds the tree.
+        Self::TREE_NAMES[..Self::TREE_NAMES.len() - 1]
             .iter()
             .all(|tree| names.iter().any(|name| name.as_ref() == tree.as_bytes()))
     }
@@ -229,6 +239,18 @@ mod tests {
         assert!(!SledProofDb::exists_in(&db)); // probing twice creates nothing
 
         SledProofDb::open(&db).expect("failed to open proof trees");
+        assert!(SledProofDb::exists_in(&db));
+    }
+
+    // A proof DB written before the batch plan existed is still a proof DB.
+    #[test]
+    fn exists_in_accepts_a_db_without_the_batch_plan() {
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
+        let db = sled::open(dir.path()).expect("failed to open sled db");
+        SledProofDb::open(&db).expect("failed to open proof trees");
+        db.drop_tree("asm_batch_plan")
+            .expect("failed to drop the plan tree");
+
         assert!(SledProofDb::exists_in(&db));
     }
 

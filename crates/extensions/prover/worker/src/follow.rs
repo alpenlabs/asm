@@ -245,13 +245,15 @@ trait ProofFetcher {
 /// stops at the first one: the peer is already rejected, so every further
 /// round-trip to it can only burn the tick.
 ///
-/// After a restart the queue reseeds with only the committed tip's Moho
-/// proof, so proofs pending at shutdown are not refetched and the local
-/// history can keep holes below the proven frontier. That is deliberate:
-/// the generator's prerequisite cascade exists because building `Moho(N)`
-/// consumes `Asm(N)` and `Moho(N-1)`, but fetching has no such dependency —
-/// a fetched `Moho(N)` subsumes its ancestors. The frontier, not a gapless
-/// history, is the invariant; proofs below it are prunable anyway.
+/// After a restart the planner enqueues only the Moho proof of the highest
+/// planned batch, plus the batches it plans above it. Proofs pending at
+/// shutdown below that batch are not refetched, and the local history can keep
+/// holes below the proven frontier. That is deliberate: the generator's
+/// prerequisite cascade exists because building a Moho proof consumes its
+/// batch's ASM proof and the Moho proof before the batch, but fetching has no
+/// such dependency — a fetched `Moho(N)` subsumes its ancestors. The frontier,
+/// not a gapless history, is the invariant; proofs below it are prunable
+/// anyway.
 // TODO(STR-4012): entries for blocks orphaned by our own reorg are never served by the
 // peer and are re-parked here forever (the generator at least proves its
 // orphans away). Since a Moho proof subsumes everything below it, entries at
@@ -337,7 +339,8 @@ where
         let receipt = match &proof_id {
             ProofId::Asm(range) => {
                 // The peer keys proofs by block hash, which can only address
-                // single-block ranges — the only kind the worker creates.
+                // single-block ranges. A follower plans only those, because it
+                // runs with `max_blocks` at 1.
                 if range.start() != range.end() {
                     return Err(ProverError::PeerUnaddressable("multi-block ASM range"));
                 }
@@ -413,6 +416,7 @@ mod tests {
     fn peer_status(last_proven: Option<u32>) -> ProverStatus {
         ProverStatus {
             pending: 0,
+            open_batch: None,
             last_committed: None,
             last_proven: last_proven.map(commitment),
         }

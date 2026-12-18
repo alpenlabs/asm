@@ -2,28 +2,29 @@
 //!
 //! [`AsmProverContext`] is the prover-side analogue of
 //! [`AsmWorkerContext`](crate::worker_context::AsmWorkerContext): it wires the
-//! sled-backed proof store, the Moho-state store, the ASM anchor-state store,
-//! and the Bitcoin client into the concern traits the prover worker drives
-//! against. The proof-store traits are delegated to [`SledProofDb`]; Moho-state
-//! reads to [`SledMohoStateDb`]; anchor reads to [`SledAsmStateDb`]; aux reads to
+//! sled-backed proof store, the Moho-state store, the ASM anchor-state and
+//! manifest stores, and the Bitcoin client into the concern traits the prover
+//! worker drives against. The proof-store and batch-plan traits are delegated
+//! to [`SledProofDb`]; Moho-state reads to [`SledMohoStateDb`]; anchor reads to
+//! [`SledAsmStateDb`]; log reads to [`SledAsmManifestDb`]; aux reads to
 //! [`SledAsmAuxDataDb`]; and L1 block reads to the Bitcoin client.
 //!
 //! [`ProverContext`]: strata_asm_prover_worker::ProverContext
 
 use std::sync::Arc;
 
-use asm_storage::{SledAsmAuxDataDb, SledAsmStateDb};
+use asm_storage::{SledAsmAuxDataDb, SledAsmManifestDb, SledAsmStateDb};
 use bitcoin::{Block, block::Header};
 use moho_types::MohoState;
-use strata_asm_common::{AnchorState, AuxData};
+use strata_asm_common::{AnchorState, AsmLogEntry, AuxData};
 use strata_asm_moho_storage::{MohoStateDb, SledMohoStateDb};
 use strata_asm_prover_storage::{
-    ProofDb, RemoteProofMappingDb, RemoteProofMappingError, RemoteProofStatusDb,
+    BatchPlanDb, ProofDb, RemoteProofMappingDb, RemoteProofMappingError, RemoteProofStatusDb,
     RemoteProofStatusError, SledProofDb,
 };
 use strata_asm_prover_types::{AsmProof, L1Range, MohoProof, ProofId, RemoteProofId};
 use strata_asm_prover_worker::{
-    AnchorStateReader, AuxDataReader, L1BlockProvider, ProverError, ProverResult,
+    AnchorStateReader, AsmLogReader, AuxDataReader, L1BlockProvider, ProverError, ProverResult,
 };
 use strata_btc_types::L1BlockIdBitcoinExt;
 use strata_identifiers::{L1BlockCommitment, L1BlockId};
@@ -42,6 +43,7 @@ pub(crate) struct AsmProverContext {
     proof_db: SledProofDb,
     moho_state_db: SledMohoStateDb,
     state_db: Arc<SledAsmStateDb>,
+    manifest_db: Arc<SledAsmManifestDb>,
     aux_db: Arc<SledAsmAuxDataDb>,
     bitcoin_client: Arc<RetryingBitcoinClient>,
 }
@@ -51,6 +53,7 @@ impl AsmProverContext {
         proof_db: SledProofDb,
         moho_state_db: SledMohoStateDb,
         state_db: Arc<SledAsmStateDb>,
+        manifest_db: Arc<SledAsmManifestDb>,
         aux_db: Arc<SledAsmAuxDataDb>,
         bitcoin_client: Arc<RetryingBitcoinClient>,
     ) -> Self {
@@ -58,6 +61,7 @@ impl AsmProverContext {
             proof_db,
             moho_state_db,
             state_db,
+            manifest_db,
             aux_db,
             bitcoin_client,
         }
@@ -100,6 +104,21 @@ impl ProofDb for AsmProverContext {
 
     async fn prune(&self, before_height: u32) -> Result<(), Self::Error> {
         self.proof_db.prune(before_height).await
+    }
+}
+
+impl BatchPlanDb for AsmProverContext {
+    type Error = sled::Error;
+
+    async fn put_batch(&self, range: L1Range) -> Result<(), Self::Error> {
+        self.proof_db.put_batch(range).await
+    }
+
+    async fn get_batch_ending_at(
+        &self,
+        end: L1BlockCommitment,
+    ) -> Result<Option<L1Range>, Self::Error> {
+        self.proof_db.get_batch_ending_at(end).await
     }
 }
 
@@ -211,6 +230,21 @@ impl AnchorStateReader for AsmProverContext {
                 source: e.into(),
             })?
             .ok_or(ProverError::NotFound("anchor state not found"))
+    }
+}
+
+impl AsmLogReader for AsmProverContext {
+    fn get_asm_logs(&self, blockid: &L1BlockCommitment) -> ProverResult<Vec<AsmLogEntry>> {
+        // The ASM worker commits each block's manifest before its anchor state,
+        // so a block the Moho worker committed always has one.
+        self.manifest_db
+            .get(blockid)
+            .map_err(|e| ProverError::Storage {
+                context: "failed to read ASM manifest",
+                source: e.into(),
+            })?
+            .map(|manifest| manifest.logs().to_vec())
+            .ok_or(ProverError::NotFound("ASM manifest not found for block"))
     }
 }
 

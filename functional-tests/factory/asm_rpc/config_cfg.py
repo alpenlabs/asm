@@ -108,6 +108,16 @@ ProverMode = GeneratorMode | FollowerMode
 
 
 @dataclass
+class BatchConfig:
+    """How committed blocks are grouped into ASM step proofs.
+
+    Mirrors `BatchConfig` in crates/extensions/prover/worker/src/config.rs.
+    """
+
+    max_blocks: int
+
+
+@dataclass
 class OrchestratorConfig:
     """Proof orchestrator configuration.
 
@@ -121,6 +131,8 @@ class OrchestratorConfig:
     asm_artifacts: list[AsmArtifact]
     # None omits the key, selecting generator mode on the Rust side.
     mode: ProverMode | None = None
+    # None omits the key, proving one block per step.
+    batch: BatchConfig | None = None
 
 
 @dataclass
