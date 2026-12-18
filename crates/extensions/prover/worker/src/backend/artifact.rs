@@ -79,11 +79,23 @@ impl<H: ZkVmHost> AsmProofHost<H> {
 impl<H: ZkVmRemoteHost + Sync> AsmProofHost<H> {
     /// Submits only inputs whose parent predicate matches this bound host, in
     /// the step format this host declares.
+    ///
+    /// # Errors
+    ///
+    /// [`ProverError::UnsupportedAsmRange`] if the host's step format cannot
+    /// carry the input's blocks.
     pub(crate) async fn start_proving(
         &self,
         input: UnboundAsmProofInput,
     ) -> ProverResult<H::ProofId> {
         self.require_predicate(input.parent_predicate())?;
+        let blocks = input.block_count();
+        if !self.descriptor.step_format.carries(blocks) {
+            return Err(ProverError::UnsupportedAsmRange {
+                spec_id: self.descriptor.spec_id,
+                blocks,
+            });
+        }
         let input = input.into_proof_input(self.descriptor.step_format);
         AsmStfProofProgram::start_proving(&input, &self.host)
             .await
@@ -119,11 +131,34 @@ impl<H> AsmProofHost<H> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
     use k256::schnorr::SigningKey;
+    use strata_asm_proof_impl::test_utils::{
+        create_asm_step_input, create_genesis_anchor_state, create_moho_state,
+    };
     use strata_asm_spec::StrataAsmSpec;
     use zkaleido_native_adapter::NativeHost;
 
     use super::*;
+
+    /// Binds a single-block host that only counts how often it is asked to
+    /// prove.
+    fn counting_host(seed: u8) -> (AsmProofHost<NativeHost>, Arc<AtomicUsize>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = calls.clone();
+        let host = NativeHost::new(
+            SigningKey::from_slice(&[seed; 32]).expect("valid test key"),
+            move |_| {
+                observed.fetch_add(1, Ordering::SeqCst);
+            },
+        );
+        let bound = AsmProofHost::bind::<StrataAsmSpec>(host, AsmStepFormat::Single).unwrap();
+        (bound, calls)
+    }
 
     #[test]
     fn bound_host_uses_its_key_and_allows_same_spec_key_rotation() {
@@ -185,29 +220,12 @@ mod tests {
 
     #[tokio::test]
     async fn mismatched_parent_never_reaches_the_prover() {
-        use std::sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        };
-
-        use strata_asm_proof_impl::test_utils::{
-            create_asm_step_input, create_genesis_anchor_state, create_moho_state,
-        };
-
-        let calls = Arc::new(AtomicUsize::new(0));
-        let observed = calls.clone();
-        let host = NativeHost::new(
-            SigningKey::from_slice(&[3; 32]).expect("valid test key"),
-            move |_| {
-                observed.fetch_add(1, Ordering::SeqCst);
-            },
-        );
-        let bound = AsmProofHost::bind::<StrataAsmSpec>(host, AsmStepFormat::Single).unwrap();
+        let (bound, calls) = counting_host(3);
         let input = |predicate| {
             let step = create_asm_step_input();
             let anchor_pre_state = create_genesis_anchor_state(step.block());
             let moho_pre_state = create_moho_state(&anchor_pre_state, predicate);
-            UnboundAsmProofInput::new(moho_pre_state, anchor_pre_state, step)
+            UnboundAsmProofInput::new(moho_pre_state, anchor_pre_state, vec![step])
         };
 
         let rejected = input(PredicateKey::always_accept());
@@ -220,5 +238,23 @@ mod tests {
         let accepted = input(bound.descriptor().predicate().clone());
         bound.start_proving(accepted).await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// A guest that reads one block per step never receives a longer range.
+    #[tokio::test]
+    async fn single_block_host_never_receives_a_range() {
+        let (bound, calls) = counting_host(4);
+        let step = create_asm_step_input();
+        let anchor_pre_state = create_genesis_anchor_state(step.block());
+        let moho_pre_state =
+            create_moho_state(&anchor_pre_state, bound.descriptor().predicate().clone());
+        let input =
+            UnboundAsmProofInput::new(moho_pre_state, anchor_pre_state, vec![step.clone(), step]);
+
+        assert!(matches!(
+            bound.start_proving(input).await,
+            Err(ProverError::UnsupportedAsmRange { blocks: 2, .. })
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 }

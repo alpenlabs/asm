@@ -15,25 +15,26 @@
 //! attest to out of this node's own state — an [`ExpectedAttestation`] — and
 //! comparing what the receipt commits against it whole. Checking field by
 //! field would instead need an argument per field for why the ones left out
-//! are already pinned, and those arguments live in the guest rather than here:
-//! the ASM program derives both of a step's references from the same block
-//! header, for instance, so matching the target already pins the origin.
-//! Comparing the whole value needs no such argument, and cannot quietly stop
-//! covering a field that Moho adds to an attestation later.
+//! are already pinned, and those arguments live in the guest rather than here.
+//! A one-block ASM step, for instance, takes both of its references from the
+//! same block header, so matching the target pins the origin. That fails for a
+//! batch, which can end at the same block but start at another one. Comparing
+//! the whole value needs no such argument, and cannot quietly stop covering a
+//! field that Moho adds to an attestation later.
 //!
 //! A transition is a pair of [`StateRefAttestation`]s either way, each binding
 //! a block's Moho [`StateReference`] — its block hash — to the
 //! [`MohoStateCommitment`](moho_types::MohoStateCommitment) of the state at
-//! it. An ASM step runs from the block's parent to the block. A Moho recursion
-//! runs from genesis to the block, and
+//! it. An ASM step runs from the parent of its range's first block to the
+//! range's last block. A Moho recursion runs from genesis to the block, and
 //! [`chain`](moho_types::RecursiveMohoAttestation::chain) carries that anchor
 //! forward untouched for the life of the chain — which is why a recursion
 //! built with no previous proof, anchored at its own parent, has to be caught
 //! here: it is a truthful but far weaker claim than the one we file it under.
 //!
 //! The predicate an ASM step is checked against is part of what is derived
-//! from this node's state, not a key fixed at startup: the parent block's Moho
-//! state names the program authorized to execute the block, and after an
+//! from this node's state, not a key fixed at startup: the Moho state the step
+//! starts from names the program authorized to execute it, and after an
 //! upgrade that differs from the one earlier blocks ran under.
 //!
 //! Moho receipts carry one extra beyond the transition. The predicate key
@@ -85,8 +86,9 @@ pub enum VerifyError {
     #[error("receipt attests to target {0}")]
     WrongTarget(Box<EndpointMismatch>),
 
-    /// The receipt's transition starts somewhere ours does not — the block's
-    /// parent for an ASM step, the genesis anchor for a Moho recursion.
+    /// The receipt's transition starts somewhere ours does not — the parent of
+    /// the range's first block for an ASM step, the genesis anchor for a Moho
+    /// recursion.
     #[error("receipt attests to origin {0}")]
     WrongOrigin(Box<EndpointMismatch>),
 
@@ -121,17 +123,18 @@ impl fmt::Display for EndpointMismatch {
 ///
 /// One variant per proof kind, mirroring the two attestations Moho
 /// distinguishes: an ASM step proof commits a [`StepMohoAttestation`] covering
-/// one block, a Moho recursive proof a [`RecursiveMohoAttestation`] covering
-/// the chain from genesis. Built by
+/// a range of blocks, a Moho recursive proof a [`RecursiveMohoAttestation`]
+/// covering the chain from genesis. Built by
 /// [`ProofVerifier::expected_attestation`] and compared whole by
 /// [`ProofVerifier::verify`], which also takes the proof kind from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExpectedAttestation {
-    /// An ASM step proof: from the block's parent into the block.
+    /// An ASM step proof: from the parent of the range's first block into its
+    /// last block.
     Step {
         /// The transition the receipt has to commit.
         attestation: StepMohoAttestation,
-        /// The ASM predicate the parent's Moho state authorizes for the block.
+        /// The ASM predicate the step's starting Moho state authorizes.
         ///
         /// Not committed by the receipt, so it takes no part in the
         /// comparison; the receipt has to satisfy it instead.
@@ -199,16 +202,13 @@ impl<'a> ProofVerifier<'a> {
         proof_id: &ProofId,
     ) -> ProverResult<ExpectedAttestation> {
         match proof_id {
-            // The worker only ever proves single-block ranges, and a step runs
-            // from the block's parent into the block.
             ProofId::Asm(range) => {
-                let block = range.end();
-                let parent = parent_commitment(ctx, block).await?;
+                let parent = parent_commitment(ctx, range.start()).await?;
                 let parent_state = moho_state(ctx, parent).await?;
                 Ok(ExpectedAttestation::Step {
                     attestation: StepMohoAttestation::new(
                         attestation(parent, &parent_state),
-                        attested(ctx, block).await?,
+                        attested(ctx, range.end()).await?,
                     ),
                     predicate: parent_state.next_predicate().clone(),
                 })
