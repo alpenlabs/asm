@@ -197,13 +197,13 @@ where
             // ASM step proofs depend only on worker-persisted state, never on
             // another proof, so there is nothing to defer on.
             ProofId::Asm(range) => {
-                let runtime_input = self
+                let input = self
                     .input_builder
-                    .build_asm_runtime_input(self.ctx, range)
+                    .build_asm_proof_input(self.ctx, range)
                     .await?;
                 self.asm
-                    .get(runtime_input.moho_pre_state().next_predicate())?
-                    .start_proving(&runtime_input)
+                    .get(input.parent_predicate())?
+                    .start_proving(input)
                     .await?
             }
             ProofId::Moho(block) => {

@@ -6,6 +6,7 @@
 //! - [`StrataAsmSpecV1`] — its successor, which commits `OperatorClaimUnlockV1` export leaves.
 //! - [`StrataAsmSpecV2`] — the successor to both, which replaces the admin confirmation depths with
 //!   the ones in the `spec_v2` section of the runtime params, if there is one.
+//! - [`StrataAsmSpecV3`] — spec 2's rules under a guest that proves batches of blocks.
 //! - [`construct_genesis_state`] — builds the genesis
 //!   [`AnchorState`](strata_asm_common::AnchorState) from
 //!   [`AsmGenesisParams`](strata_asm_params::AsmGenesisParams).
@@ -17,7 +18,7 @@ mod genesis;
 mod specs;
 
 pub use genesis::construct_genesis_state;
-pub use specs::{StrataAsmSpec, StrataAsmSpecV1, StrataAsmSpecV2};
+pub use specs::{StrataAsmSpec, StrataAsmSpecV1, StrataAsmSpecV2, StrataAsmSpecV3};
 
 #[cfg(feature = "host")]
 pub mod host;

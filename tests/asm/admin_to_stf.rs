@@ -13,14 +13,12 @@ use harness::{
     test_harness::{AsmTestHarnessBuilder, Setup},
 };
 use integration_tests::harness;
-use moho_runtime_impl::RuntimeInput;
 use moho_types::ExportState;
-use ssz::Encode;
 use strata_asm_common::AuxData;
 use strata_asm_logs::AsmStfUpdate;
 use strata_asm_proof_impl::{
     moho_program::{advance_export_state_with_logs, single::AsmStepInput},
-    program::AsmStfProofProgram,
+    program::{AsmStepFormat, AsmStfProofInput, AsmStfProofProgram},
     test_utils::create_moho_state,
 };
 use strata_asm_spec::StrataAsmSpec;
@@ -94,7 +92,8 @@ async fn test_asm_predicate_update_emits_log() {
 /// 1. Set up harness with `confirmation_depth=2`, submit predicate update (always_accept →
 ///    never_accept)
 /// 2. Mine blocks to trigger activation, capturing the pre-state and activation block
-/// 3. Build `RuntimeInput` from the captured state/block and run `AsmStfProofProgram::execute()`
+/// 3. Build `AsmStfProofInput` from the captured state/block and run
+///    `AsmStfProofProgram::execute()`
 /// 4. Verify the output attestation's post-state commitment reflects the new predicate
 #[tokio::test(flavor = "multi_thread")]
 async fn test_proof_program_reflects_predicate_update() {
@@ -153,15 +152,6 @@ async fn test_proof_program_reflects_predicate_update() {
     let initial_export_state = ExportState::new(vec![]).unwrap();
     let moho_pre_state = create_moho_state(&pre_anchor_state, initial_predicate);
 
-    // Construct RuntimeInput and execute the proof program.
-    let runtime_input = RuntimeInput::new(
-        moho_pre_state,
-        pre_anchor_state.as_ssz_bytes(),
-        step_input.as_ssz_bytes(),
-    );
-    let attestation = AsmStfProofProgram::execute(&runtime_input, StrataAsmSpec)
-        .expect("AsmStfProofProgram::execute failed");
-
     // Independently compute the expected post-state.
     let stf_output = compute_asm_transition(
         &StrataAsmSpec,
@@ -171,6 +161,16 @@ async fn test_proof_program_reflects_predicate_update() {
         Some(&coinbase_inclusion_proof),
     )
     .expect("compute_asm_transition failed");
+
+    // Construct the proof input and execute the proof program.
+    let input = AsmStfProofInput::new(
+        AsmStepFormat::Single,
+        moho_pre_state,
+        pre_anchor_state,
+        step_input,
+    );
+    let attestation = AsmStfProofProgram::execute(&input, StrataAsmSpec)
+        .expect("AsmStfProofProgram::execute failed");
 
     // The post MohoState should carry `never_accept` as the next predicate,
     // because the queued AsmStfUpdate log was emitted during the transition.

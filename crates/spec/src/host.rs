@@ -6,8 +6,8 @@
 //! mapping. Keep it immutable across restarts, as required by [`ExecutionRegistry`].
 //!
 //! Callers also supply the chain's [`AsmRuntimeParams`]. A spec that reads a section of them,
-//! such as [`StrataAsmSpecV2`], must see the same section, or the same absence of one, as its
-//! proof guest baked in, or native execution and proofs disagree.
+//! such as [`StrataAsmSpecV2`] or [`StrataAsmSpecV3`], must see the same section, or the same
+//! absence of one, as its proof guest baked in, or native execution and proofs disagree.
 //!
 //! The worker owns per-block selection, upgrade activation, and reorg recovery. An embedded
 //! caller configures it with the same native assembly as the runner:
@@ -34,12 +34,12 @@
 //! ```
 
 use strata_asm_common::{AnchorState, AsmSpec, SpecId};
-use strata_asm_params::{AsmParams, AsmRuntimeParams};
+use strata_asm_params::{AsmParams, AsmRuntimeParams, ConfirmationDepths};
 use strata_asm_worker::{ExecutionRegistry, WorkerError};
 use strata_predicate::PredicateKey;
 use thiserror::Error;
 
-use crate::{StrataAsmSpec, StrataAsmSpecV1, StrataAsmSpecV2};
+use crate::{StrataAsmSpec, StrataAsmSpecV1, StrataAsmSpecV2, StrataAsmSpecV3};
 
 /// A failure to assemble the configured native execution targets.
 #[derive(Debug, Error)]
@@ -65,6 +65,8 @@ pub enum CompiledSpec {
     /// The successor to both, which installs the admin confirmation depths from the
     /// `spec_v2` section of [`AsmRuntimeParams`], if there is one.
     V2,
+    /// Spec 2's rules, under a guest that proves batches of blocks. Reads the same section.
+    V3,
 }
 
 impl CompiledSpec {
@@ -74,6 +76,7 @@ impl CompiledSpec {
             StrataAsmSpec::ID => Ok(Self::V0),
             StrataAsmSpecV1::ID => Ok(Self::V1),
             StrataAsmSpecV2::ID => Ok(Self::V2),
+            StrataAsmSpecV3::ID => Ok(Self::V3),
             _ => Err(NativeAssemblyError::UnsupportedSpec(id)),
         }
     }
@@ -87,6 +90,7 @@ impl CompiledSpec {
             Self::V0 => StrataAsmSpec.construct_genesis_state(&params.genesis),
             Self::V1 => StrataAsmSpecV1.construct_genesis_state(&params.genesis),
             Self::V2 => spec_v2(&params.runtime).construct_genesis_state(&params.genesis),
+            Self::V3 => spec_v3(&params.runtime).construct_genesis_state(&params.genesis),
         })
     }
 
@@ -100,6 +104,7 @@ impl CompiledSpec {
             Self::V0 => registry.register(predicate, StrataAsmSpec)?,
             Self::V1 => registry.register(predicate, StrataAsmSpecV1)?,
             Self::V2 => registry.register(predicate, spec_v2(runtime))?,
+            Self::V3 => registry.register(predicate, spec_v3(runtime))?,
         }
         Ok(())
     }
@@ -107,12 +112,19 @@ impl CompiledSpec {
 
 /// Builds spec 2 from the `spec_v2` section of the runtime params, if there is one.
 pub fn spec_v2(runtime: &AsmRuntimeParams) -> StrataAsmSpecV2 {
-    StrataAsmSpecV2::new(
-        runtime
-            .spec_v2
-            .as_ref()
-            .map(|section| section.confirmation_depths.clone()),
-    )
+    StrataAsmSpecV2::new(spec_v2_depths(runtime))
+}
+
+/// Builds spec 3 from the `spec_v2` section of the runtime params, if there is one.
+pub fn spec_v3(runtime: &AsmRuntimeParams) -> StrataAsmSpecV3 {
+    StrataAsmSpecV3::new(spec_v2_depths(runtime))
+}
+
+fn spec_v2_depths(runtime: &AsmRuntimeParams) -> Option<ConfirmationDepths> {
+    runtime
+        .spec_v2
+        .as_ref()
+        .map(|section| section.confirmation_depths.clone())
 }
 
 /// Builds the native registry from trusted `(predicate, spec_id)` associations.
@@ -184,6 +196,10 @@ mod tests {
             (
                 PredicateKey::try_new(PredicateTypeId::AlwaysAccept, vec![2]).unwrap(),
                 StrataAsmSpecV2::ID,
+            ),
+            (
+                PredicateKey::try_new(PredicateTypeId::AlwaysAccept, vec![3]).unwrap(),
+                StrataAsmSpecV3::ID,
             ),
         ];
         let registry = build_execution_registry(targets.clone(), &runtime_params()).unwrap();

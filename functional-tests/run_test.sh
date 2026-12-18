@@ -37,11 +37,12 @@ cargo build --bin dbtool
 # asm-admin signs and broadcasts admin transactions for the tests that submit them.
 cargo build --bin asm-admin
 if [[ "$ASM_PROVER_BACKEND" == "sp1" ]]; then
-  # Produces guest-builder/sp1/generated/{asm,moho}.elf and asm-predicate.txt, which the tests
-  # read. The local ASM guest build is opt-in, so ask for it here; it compiles the newest spec
+  # Produces guest-builder/sp1/generated/{asm,moho}.elf and asm-predicate.txt. The tests read
+  # moho.elf; none proves with the local ASM guest yet. The local ASM guest build is opt-in, so
+  # ask for it here; it compiles the newest spec
   # with the spec_v2 section of $ASM_PARAMS_PATH baked in. BUILD_VKEY also builds the ELF. The Moho
-  # guest comes from a moho release. The spec 0 guest comes from an ASM release, and the prover
-  # envs download it themselves.
+  # guest comes from a moho release. Guests for older specs come from ASM releases, and the prover
+  # envs download them themselves.
   BUILD_VKEY=1 cargo build -p strata-asm-sp1-guest-builder --release
   ./contrib/fetch_moho_artifacts.sh
 fi

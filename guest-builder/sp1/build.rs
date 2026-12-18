@@ -118,7 +118,7 @@ fn main() {
 }
 
 /// Reads the `spec_v2` section of the params file at `ASM_PARAMS_PATH`, which the guest bakes in.
-/// Without one, spec 2 keeps the chain's depths, so the guest bakes in the absence instead.
+/// Without one, specs 2 and 3 keep the chain's depths, so the guest bakes in the absence instead.
 ///
 /// Only that section is baked in, so sections for later specs never change this guest. The
 /// guest reads it from `<GENERATED_DIR>` rather than from the host path, because a

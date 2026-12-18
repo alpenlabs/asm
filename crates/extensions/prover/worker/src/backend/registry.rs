@@ -57,7 +57,7 @@ impl<H> AsmHostRegistry<H> {
 mod tests {
     use k256::schnorr::SigningKey;
     use strata_asm_common::{AnchorState, AsmSpec, SpecId, Stage};
-    use strata_asm_proof_impl::statements::process_asm_stf;
+    use strata_asm_proof_impl::program::AsmStepFormat;
     use strata_asm_spec::StrataAsmSpec;
     use zkaleido_native_adapter::NativeHost;
 
@@ -89,8 +89,10 @@ mod tests {
 
     fn host<S: AsmSpec>(seed: u8) -> AsmProofHost<NativeHost> {
         let key = SigningKey::from_slice(&[seed; 32]).expect("valid test key");
-        let host = NativeHost::new(key, |zkvm| process_asm_stf(zkvm, &StrataAsmSpec));
-        AsmProofHost::bind::<S>(host).expect("native host binds")
+        let host = NativeHost::new(key, |zkvm| {
+            AsmStepFormat::Single.process(zkvm, &StrataAsmSpec)
+        });
+        AsmProofHost::bind::<S>(host, AsmStepFormat::Single).expect("native host binds")
     }
 
     #[test]

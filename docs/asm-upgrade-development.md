@@ -38,15 +38,20 @@ chain.
      `AsmRuntimeParams`, named after the spec (`spec_v2`), and takes the section as constructor
      arguments. The native catalog, the runner's proof host, and the guest each build it from
      that section. A network whose file has no section keeps the values already in state, so the
-     spec takes the section as an `Option`. Install the values into state in `prepare`, so no
-     later spec reads an earlier spec's section.
+     spec takes the section as an `Option`. Install the values into state in `prepare`, so a
+     later spec doesn't need the section. Spec 3 still reads `spec_v2`, because it can take over
+     from spec 0 or 1 and then installs the same values spec 2 would. Taking over from spec 2, it
+     installs nothing.
 2. **Register it in the native catalog.** Add a `CompiledSpec` variant in
    `crates/spec/src/host.rs`, and extend `CompiledSpec::resolve`, `construct_genesis_state`, and
    `register_execution`. Native callers (the runner and OL) get it through
    `build_execution_registry`.
 3. **Register the proof host.** Add the matching arm to `load_asm_host` in
    `bin/asm-runner/src/bootstrap.rs`. It is kept out of `strata-asm-spec::host` so native callers
-   take no prover dependency.
+   take no prover dependency. The arm also declares the step format the spec's guest reads. The
+   guests released for specs 0 to 2 read one block per step (`AsmStepFormat::Single`). Later
+   guests read a batch of consecutive blocks (`AsmStepFormat::Batch`), and the prover encodes
+   each step to match the host that proves it.
 4. **Build its guest.** Each guest compiles one concrete spec; the witness cannot select rules.
    The local guest (`guest-builder/sp1/guest-asm/src/main.rs`) always compiles the newest spec,
    so point it at the new one. Older specs keep the guest from the

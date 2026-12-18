@@ -5,12 +5,12 @@ use bitcoind_async_client::{Auth, Client};
 use strata_asm_moho_worker::MohoWorkerBuilder;
 use strata_asm_params::{AsmParams, AsmRuntimeParams};
 use strata_asm_prover_worker::{
-    ArtifactSource, AsmProofHost, InputBuilder, ProofBackend, ProofHost, ProverWorkerBuilder,
-    load_spec_host,
+    ArtifactSource, AsmProofHost, AsmStepFormat, InputBuilder, ProofBackend, ProofHost,
+    ProverWorkerBuilder, load_spec_host,
 };
 use strata_asm_spec::{
     StrataAsmSpec, StrataAsmSpecV1,
-    host::{CompiledSpec, build_execution_registry, spec_v2},
+    host::{CompiledSpec, build_execution_registry, spec_v2, spec_v3},
 };
 use strata_asm_worker::AsmWorkerBuilder;
 use strata_predicate::PredicateKey;
@@ -261,10 +261,20 @@ async fn load_asm_host(
     expected: &PredicateKey,
     runtime: &AsmRuntimeParams,
 ) -> Result<AsmProofHost<ProofHost>> {
+    // Every guest released for specs 0 to 2 reads one block per step. Later guests read batches.
     let host = match spec {
-        CompiledSpec::V0 => load_spec_host(source, expected, StrataAsmSpec).await?,
-        CompiledSpec::V1 => load_spec_host(source, expected, StrataAsmSpecV1).await?,
-        CompiledSpec::V2 => load_spec_host(source, expected, spec_v2(runtime)).await?,
+        CompiledSpec::V0 => {
+            load_spec_host(source, expected, StrataAsmSpec, AsmStepFormat::Single).await?
+        }
+        CompiledSpec::V1 => {
+            load_spec_host(source, expected, StrataAsmSpecV1, AsmStepFormat::Single).await?
+        }
+        CompiledSpec::V2 => {
+            load_spec_host(source, expected, spec_v2(runtime), AsmStepFormat::Single).await?
+        }
+        CompiledSpec::V3 => {
+            load_spec_host(source, expected, spec_v3(runtime), AsmStepFormat::Batch).await?
+        }
     };
     Ok(host)
 }
