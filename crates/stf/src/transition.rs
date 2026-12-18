@@ -2,11 +2,13 @@
 //! glues together block‐level validation, a set of pluggable subprotocols, and the global chain
 //! view into a single deterministic state transition.
 
-use bitcoin::Block;
+use std::collections::BTreeMap;
+
+use bitcoin::{Block, block::Header};
 use ssz_types::VariableList;
 use strata_asm_common::{
-    AnchorState, AsmError, AsmManifest, AsmResult, AsmSpec, AuxData, ChainViewState,
-    VerifiedAuxData,
+    AnchorState, AsmError, AsmManifest, AsmResult, AsmSpec, AuxData, ChainViewState, SubprotocolId,
+    TxInputRef, VerifiedAuxData,
 };
 use strata_btc_verification::{
     BlockWithWtxids, TxidInclusionProof, check_block_integrity, check_block_integrity_with_wtxids,
@@ -17,6 +19,7 @@ use crate::{
     group_txs_by_subprotocol,
     manager::SubprotoManager,
     stage::{FinishStage, LoaderStage, ProcessStage},
+    tx_filter::group_non_coinbase_txs,
     types::AsmStfOutput,
 };
 
@@ -35,7 +38,15 @@ pub fn compute_asm_transition<S: AsmSpec>(
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> AsmResult<AsmStfOutput> {
     let wtxids_root = check_block_integrity(block, coinbase_inclusion_proof)?;
-    apply_checked_block(spec, pre_state, block, wtxids_root, aux_data)
+    let protocol_txs = group_txs_by_subprotocol(pre_state.magic(), block);
+    apply_checked_block(
+        spec,
+        pre_state,
+        &block.header,
+        protocol_txs,
+        wtxids_root,
+        aux_data,
+    )
 }
 
 /// Same as [`compute_asm_transition`], but uses the wtxids that `block` already carries.
@@ -47,15 +58,25 @@ pub fn compute_asm_transition_with_wtxids<S: AsmSpec>(
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> AsmResult<AsmStfOutput> {
     let wtxids_root = check_block_integrity_with_wtxids(block, coinbase_inclusion_proof)?;
-    apply_checked_block(spec, pre_state, block.block(), wtxids_root, aux_data)
+    let protocol_txs = group_non_coinbase_txs(pre_state.magic(), block.tag_candidates());
+    apply_checked_block(
+        spec,
+        pre_state,
+        block.header(),
+        protocol_txs,
+        wtxids_root,
+        aux_data,
+    )
 }
 
 /// Runs the transition for a block whose body already passed the integrity check, which returned
-/// `wtxids_root`: the witness txids root (segwit) or txids root (legacy).
+/// `wtxids_root`: the witness txids root (segwit) or txids root (legacy). `protocol_txs` holds its
+/// SPS-50 tagged transactions, grouped by subprotocol.
 fn apply_checked_block<S: AsmSpec>(
     spec: &S,
     pre_state: &AnchorState,
-    block: &Block,
+    header: &Header,
+    protocol_txs: BTreeMap<SubprotocolId, Vec<TxInputRef<'_>>>,
     wtxids_root: Buf32,
     aux_data: &AuxData,
 ) -> AsmResult<AsmStfOutput> {
@@ -68,7 +89,7 @@ fn apply_checked_block<S: AsmSpec>(
     // This ensures the block header follows proper Bitcoin consensus rules and chain continuity.
     let (mut pow_state, mut history_accumulator) = pre_state.chain_view.clone().into_parts();
     pow_state
-        .check_and_update(&block.header)
+        .check_and_update(header)
         .map_err(AsmError::InvalidL1Header)?;
 
     let verified_aux_data =
@@ -79,8 +100,7 @@ fn apply_checked_block<S: AsmSpec>(
     // feed into subprotocols.
     let current_l1ref = &pow_state.last_verified_block;
 
-    // 3. Restructure the raw input to be formatted according to what we want.
-    let protocol_txs = group_txs_by_subprotocol(pre_state.magic(), block);
+    // 3. The caller has already grouped the tagged transactions by subprotocol.
 
     let mut manager = SubprotoManager::new();
 

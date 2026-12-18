@@ -71,7 +71,8 @@ async fn init_asm_host() -> SP1Host {
 /// inner-state commitment for the caller to persist alongside the proof.
 fn create_runtime_input(host: &SP1Host) -> (RuntimeInput, MohoState) {
     let step_input = create_asm_step_input();
-    let inner_pre_state = create_deterministic_genesis_anchor_state(step_input.block());
+    let inner_pre_state =
+        create_deterministic_genesis_anchor_state(step_input.block().expect("built from a block"));
     let moho_pre_state = create_moho_state(
         &inner_pre_state,
         compute_sp1_predicate_key(host.program_id().0),

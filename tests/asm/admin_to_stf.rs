@@ -8,6 +8,7 @@
     reason = "test dependencies shared across test suite"
 )]
 
+use bitcoin::consensus::serialize;
 use harness::{
     admin::{asm_stf_vk_update, AdminExt, DEFAULT_CONFIRMATION_DEPTH},
     test_harness::{AsmTestHarnessBuilder, Setup},
@@ -24,9 +25,9 @@ use strata_asm_proof_impl::{
     test_utils::create_moho_state,
 };
 use strata_asm_spec::StrataAsmSpec;
-use strata_asm_stf::compute_asm_transition;
+use strata_asm_stf::{compute_asm_transition, compute_asm_transition_with_wtxids};
 use strata_asm_worker::WorkerError;
-use strata_btc_verification::TxidInclusionProof;
+use strata_btc_verification::{BlockWithWtxids, TxidInclusionProof};
 use strata_predicate::PredicateKey;
 
 /// Verifies ASM predicate updates emit an `AsmStfUpdate` log in the manifest after activation.
@@ -199,4 +200,54 @@ async fn test_proof_program_reflects_predicate_update() {
         Some(WorkerError::UnsupportedExecutionPredicate(_))
     ));
     assert_eq!(harness.get_latest_asm_state().unwrap(), committed);
+}
+
+/// Verifies that the guest's selective block decode yields the same transition as the full
+/// decode on a block whose SPS-50 transaction changes the anchor state.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_selective_decode_matches_full_decode() {
+    let Setup {
+        harness,
+        admin: mut ctx,
+        ..
+    } = AsmTestHarnessBuilder::default().build().await;
+
+    let block_hash = harness
+        .submit_admin_action(&mut ctx, asm_stf_vk_update(PredicateKey::never_accept()))
+        .await
+        .unwrap();
+    let block = harness.get_block(block_hash).await.unwrap();
+    let parent = harness
+        .commitment_of(block.header.prev_blockhash)
+        .await
+        .unwrap();
+    let pre_state = harness.get_asm_state_at(&parent).unwrap();
+    let proof = TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
+    let aux_data = AuxData::default();
+
+    let decoded = BlockWithWtxids::decode(&serialize(&block)).unwrap();
+    assert!(
+        decoded.txdata().is_none(),
+        "the coinbase commits to witness data, so the decode is selective"
+    );
+    assert!(
+        decoded.tag_candidates().len() < block.txdata.len() - 1,
+        "the block holds transactions the selective decode skips"
+    );
+
+    let full = compute_asm_transition(&StrataAsmSpec, &pre_state, &block, &aux_data, Some(&proof))
+        .expect("full transition");
+    let selective = compute_asm_transition_with_wtxids(
+        &StrataAsmSpec,
+        &pre_state,
+        &decoded,
+        &aux_data,
+        Some(&proof),
+    )
+    .expect("selective transition");
+    assert_eq!(full, selective);
+    assert_ne!(
+        full.state, pre_state,
+        "the admin transaction changes the state"
+    );
 }
