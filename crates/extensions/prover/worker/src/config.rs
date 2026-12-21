@@ -44,8 +44,8 @@ pub struct OrchestratorConfig {
 /// How committed blocks are grouped into batches, each proven by one ASM step
 /// proof and consumed by one Moho recursion.
 ///
-/// A restart with a new value cuts every block above the last proven one
-/// again, so ASM proofs already made there for the old cut go unused.
+/// A restart with a new value cuts the blocks above the last proven one again,
+/// but keeps every range that already has an ASM proof or a job in flight.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchConfig {
     /// Most blocks one ASM step proof covers.
