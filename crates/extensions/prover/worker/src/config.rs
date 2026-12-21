@@ -25,6 +25,11 @@ pub struct OrchestratorConfig {
     ///
     /// Required in both modes: a follower still proves locally when its peer
     /// is unavailable or lagging.
+    ///
+    /// The worker refuses to start if the proof DB holds Moho proofs made by
+    /// another program. To change the program on such a node, first remove
+    /// every Moho proof, as [`proving_genesis`](Self::proving_genesis)
+    /// describes.
     pub moho: ArtifactSource,
 
     /// Every ASM release this prover can prove.

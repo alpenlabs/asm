@@ -81,6 +81,19 @@ pub enum ProverError {
         configured: L1BlockCommitment,
     },
 
+    /// The proof store holds Moho proofs made under another Moho predicate
+    /// than the configured Moho program's. The Moho guest checks the previous
+    /// proof under the predicate it proves with, so it cannot extend them.
+    #[error(
+        "stored Moho proofs were made under {stored}, not the configured Moho predicate {configured}"
+    )]
+    MohoPredicateMismatch {
+        /// The predicate the stored proofs were made under.
+        stored: PredicateKey,
+        /// The predicate of the configured Moho program.
+        configured: PredicateKey,
+    },
+
     /// A required dependency was not supplied to the builder.
     #[error("missing required dependency: {0}")]
     MissingDependency(&'static str),

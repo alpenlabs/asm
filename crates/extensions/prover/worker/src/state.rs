@@ -14,7 +14,6 @@ use crate::{
     errors::{ProverError, ProverResult},
     input::InputBuilder,
     queue::PendingProofQueue,
-    verify::check_proof_genesis,
 };
 
 /// Service state for the prover worker.
@@ -117,10 +116,11 @@ where
     ///
     /// # Errors
     ///
-    /// [`ProverError::GenesisMismatch`] if the stored Moho proofs start from
-    /// another block than the input builder's genesis, such as after the
-    /// proving genesis changed. Every proof built on them would fail
-    /// verification, and the worker would prove the same blocks forever.
+    /// [`ProverError::GenesisMismatch`] or [`ProverError::MohoPredicateMismatch`]
+    /// if the stored Moho proofs start from another block than the input
+    /// builder's genesis or were made by another Moho program, such as after
+    /// the proving genesis or the Moho artifact changed. No new proof could
+    /// extend them, and the worker would prove the same blocks forever.
     pub(crate) async fn new(
         ctx: C,
         asm: AsmHostRegistry<H>,
@@ -139,7 +139,7 @@ where
             .await
             .map_err(|e| ProverError::storage("failed to fetch latest moho proof", e))?;
         if let Some((_, proof)) = &latest_proof {
-            check_proof_genesis(proof, input_builder.genesis())?;
+            input_builder.verifier().check_stored_proof(proof)?;
         }
         let last_proven = latest_proof.map(|(block, _)| block);
 
