@@ -8579,6 +8579,7 @@ name = "strata-asm-prover-types"
 version = "0.6.0"
 dependencies = [
  "serde",
+ "serde_json",
  "strata-identifiers",
  "zkaleido",
 ]
