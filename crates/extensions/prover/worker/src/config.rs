@@ -49,7 +49,7 @@ pub enum ProverMode {
 
     /// Take the newest Moho proof from a peer asm-runner's proof RPC instead
     /// of generating proofs, falling back to local generation when the peer is
-    /// unreachable or its proven frontier lags too far behind.
+    /// unreachable or falls too far behind.
     Follower(FollowerConfig),
 }
 
@@ -59,14 +59,16 @@ pub struct FollowerConfig {
     /// URL of the peer asm-runner's RPC server to fetch proofs from.
     pub peer_url: String,
 
-    /// Maximum number of L1 blocks the peer's proven frontier may trail this
-    /// node's committed tip before the worker falls back to generating proofs
-    /// locally.
+    /// Maximum number of L1 blocks the peer may trail this node's committed
+    /// tip before the worker falls back to generating proofs locally.
+    ///
+    /// The peer's progress is its newest proof this node could check. A proof
+    /// above the tip counts as keeping pace.
     #[serde(default = "default_max_lag")]
     pub max_lag: u32,
 
-    /// Consecutive failed peer status probes (one per tick) tolerated before
-    /// falling back to generating proofs locally.
+    /// Consecutive failed fetches from the peer (one per tick) tolerated
+    /// before falling back to generating proofs locally.
     #[serde(default = "default_max_peer_failures")]
     pub max_peer_failures: u32,
 }

@@ -35,7 +35,7 @@ class AsmProofFollowerSyncTest(flexitest.Test):
     step proofs, since the Moho proof covers every block below it.
 
     Phase 2 (fallback): stop the generator and mine more blocks. After the
-    configured number of failed status probes the follower must switch to
+    configured number of failed fetches the follower must switch to
     local proving and keep its last proven block advancing on its own.
     """
 
@@ -57,7 +57,7 @@ class AsmProofFollowerSyncTest(flexitest.Test):
         wait_until_asm_ready(follower_rpc)
 
         # Snapshot only after the generator's RPC is confirmed up: from this
-        # point on, follower status probes succeed, so the unavailability
+        # point on, the follower's fetches succeed, so the unavailability
         # fallback cannot fire and any local submission in the slice below is
         # a genuine bug. (During startup the follower may race the generator's
         # RPC coming up; that window is deliberately excluded.)

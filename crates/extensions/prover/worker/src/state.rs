@@ -78,20 +78,25 @@ pub(crate) struct Peer {
 
 /// How well the peer has been serving this follower.
 ///
-/// The two fields answer different questions and are kept apart for that
-/// reason: probe failures ask whether the peer is up right now, the invalid
-/// proof whether it is worth talking to at all.
+/// The fields answer different questions and are kept apart for that reason:
+/// failures ask whether the peer is up right now, the invalid proof whether it
+/// is worth talking to at all, and `reached` whether it keeps pace.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct PeerHealth {
-    /// Consecutive failed status probes. Reset on the first success.
+    /// Consecutive failed fetches. Reset on the first answer.
     pub(crate) failures: u32,
 
     /// Whether this peer has ever served a proof that did not verify.
     ///
-    /// Sticky, unlike the probe count. One bad receipt is enough: most likely
-    /// the peer proves under another backend identity, so its next receipt
-    /// would fail the same way.
+    /// Sticky, unlike the failure count. One bad receipt is enough: most
+    /// likely the peer proves under another backend identity, so its next
+    /// receipt would fail the same way.
     pub(crate) served_invalid_proof: bool,
+
+    /// How far the peer has been seen to get: the anchor of the newest proof it
+    /// served that this node now holds, or this node's tip at the time, when
+    /// the peer's newest proof was above it. `None` until the peer serves one.
+    pub(crate) reached: Option<L1BlockCommitment>,
 }
 
 impl<C, H> ProverServiceState<C, H>
