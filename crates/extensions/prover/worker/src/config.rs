@@ -47,8 +47,8 @@ pub enum ProverMode {
     #[default]
     Generator,
 
-    /// Fetch completed proofs from a peer asm-runner's proof RPC instead of
-    /// generating them, falling back to local generation when the peer is
+    /// Take the newest Moho proof from a peer asm-runner's proof RPC instead
+    /// of generating proofs, falling back to local generation when the peer is
     /// unreachable or its proven frontier lags too far behind.
     Follower(FollowerConfig),
 }

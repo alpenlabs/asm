@@ -10,8 +10,8 @@
 //!   proofs and enqueue them, and warn about queued ASM upgrades this node has no artifact for
 //!   ([`upgrade_watch`]).
 //! - [`TickMsg::Tick`] — reconcile in-flight remote proofs ([`reconcile`]), then acquire pending
-//!   ones: schedule them on the proving backend ([`schedule`]) in generator mode, or fetch them
-//!   from the peer asm-runner ([`follow`]) in follower mode.
+//!   ones: schedule them on the proving backend ([`schedule`]) in generator mode, or take the peer
+//!   asm-runner's newest Moho proof ([`follow`]) in follower mode.
 
 use std::marker;
 
