@@ -21,7 +21,9 @@ def main(argv: list[str]) -> int:
     modules = flexitest.runtime.scan_dir_for_modules(test_dir)
     tests = flexitest.runtime.load_candidate_modules(modules)
 
-    bfac = BitcoinFactory([12300 + i for i in range(100)])
+    # Each bitcoind takes 7 ports and the factory never reuses one, so the range has to cover
+    # every env in the run, named or standalone.
+    bfac = BitcoinFactory([12500 + i for i in range(1000)])
     asmfac = AsmRpcFactory([12400 + i for i in range(100)])
     factories = {"bitcoin": bfac, "asm_rpc": asmfac}
 
