@@ -2,7 +2,7 @@
 
 use std::{cmp::Ordering, fmt};
 
-use serde::{Deserialize, Serialize};
+use serde::{de::Error as DeError, Deserialize, Deserializer, Serialize};
 use strata_identifiers::L1BlockCommitment;
 use zkaleido::ProofReceiptWithMetadata;
 
@@ -143,8 +143,9 @@ impl fmt::Display for RemoteProofId {
 
 /// A range of L1 blocks defined by start and end commitments.
 ///
-/// Ordered by start commitment first, then end commitment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// The end is never below the start. Ordered by start commitment first, then
+/// end commitment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct L1Range {
     /// The start of the range (inclusive).
     start: L1BlockCommitment,
@@ -189,5 +190,58 @@ impl fmt::Display for L1Range {
         } else {
             write!(f, "{}..={}", self.start, self.end)
         }
+    }
+}
+
+/// [`Deserialize`] is implemented by hand so that decoded ranges go through
+/// [`L1Range::new`] and keep its invariant. Ranges come from RPC responses as
+/// well as from this node's own storage.
+impl<'de> Deserialize<'de> for L1Range {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct UncheckedL1Range {
+            start: L1BlockCommitment,
+            end: L1BlockCommitment,
+        }
+
+        let UncheckedL1Range { start, end } = UncheckedL1Range::deserialize(deserializer)?;
+        L1Range::new(start, end).ok_or_else(|| {
+            DeError::custom(format_args!(
+                "range ends at height {} below its start at height {}",
+                end.height(),
+                start.height()
+            ))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{from_value, json, to_value};
+    use strata_identifiers::{Buf32, L1BlockId};
+
+    use super::*;
+
+    fn block(height: u32) -> L1BlockCommitment {
+        let mut id = [0; 32];
+        id[..4].copy_from_slice(&height.to_be_bytes());
+        L1BlockCommitment::new(height, L1BlockId::from(Buf32::from(id)))
+    }
+
+    #[test]
+    fn l1_range_json_roundtrip() {
+        let range = L1Range::new(block(4), block(5)).unwrap();
+        let decoded: L1Range = from_value(to_value(range).unwrap()).unwrap();
+        assert_eq!(decoded, range);
+    }
+
+    #[test]
+    fn l1_range_decoding_rejects_a_reversed_range() {
+        let reversed = json!({ "start": block(5), "end": block(4) });
+        let err = from_value::<L1Range>(reversed).unwrap_err();
+        assert!(err.to_string().contains("below its start"), "{err}");
     }
 }
