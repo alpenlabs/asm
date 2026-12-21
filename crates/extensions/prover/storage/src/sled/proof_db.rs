@@ -6,7 +6,7 @@ use zkaleido::ProofReceiptWithMetadata;
 
 use super::{
     ENCODED_L1_COMMITMENT_SIZE, ENCODED_L1_RANGE_SIZE, SledProofDb, decode_asm_key,
-    decode_moho_key, encode_asm_key, encode_moho_key,
+    decode_moho_key, encode_asm_key, encode_block_commitment, encode_moho_key,
 };
 use crate::ProofDb;
 
@@ -100,6 +100,23 @@ impl SledProofDb {
     pub fn list_asm(&self) -> Result<Vec<L1Range>, sled::Error> {
         self.asm_proofs
             .iter()
+            .keys()
+            .map(|key| Ok(range_from_key(&key?)))
+            .collect()
+    }
+
+    /// Lists the ranges of the stored ASM proofs that start at `start`, in
+    /// ascending order of end block.
+    ///
+    /// # Panics
+    ///
+    /// Panics on reaching a malformed key. Only this store writes the keys.
+    pub fn asm_ranges_starting_at(
+        &self,
+        start: &L1BlockCommitment,
+    ) -> Result<Vec<L1Range>, sled::Error> {
+        self.asm_proofs
+            .scan_prefix(encode_block_commitment(start))
             .keys()
             .map(|key| Ok(range_from_key(&key?)))
             .collect()
@@ -201,6 +218,13 @@ impl ProofDb for SledProofDb {
 
     async fn get_asm_proof(&self, range: L1Range) -> Result<Option<AsmProof>, Self::Error> {
         self.get_asm(&range)
+    }
+
+    async fn get_asm_ranges_starting_at(
+        &self,
+        start: L1BlockCommitment,
+    ) -> Result<Vec<L1Range>, Self::Error> {
+        self.asm_ranges_starting_at(&start)
     }
 
     async fn store_moho_proof(
@@ -391,6 +415,28 @@ mod tests {
             .unwrap();
 
         assert_eq!(walked, vec![at_height, longer, shorter, early]);
+    }
+
+    /// Only ranges that start at the very block are listed, not those that
+    /// start at its height on another branch.
+    #[test]
+    fn asm_ranges_are_listed_by_their_start() {
+        let (db, _dir) = temp_db();
+        let mut runner = TestRunner::deterministic();
+        let proof = arb_asm_proof().new_tree(&mut runner).unwrap().current();
+        let shorter = L1Range::new(block(5, 1), block(8, 1)).unwrap();
+        let longer = L1Range::new(block(5, 1), block(9, 1)).unwrap();
+        let sibling = L1Range::new(block(5, 2), block(9, 2)).unwrap();
+        let later = L1Range::new(block(6, 1), block(9, 1)).unwrap();
+        for range in [later, sibling, longer, shorter] {
+            db.store_asm(&range, &proof).unwrap();
+        }
+
+        assert_eq!(
+            db.asm_ranges_starting_at(&block(5, 1)).unwrap(),
+            vec![shorter, longer]
+        );
+        assert_eq!(db.asm_ranges_starting_at(&block(7, 1)).unwrap(), vec![]);
     }
 
     /// The walk down stops below the height, and includes every anchor at it.

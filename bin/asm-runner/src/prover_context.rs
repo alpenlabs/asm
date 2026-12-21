@@ -81,6 +81,13 @@ impl ProofDb for AsmProverContext {
         self.proof_db.get_asm_proof(range).await
     }
 
+    async fn get_asm_ranges_starting_at(
+        &self,
+        start: L1BlockCommitment,
+    ) -> Result<Vec<L1Range>, Self::Error> {
+        self.proof_db.get_asm_ranges_starting_at(start).await
+    }
+
     async fn store_moho_proof(
         &self,
         l1ref: L1BlockCommitment,

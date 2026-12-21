@@ -209,7 +209,8 @@ back, it walks up from the peer's newest proof and cuts from there.
 
 The prover keeps the batches above the last proven block in memory, with the open batch. On
 startup, and on a commit that does not build on the last planned block, it walks back to the
-last proven block and cuts every block it passed again. The cut depends only on where a batch
-starts and on its blocks, so the walk repeats the cut made before, unless `max_blocks` changed.
-Then ASM proofs already made above the last proven block go unused. That walk also finds
-blocks the Moho worker never announced, such as those of a branch L1 reorganized back to.
+last proven block and cuts every block it passed again. Proofs are keyed by their range, so
+the walk keeps every range that already has an ASM proof or a job in flight, and cuts only
+around them. The proof DB already records those ranges, so the cut needs no table of its own,
+and a change to `max_blocks` wastes no proving work. That walk also finds blocks the Moho
+worker never announced, such as those of a branch L1 reorganized back to.

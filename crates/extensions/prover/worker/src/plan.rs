@@ -28,15 +28,24 @@
 //! planning step failed. Then the planner walks back from the commit to the
 //! last proven block, and plans every block it passed. The walk follows real
 //! parents, so it picks up blocks the commit stream never delivered and drops
-//! the batches of an abandoned branch. The last proven block ends a batch, so
-//! the walk cuts the blocks above it as they were cut before, unless
-//! `max_blocks` changed.
+//! the batches of an abandoned branch.
+//!
+//! The walk cuts the blocks it passed again. Proofs are keyed by their range,
+//! so a range that already has proving work, a stored ASM proof or a job in
+//! flight, is kept as it is: the open batch seals right before it, and the cut
+//! goes on after it. The proof DB already records those ranges, so nothing
+//! else about a cut has to outlive a restart. A range with no work yet can be
+//! cut again at no cost. Without a change to `max_blocks` the walk repeats the
+//! old cut anyway, because the last proven block ends a batch.
 //!
 //! A walk enqueues only the Moho proof at the highest batch end. The
 //! scheduler's prerequisite cascade walks down from there, batch by batch, to
 //! the last proven block, all in one tick.
 
-use std::{collections::BTreeMap, num::NonZeroU32};
+use std::{
+    collections::{BTreeMap, HashMap},
+    num::NonZeroU32,
+};
 
 use async_trait::async_trait;
 use strata_asm_proof_impl::{
@@ -67,6 +76,12 @@ pub(crate) trait PlanStore {
 
     /// Reads what decides where `block`'s batch can end.
     async fn get_block_facts(&self, block: L1BlockCommitment) -> ProverResult<BlockFacts>;
+
+    /// Returns the ranges of the stored ASM proofs that start at `block`.
+    async fn get_proven_ranges_from(&self, block: L1BlockCommitment) -> ProverResult<Vec<L1Range>>;
+
+    /// Returns the ranges of the ASM proof jobs in flight.
+    async fn get_ranges_in_flight(&self) -> ProverResult<Vec<L1Range>>;
 }
 
 /// What decides where a committed block's batch can end.
@@ -129,6 +144,33 @@ where
             reads_batches,
         })
     }
+
+    async fn get_proven_ranges_from(&self, block: L1BlockCommitment) -> ProverResult<Vec<L1Range>> {
+        self.ctx
+            .get_asm_ranges_starting_at(block)
+            .await
+            .map_err(|e| ProverError::storage("failed to list ASM proofs", e))
+    }
+
+    async fn get_ranges_in_flight(&self) -> ProverResult<Vec<L1Range>> {
+        let jobs = self
+            .ctx
+            .get_all_in_progress()
+            .await
+            .map_err(|e| ProverError::storage("failed to query in-progress proofs", e))?;
+        let mut ranges = Vec::new();
+        for (remote_id, _) in jobs {
+            let proof_id = self
+                .ctx
+                .get_proof_id(&remote_id)
+                .await
+                .map_err(|e| ProverError::storage("failed to look up proof ID", e))?;
+            if let Some(ProofId::Asm(range)) = proof_id {
+                ranges.push(range);
+            }
+        }
+        Ok(ranges)
+    }
 }
 
 /// Blocks admitted to the batch being built, oldest first.
@@ -167,6 +209,14 @@ impl OpenBatch {
         let range = self
             .range()
             .expect("the batch holds the block just admitted");
+        self.blocks.clear();
+        Some(range)
+    }
+
+    /// Closes the batch where it stands and returns its range, or `None` if it
+    /// is empty.
+    fn take(&mut self) -> Option<L1Range> {
+        let range = self.range()?;
         self.blocks.clear();
         Some(range)
     }
@@ -311,7 +361,9 @@ impl BatchPlanner {
     /// Plans every block between `tip` and the last proven block.
     ///
     /// The sealed batches and the open batch are rebuilt from scratch, so
-    /// those of an abandoned branch are dropped.
+    /// those of an abandoned branch are dropped. A range on the walked chain
+    /// that already has proving work is kept. Of several from one block, the
+    /// one that reaches highest is kept.
     ///
     /// Only the Moho proof at the highest batch end is enqueued. The cascade
     /// pulls in the rest.
@@ -331,19 +383,50 @@ impl BatchPlanner {
             cursor = store.get_parent(cursor).await?;
         }
 
+        unplanned.reverse();
+
         info!(
             %tip,
             base = %cursor,
             unplanned = unplanned.len(),
             "planning the blocks above base into ASM batches"
         );
+        let in_flight = store.get_ranges_in_flight().await?;
+        let position: HashMap<_, _> = unplanned
+            .iter()
+            .enumerate()
+            .map(|(index, block)| (*block, index))
+            .collect();
         self.sealed.clear();
         self.open = OpenBatch::default();
         let mut top = None;
-        for block in unplanned.into_iter().rev() {
+        let mut next = 0;
+        while let Some(&block) = unplanned.get(next) {
+            let reusable = store
+                .get_proven_ranges_from(block)
+                .await?
+                .into_iter()
+                .chain(
+                    in_flight
+                        .iter()
+                        .copied()
+                        .filter(|range| range.start() == block),
+                )
+                .filter(|range| position.contains_key(&range.end()))
+                .max_by_key(|range| range.end().height());
+            if let Some(range) = reusable {
+                if let Some(open) = self.open.take() {
+                    self.seal(open);
+                }
+                self.seal(range);
+                top = Some(range.end());
+                next = position[&range.end()] + 1;
+                continue;
+            }
             if let Some(range) = self.admit(store, block).await? {
                 top = Some(range.end());
             }
+            next += 1;
         }
         if let Some(end) = top {
             queue.enqueue(ProofId::Moho(end));
@@ -364,9 +447,13 @@ impl BatchPlanner {
         let Some(range) = self.open.admit(block, facts, self.max_blocks) else {
             return Ok(None);
         };
+        self.seal(range);
+        Ok(Some(range))
+    }
+
+    fn seal(&mut self, range: L1Range) {
         debug!(%range, "sealing ASM batch");
         self.sealed.insert(range.end(), range);
-        Ok(Some(range))
     }
 }
 
@@ -399,6 +486,10 @@ mod tests {
         proven: HashSet<L1BlockCommitment>,
         /// Facts for blocks that differ from [`ORDINARY`].
         facts: HashMap<L1BlockCommitment, BlockFacts>,
+        /// Ranges with a stored ASM proof.
+        proven_ranges: Vec<L1Range>,
+        /// Ranges with an ASM proof job in flight.
+        in_flight: Vec<L1Range>,
         /// Blocks whose parent the planner asked for, in order.
         parent_reads: Mutex<Vec<L1BlockCommitment>>,
         /// Fail every proof and facts read.
@@ -424,6 +515,16 @@ mod tests {
 
         fn with_facts(mut self, block: L1BlockCommitment, facts: BlockFacts) -> Self {
             self.facts.insert(block, facts);
+            self
+        }
+
+        fn with_proven_range(mut self, range: L1Range) -> Self {
+            self.proven_ranges.push(range);
+            self
+        }
+
+        fn with_range_in_flight(mut self, range: L1Range) -> Self {
+            self.in_flight.push(range);
             self
         }
 
@@ -457,6 +558,24 @@ mod tests {
         async fn get_block_facts(&self, block: L1BlockCommitment) -> ProverResult<BlockFacts> {
             self.fail()?;
             Ok(self.facts.get(&block).copied().unwrap_or(ORDINARY))
+        }
+
+        async fn get_proven_ranges_from(
+            &self,
+            block: L1BlockCommitment,
+        ) -> ProverResult<Vec<L1Range>> {
+            self.fail()?;
+            Ok(self
+                .proven_ranges
+                .iter()
+                .copied()
+                .filter(|range| range.start() == block)
+                .collect())
+        }
+
+        async fn get_ranges_in_flight(&self) -> ProverResult<Vec<L1Range>> {
+            self.fail()?;
+            Ok(self.in_flight.clone())
         }
     }
 
@@ -840,5 +959,73 @@ mod tests {
 
         assert_eq!(sealed(&planner), vec![range(101, 104, 1)]);
         assert_eq!(drain(&mut queue), vec![ProofId::Moho(blk(104, 1))]);
+    }
+
+    /// A restart with a smaller `max_blocks` keeps a range that already has an
+    /// ASM proof, and cuts the blocks above it by the new size.
+    #[tokio::test]
+    async fn walk_reuses_a_proven_range_from_an_old_cut() {
+        let store = FakeStore::default()
+            .chain(blk(GENESIS, 0), 1, 101, 108)
+            .with_proven_range(range(101, 104, 1));
+        let mut planner = batch_planner(2);
+        let mut queue = PendingProofQueue::new();
+
+        planner
+            .recover(&store, &mut queue, Some(blk(108, 1)))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            sealed(&planner),
+            vec![range(101, 104, 1), range(105, 106, 1), range(107, 108, 1)]
+        );
+        assert_eq!(drain(&mut queue), vec![ProofId::Moho(blk(108, 1))]);
+    }
+
+    /// A range with a job in flight is kept too. The open batch seals right
+    /// before it, however short, so the cut does not cross it.
+    #[tokio::test]
+    async fn walk_seals_the_open_batch_before_a_range_in_flight() {
+        let store = FakeStore::default()
+            .chain(blk(GENESIS, 0), 1, 101, 108)
+            .with_range_in_flight(range(103, 105, 1));
+        let mut planner = batch_planner(3);
+        let mut queue = PendingProofQueue::new();
+
+        planner
+            .recover(&store, &mut queue, Some(blk(108, 1)))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            sealed(&planner),
+            vec![range(101, 102, 1), range(103, 105, 1), range(106, 108, 1)]
+        );
+    }
+
+    /// A range that ends on an abandoned branch is not reused, even though it
+    /// starts on the walked chain. Of two ranges from one block, the one that
+    /// reaches highest is kept.
+    #[tokio::test]
+    async fn walk_reuses_only_ranges_on_its_chain() {
+        let fork = blk(101, 1);
+        let store = FakeStore::default()
+            .chain(blk(GENESIS, 0), 1, 101, 104)
+            .chain(fork, 2, 102, 104)
+            .with_proven_range(L1Range::new(fork, blk(104, 2)).unwrap())
+            .with_proven_range(range(101, 102, 1))
+            .with_range_in_flight(range(101, 103, 1));
+        let mut planner = batch_planner(4);
+        let mut queue = PendingProofQueue::new();
+
+        planner
+            .recover(&store, &mut queue, Some(blk(104, 1)))
+            .await
+            .unwrap();
+
+        assert_eq!(sealed(&planner), vec![range(101, 103, 1)]);
+        assert_eq!(planner.open_batch(), Some(single(104, 1)));
+        assert_eq!(drain(&mut queue), vec![ProofId::Moho(blk(103, 1))]);
     }
 }
