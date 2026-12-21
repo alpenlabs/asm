@@ -6,7 +6,7 @@ use zkaleido::ProofReceiptWithMetadata;
 
 use super::{
     ENCODED_L1_COMMITMENT_SIZE, ENCODED_L1_RANGE_SIZE, SledProofDb, decode_asm_key,
-    decode_moho_key, encode_asm_key, encode_moho_key,
+    decode_moho_key, encode_asm_key, encode_moho_key, prune_tree_before,
 };
 use crate::ProofDb;
 
@@ -166,18 +166,6 @@ impl SledProofDb {
     pub fn delete_moho(&self, l1ref: &L1BlockCommitment) -> Result<bool, sled::Error> {
         Ok(self.moho_proofs.remove(encode_moho_key(l1ref))?.is_some())
     }
-}
-
-/// Removes every entry in `tree` below `before_height`.
-///
-/// The tree must key on a big-endian height prefix, so a byte-range scan
-/// selects by height.
-fn prune_tree_before(tree: &sled::Tree, before_height: u32) -> Result<(), sled::Error> {
-    let upper: &[u8] = &before_height.to_be_bytes();
-    for key in tree.range(..upper).keys() {
-        tree.remove(key?)?;
-    }
-    Ok(())
 }
 
 fn range_from_key(key: &[u8]) -> L1Range {
@@ -359,14 +347,6 @@ mod tests {
         db.prune_moho_before(10).unwrap();
         assert_eq!(db.list_moho().unwrap(), vec![high]);
         assert_eq!(db.list_asm().unwrap(), vec![L1Range::single(high)]);
-    }
-
-    /// Returns the block at `height` on the branch tagged `branch`. Each pair
-    /// gets its own block id.
-    fn block(height: u32, branch: u8) -> L1BlockCommitment {
-        let mut id = [branch; 32];
-        id[..4].copy_from_slice(&height.to_be_bytes());
-        L1BlockCommitment::new(height, L1BlockId::from(Buf32::from(id)))
     }
 
     /// The walk down skips ranges that start above the height, and orders

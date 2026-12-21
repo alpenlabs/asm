@@ -10,6 +10,7 @@ strata-identifiers.workspace = true
 ciborium.workspace = true
 serde.workspace = true
 sled.workspace = true
+thiserror.workspace = true
 zkaleido.workspace = true
 
 [dev-dependencies]

@@ -8571,6 +8571,7 @@ dependencies = [
  "strata-asm-prover-types",
  "strata-identifiers",
  "tempfile",
+ "thiserror 2.0.18",
  "tokio",
  "zkaleido",
 ]

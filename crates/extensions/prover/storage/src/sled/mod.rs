@@ -1,5 +1,6 @@
 //! [Sled](https://docs.rs/sled)-backed implementation of [`super::ProofDb`],
-//! [`super::RemoteProofMappingDb`], and [`super::RemoteProofStatusDb`].
+//! [`super::RemoteProofMappingDb`], [`super::RemoteProofStatusDb`], and
+//! [`super::AsmBatchDb`].
 //!
 //! All data is stored in a single sled database with separate trees for each
 //! concern. Keys use big-endian height encoding so that sled's lexicographic
@@ -9,16 +10,21 @@ use serde::{Serialize, de::DeserializeOwned};
 use strata_asm_prover_types::L1Range;
 use strata_identifiers::{Buf32, L1BlockCommitment, L1BlockId};
 
+mod asm_batch;
 mod proof_db;
 mod remote_mapping;
 mod remote_status;
 
-pub use self::{remote_mapping::RemoteProofMappingError, remote_status::RemoteProofStatusError};
+pub use self::{
+    asm_batch::AsmBatchError, remote_mapping::RemoteProofMappingError,
+    remote_status::RemoteProofStatusError,
+};
 
 /// Sled-backed proof database.
 ///
-/// Implements [`super::ProofDb`], [`super::RemoteProofMappingDb`], and
-/// [`super::RemoteProofStatusDb`] using five sled trees within a single database.
+/// Implements [`super::ProofDb`], [`super::RemoteProofMappingDb`],
+/// [`super::RemoteProofStatusDb`], and [`super::AsmBatchDb`] using six sled trees
+/// within a single database.
 /// Proof keys are encoded with big-endian heights so that sled's lexicographic
 /// ordering matches block-height ordering.
 /// Remote proof IDs use their inner byte vector verbatim, without a serialization wrapper.
@@ -34,17 +40,30 @@ pub struct SledProofDb {
     pub(crate) remote_to_proof: sled::Tree,
     /// Status tracking: `RemoteProofId` (raw bytes) → `RemoteProofStatus` (CBOR-encoded).
     pub(crate) remote_proof_status: sled::Tree,
+    /// Sealed ASM batches: end `[height‖blkid]` (36 bytes) → start block (CBOR-encoded record).
+    pub(crate) asm_batches: sled::Tree,
 }
 
 impl SledProofDb {
     /// Tree names the store occupies within its sled database.
-    const TREE_NAMES: [&'static str; 5] = [
+    ///
+    /// Trees added after the first release go at the end, after the first
+    /// [`Self::REQUIRED_TREES`] names.
+    const TREE_NAMES: [&'static str; 6] = [
         "asm_proofs",
         "moho_proofs",
         "proof_to_remote",
         "remote_to_proof",
         "remote_proof_status",
+        "asm_batches",
     ];
+
+    /// How many of [`Self::TREE_NAMES`], from the front, every proof database
+    /// has.
+    ///
+    /// A database written before a later tree existed lacks that tree. It is
+    /// still a proof database, and [`Self::open`] adds the tree.
+    const REQUIRED_TREES: usize = 5;
 
     /// Opens the proof trees on an already-open sled database.
     ///
@@ -58,6 +77,7 @@ impl SledProofDb {
             proof_to_remote,
             remote_to_proof,
             remote_proof_status,
+            asm_batches,
         ] = Self::TREE_NAMES;
         Ok(Self {
             asm_proofs: db.open_tree(asm_proofs)?,
@@ -65,6 +85,7 @@ impl SledProofDb {
             proof_to_remote: db.open_tree(proof_to_remote)?,
             remote_to_proof: db.open_tree(remote_to_proof)?,
             remote_proof_status: db.open_tree(remote_proof_status)?,
+            asm_batches: db.open_tree(asm_batches)?,
         })
     }
 
@@ -72,10 +93,12 @@ impl SledProofDb {
     ///
     /// [`Self::open`] creates missing trees as a side effect. Callers that must
     /// not mutate a database they did not create — offline tooling probing an
-    /// operator-supplied path — check this before opening.
+    /// operator-supplied path — check this before opening. Only the trees of
+    /// the first release are checked, so opening a proof database written
+    /// before a later tree existed still adds that tree, empty.
     pub fn exists_in(db: &sled::Db) -> bool {
         let names = db.tree_names();
-        Self::TREE_NAMES
+        Self::TREE_NAMES[..Self::REQUIRED_TREES]
             .iter()
             .all(|tree| names.iter().any(|name| name.as_ref() == tree.as_bytes()))
     }
@@ -137,6 +160,18 @@ pub(crate) fn decode_moho_key(key: &[u8]) -> L1BlockCommitment {
     decode_block_commitment(key)
 }
 
+/// Removes every entry in `tree` below `before_height`.
+///
+/// The tree must key on a big-endian height prefix, so a byte-range scan
+/// selects by height.
+pub(crate) fn prune_tree_before(tree: &sled::Tree, before_height: u32) -> Result<(), sled::Error> {
+    let upper: &[u8] = &before_height.to_be_bytes();
+    for key in tree.range(..upper).keys() {
+        tree.remove(key?)?;
+    }
+    Ok(())
+}
+
 /// Serializes database bookkeeping as CBOR.
 pub(crate) fn encode_cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, sled::Error> {
     let mut bytes = Vec::new();
@@ -169,6 +204,14 @@ pub(crate) mod test_util {
         let sled_db = sled::open(dir.path()).expect("failed to open sled db");
         let db = SledProofDb::open(&sled_db).expect("failed to open proof trees");
         (db, dir)
+    }
+
+    /// Returns the block at `height` on the branch tagged `branch`. Each pair
+    /// gets its own block id.
+    pub(crate) fn block(height: u32, branch: u8) -> L1BlockCommitment {
+        let mut id = [branch; 32];
+        id[..4].copy_from_slice(&height.to_be_bytes());
+        L1BlockCommitment::new(height, L1BlockId::from(Buf32::from(id)))
     }
 
     /// Generates an arbitrary L1BlockCommitment.
@@ -230,6 +273,21 @@ mod tests {
 
         SledProofDb::open(&db).expect("failed to open proof trees");
         assert!(SledProofDb::exists_in(&db));
+    }
+
+    // A proof DB written before the batch tree existed is still a proof DB, and
+    // probing it does not add the tree.
+    #[test]
+    fn exists_in_accepts_a_db_without_the_batch_tree() {
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
+        let db = sled::open(dir.path()).expect("failed to open sled db");
+        SledProofDb::open(&db).expect("failed to open proof trees");
+        db.drop_tree("asm_batches")
+            .expect("failed to drop the batch tree");
+
+        assert!(SledProofDb::exists_in(&db));
+        let names = db.tree_names();
+        assert!(!names.iter().any(|name| name.as_ref() == b"asm_batches"));
     }
 
     proptest! {

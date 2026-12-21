@@ -172,7 +172,8 @@ The runner uses three sled databases:
 - **Moho DB** ([`crates/extensions/moho/storage`](../crates/extensions/moho/storage)): Moho
   states and export entries.
 - **Proof DB** ([`crates/extensions/prover/storage`](../crates/extensions/prover/storage)):
-  proofs and remote prover bookkeeping. Only opened with an orchestrator.
+  proofs, the block ranges of sealed ASM batches, and remote prover bookkeeping. Only opened
+  with an orchestrator.
 
 Nothing deletes what an abandoned reorg branch wrote. The workers repair the height-keyed
 data, the manifest hash MMR and the export entries, before each step, as described above.
