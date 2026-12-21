@@ -48,8 +48,8 @@ use moho_types::{
     MohoState, RecursiveMohoAttestation, StateRefAttestation, StateReference, StepMohoAttestation,
 };
 use ssz::Decode;
-use strata_asm_prover_types::ProofId;
-use strata_identifiers::L1BlockCommitment;
+use strata_asm_prover_types::{MohoProof, ProofId};
+use strata_identifiers::{L1BlockCommitment, L1BlockId, RBuf32};
 use strata_predicate::{PredicateError, PredicateKey};
 use thiserror::Error;
 use zkaleido::ProofReceiptWithMetadata;
@@ -332,6 +332,38 @@ fn diverged(
 /// The Moho state reference for an L1 block, which is just its block hash.
 fn state_reference(block: &L1BlockCommitment) -> StateReference {
     StateReference::new(*block.blkid().as_ref())
+}
+
+/// Checks that `proof`, a Moho proof from this node's proof store, starts from
+/// `genesis`.
+///
+/// The worker stores a Moho proof only once it verifies against the genesis it
+/// runs under, and runs this check before it stores any. So every stored proof
+/// starts from the same block, and one is enough to check. Only the block is
+/// compared: at startup the Moho worker may not have stored the state at
+/// `genesis` yet.
+///
+/// # Errors
+///
+/// [`ProverError::GenesisMismatch`] if the proof starts from another block. A
+/// proof that extends it would start there too and fail verification.
+pub(crate) fn check_proof_genesis(
+    proof: &MohoProof,
+    genesis: L1BlockCommitment,
+) -> ProverResult<()> {
+    let output = MohoRecursiveOutput::from_ssz_bytes(proof.0.receipt().public_values().as_bytes())
+        .map_err(|source| ProverError::Decode {
+            what: "moho recursive output",
+            source,
+        })?;
+    let stored = *output.attestation().genesis().reference();
+    if stored == state_reference(&genesis) {
+        return Ok(());
+    }
+    Err(ProverError::GenesisMismatch {
+        stored: L1BlockId::from(RBuf32::from(stored.into_inner())),
+        configured: genesis,
+    })
 }
 
 #[cfg(test)]
@@ -679,6 +711,35 @@ mod tests {
             bits: CompactTarget::from_consensus(0x1d00_ffff),
             nonce: 42,
         }
+    }
+
+    /// A Moho proof as the proof store holds it, starting from `genesis`.
+    fn stored_moho_proof(genesis: u8) -> MohoProof {
+        let (_, moho_key, _, moho) = predicates();
+        MohoProof(receipt(
+            &moho_key,
+            moho_public_values(ours(genesis), ours(TARGET), &moho),
+        ))
+    }
+
+    #[test]
+    fn stored_proof_from_the_genesis_passes() {
+        check_proof_genesis(&stored_moho_proof(GENESIS), block(GENESIS))
+            .expect("the proof starts from genesis");
+    }
+
+    /// After the proving genesis moves, the proofs made under the old one can
+    /// no longer be extended.
+    #[test]
+    fn stored_proof_from_another_genesis_is_rejected() {
+        let err = check_proof_genesis(&stored_moho_proof(PARENT), block(GENESIS)).unwrap_err();
+        let ProverError::GenesisMismatch { stored, configured } = err else {
+            panic!("expected a genesis mismatch, got {err}");
+        };
+        assert_eq!(
+            (stored, configured),
+            (*block(PARENT).blkid(), block(GENESIS))
+        );
     }
 
     /// The guest commits the state reference as `compute_block_hash(header)`,

@@ -16,7 +16,7 @@
 use std::error::Error as StdError;
 
 use strata_asm_common::SpecId;
-use strata_identifiers::L1BlockCommitment;
+use strata_identifiers::{L1BlockCommitment, L1BlockId};
 use strata_predicate::PredicateKey;
 use thiserror::Error;
 
@@ -70,6 +70,16 @@ pub enum ProverError {
     /// that needs it does not descend from the proving genesis.
     #[error("{0} is not above the proving genesis, so it has no Moho proof")]
     NotAboveGenesis(L1BlockCommitment),
+
+    /// The proof store holds Moho proofs that start from another block than
+    /// the proving genesis. A proof that extends them would start there too.
+    #[error("stored Moho proofs start from {stored}, not the proving genesis {configured}")]
+    GenesisMismatch {
+        /// The block the stored proofs start from.
+        stored: L1BlockId,
+        /// The proving genesis this worker runs under.
+        configured: L1BlockCommitment,
+    },
 
     /// A required dependency was not supplied to the builder.
     #[error("missing required dependency: {0}")]

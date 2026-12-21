@@ -46,6 +46,12 @@ pub struct OrchestratorConfig {
     /// pin. The Moho worker still folds every block from the ASM genesis, so
     /// the state the chain starts from carries every export and the predicate
     /// in force at this block. Proofs exist only for the blocks above it.
+    ///
+    /// The worker refuses to start if the proof DB holds Moho proofs that start
+    /// from another block. To change this on such a node, first remove every
+    /// Moho proof with `dbtool --write proof moho prune --before <height>`,
+    /// where the height is above the one `dbtool proof moho latest` reports.
+    /// ASM step proofs do not depend on the genesis and can stay.
     #[serde(default)]
     pub proving_genesis: Option<L1BlockCommitment>,
 }
