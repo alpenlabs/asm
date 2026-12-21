@@ -35,6 +35,26 @@ pub struct AsmProof(pub ProofReceiptWithMetadata);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MohoProof(pub ProofReceiptWithMetadata);
 
+/// An ASM step proof and the blocks it covers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsmProofEntry {
+    /// The blocks the proof covers.
+    pub range: L1Range,
+
+    /// The proof.
+    pub proof: AsmProof,
+}
+
+/// A Moho recursive proof and the block it is anchored at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MohoProofEntry {
+    /// The block whose Moho state the proof attests.
+    pub anchor: L1BlockCommitment,
+
+    /// The proof.
+    pub proof: MohoProof,
+}
+
 /// Identifies a proof by its kind and block reference.
 ///
 /// Ordered by ascending height (smallest height first). For ASM proofs the

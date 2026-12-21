@@ -73,6 +73,14 @@ class AsmProofGenerationTest(flexitest.Test):
         )
         logging.info("ASM proof also found for earlier block at height %s", earlier_height)
 
+        # Every proof covers one block here, so the containing lookup finds the
+        # same proof, over a range of just that block.
+        entry = asm_rpc.strata_asm_getAsmProofContaining(target_block_hash)
+        assert entry is not None, "containing lookup should find the ASM proof"
+        assert entry["proof"] == proof, "containing lookup should serve the same ASM proof"
+        assert entry["range"]["start"] == entry["range"]["end"], "range should be one block"
+        assert entry["range"]["end"]["height"] == target_height, "range should be the block"
+
         # Wait for Moho recursive proof to be generated.
         # Moho proofs depend on the ASM proof existing first, so they appear
         # after the ASM proof for the same block.
@@ -93,5 +101,16 @@ class AsmProofGenerationTest(flexitest.Test):
             f"Moho proof should exist for earlier block at height {earlier_height}"
         )
         logging.info("Moho proof also found for earlier block at height %s", earlier_height)
+
+        # The target block above the earlier one is proven, so the newest Moho
+        # proof covers the earlier block.
+        moho_entry = asm_rpc.strata_asm_getLatestMohoProofCovering(earlier_block_hash)
+        assert moho_entry is not None, "latest lookup should find a Moho proof"
+        anchor_height = moho_entry["anchor"]["height"]
+        assert anchor_height >= target_height, "anchor should be the newest proven block"
+        anchor_hash = bitcoin_rpc.proxy.getblockhash(anchor_height)
+        assert moho_entry["proof"] == asm_rpc.strata_asm_getMohoProof(anchor_hash), (
+            "latest lookup should serve the proof stored at its anchor"
+        )
 
         return True
