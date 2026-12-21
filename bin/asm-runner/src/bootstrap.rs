@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use bitcoind_async_client::{Auth, Client};
 use strata_asm_moho_worker::MohoWorkerBuilder;
 use strata_asm_params::{AsmParams, AsmRuntimeParams};
@@ -13,6 +13,7 @@ use strata_asm_spec::{
     host::{CompiledSpec, build_execution_registry, spec_v2, spec_v3},
 };
 use strata_asm_worker::AsmWorkerBuilder;
+use strata_btc_types::BlockHashExt;
 use strata_predicate::PredicateKey;
 use strata_tasks::TaskExecutor;
 use tokio::{runtime::Handle, task};
@@ -69,9 +70,21 @@ pub(crate) async fn bootstrap(
     ));
 
     // 3. If the orchestrator is configured, open proof storage and build the proof backend up front
-    //    so a misconfigured artifact fails before any worker starts.
+    //    so a misconfigured artifact, or a proving genesis that is not on the chain, fails before
+    //    any worker starts.
     let runtime_handle = Handle::current();
     let orch_prep = if let Some(orch_config) = config.orchestrator {
+        let proving_genesis = orch_config.resolve_proving_genesis(params.genesis.anchor.block)?;
+        // `resolve_proving_genesis` compares heights only. With a wrong block ID, no committed
+        // block would descend from the genesis, and no Moho proof could ever be built.
+        let canonical = bitcoin_client
+            .get_block_hash(u64::from(proving_genesis.height()))
+            .await
+            .context("failed to fetch the block at the proving genesis height")?;
+        ensure!(
+            canonical.to_l1_block_id() == *proving_genesis.blkid(),
+            "proving genesis {proving_genesis} is not on the chain, which has {canonical} there"
+        );
         let proof_db = create_proof_storage(&orch_config.proof_db_path)?;
         // The execution registry is the single record of which predicate each spec runs under.
         let mut asm_hosts = Vec::with_capacity(orch_config.asm_artifacts.len());
@@ -84,7 +97,7 @@ pub(crate) async fn bootstrap(
                 .push(load_asm_host(spec, &artifact.source, predicate, &params.runtime).await?);
         }
         let backend = ProofBackend::new(&orch_config.moho, asm_hosts).await?;
-        Some((orch_config, proof_db, backend))
+        Some((orch_config, proving_genesis, proof_db, backend))
     } else {
         None
     };
@@ -121,7 +134,8 @@ pub(crate) async fn bootstrap(
     let asm_worker = Arc::new(asm_worker);
 
     // 6. Finish orchestrator wiring if it was configured.
-    let proof_rpc_deps = if let Some((orch_config, proof_db, backend)) = orch_prep {
+    let proof_rpc_deps = if let Some((orch_config, proving_genesis, proof_db, backend)) = orch_prep
+    {
         let ProofBackend {
             asm_hosts,
             moho_host,
@@ -135,7 +149,9 @@ pub(crate) async fn bootstrap(
         // stores the orchestrator and RPC read. Subscribe before the block
         // watcher is spawned (step 7): the subscription has no replay, so a later
         // subscriber would miss already-committed blocks. The genesis Moho state
-        // is seeded from the ASM genesis anchor during launch.
+        // is seeded from the ASM genesis anchor during launch. The Moho worker
+        // starts there even when the proof chain starts later, so the state the
+        // chain starts from carries every export before it.
         let moho_context = MohoWorkerContextImpl::new(
             runtime_handle.clone(),
             bitcoin_client.clone(),
@@ -165,7 +181,7 @@ pub(crate) async fn bootstrap(
             aux_db.clone(),
             bitcoin_client.clone(),
         );
-        let input_builder = InputBuilder::new(params.genesis.anchor.block, moho_predicate);
+        let input_builder = InputBuilder::new(proving_genesis, moho_predicate);
 
         // Drive the prover from the *Moho* worker's commit stream, not the ASM
         // worker's: the Moho worker emits a block only after it has persisted

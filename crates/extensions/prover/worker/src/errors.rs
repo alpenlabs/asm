@@ -16,6 +16,7 @@
 use std::error::Error as StdError;
 
 use strata_asm_common::SpecId;
+use strata_identifiers::L1BlockCommitment;
 use strata_predicate::PredicateKey;
 use thiserror::Error;
 
@@ -54,6 +55,21 @@ pub enum ProverError {
     /// The selected ASM host does not match the parent state's predicate.
     #[error("parent predicate does not match the loaded ASM artifact for spec {spec_id}")]
     UnsupportedAsmPredicate { spec_id: SpecId },
+
+    /// The configured proving genesis is neither the ASM genesis nor a block
+    /// above it.
+    #[error("proving genesis {proving} is neither the ASM genesis {asm} nor above it")]
+    InvalidProvingGenesis {
+        /// The configured proving genesis.
+        proving: L1BlockCommitment,
+        /// The ASM genesis from the params file.
+        asm: L1BlockCommitment,
+    },
+
+    /// A Moho proof was requested at or below the genesis height. The block
+    /// that needs it does not descend from the proving genesis.
+    #[error("{0} is not above the proving genesis, so it has no Moho proof")]
+    NotAboveGenesis(L1BlockCommitment),
 
     /// A required dependency was not supplied to the builder.
     #[error("missing required dependency: {0}")]

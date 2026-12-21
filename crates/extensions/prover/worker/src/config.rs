@@ -5,6 +5,9 @@ use std::{fmt, path::PathBuf, time::Duration};
 use k256::schnorr::SigningKey;
 use serde::{Deserialize, Serialize};
 use strata_asm_common::SpecId;
+use strata_identifiers::L1BlockCommitment;
+
+use crate::errors::{ProverError, ProverResult};
 
 /// Configuration for the proof orchestrator.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,6 +37,44 @@ pub struct OrchestratorConfig {
     /// How the worker obtains proofs. Omit for [`ProverMode::Generator`].
     #[serde(default)]
     pub mode: ProverMode,
+
+    /// Block the Moho proof chain starts from. Omit to start from the ASM
+    /// genesis in the params file.
+    ///
+    /// It must be the ASM genesis or a block above it, buried deep enough that
+    /// it never reorgs. It must also match the genesis the proof's consumers
+    /// pin. The Moho worker still folds every block from the ASM genesis, so
+    /// the state the chain starts from carries every export and the predicate
+    /// in force at this block. Proofs exist only for the blocks above it.
+    #[serde(default)]
+    pub proving_genesis: Option<L1BlockCommitment>,
+}
+
+impl OrchestratorConfig {
+    /// Returns the block the Moho proof chain starts from: the configured
+    /// [`proving_genesis`](Self::proving_genesis), or `asm_genesis` if none is
+    /// set.
+    ///
+    /// # Errors
+    ///
+    /// [`ProverError::InvalidProvingGenesis`] if the configured block is
+    /// neither `asm_genesis` nor above it. The Moho worker stores no state
+    /// for such a block, so no proof could start from it.
+    pub fn resolve_proving_genesis(
+        &self,
+        asm_genesis: L1BlockCommitment,
+    ) -> ProverResult<L1BlockCommitment> {
+        let Some(proving) = self.proving_genesis else {
+            return Ok(asm_genesis);
+        };
+        if proving != asm_genesis && proving.height() <= asm_genesis.height() {
+            return Err(ProverError::InvalidProvingGenesis {
+                proving,
+                asm: asm_genesis,
+            });
+        }
+        Ok(proving)
+    }
 }
 
 /// How the prover worker obtains proofs.
@@ -142,6 +183,7 @@ mod hex_signing_key {
 
 #[cfg(test)]
 mod tests {
+    use strata_identifiers::{L1BlockId, RBuf32};
     #[cfg(not(feature = "sp1"))]
     use {
         crate::{ProofBackend, ProverError, load_spec_host},
@@ -226,6 +268,72 @@ mod tests {
     fn mode_defaults_to_generator() {
         let config: OrchestratorConfig = toml::from_str(BASE).expect("should parse");
         assert!(matches!(config.mode, ProverMode::Generator));
+    }
+
+    fn block(height: u32, seed: u8) -> L1BlockCommitment {
+        L1BlockCommitment::new(height, L1BlockId::from(RBuf32::from([seed; 32])))
+    }
+
+    #[test]
+    fn proving_genesis_defaults_to_the_asm_genesis() {
+        let config: OrchestratorConfig = toml::from_str(BASE).expect("should parse");
+        assert_eq!(config.proving_genesis, None);
+
+        let asm = block(100, 1);
+        assert_eq!(config.resolve_proving_genesis(asm).unwrap(), asm);
+    }
+
+    /// The block ID is written the way bitcoind prints a block hash, as the
+    /// params file writes it.
+    #[test]
+    fn proving_genesis_parses_a_displayed_block_hash() {
+        let blkid = format!("aa{}bb", "00".repeat(30));
+        let src = format!("{BASE}\n[proving_genesis]\nheight = 105\nblkid = \"{blkid}\"\n");
+        let config: OrchestratorConfig = toml::from_str(&src).expect("should parse");
+
+        let mut bytes = [0u8; 32];
+        bytes[0] = 0xbb;
+        bytes[31] = 0xaa;
+        assert_eq!(
+            config.proving_genesis,
+            Some(L1BlockCommitment::new(
+                105,
+                L1BlockId::from(RBuf32::from(bytes))
+            ))
+        );
+    }
+
+    #[test]
+    fn proving_genesis_may_be_the_asm_genesis_or_above_it() {
+        let asm = block(100, 1);
+        for proving in [asm, block(101, 2), block(5_000, 3)] {
+            let config = OrchestratorConfig {
+                proving_genesis: Some(proving),
+                ..toml::from_str(BASE).expect("should parse")
+            };
+            assert_eq!(config.resolve_proving_genesis(asm).unwrap(), proving);
+        }
+    }
+
+    /// Below the ASM genesis, or beside it at the same height, the Moho worker
+    /// stores no state to start from.
+    #[test]
+    fn proving_genesis_below_or_beside_the_asm_genesis_is_rejected() {
+        let asm = block(100, 1);
+        for proving in [block(99, 1), block(100, 2)] {
+            let config = OrchestratorConfig {
+                proving_genesis: Some(proving),
+                ..toml::from_str(BASE).expect("should parse")
+            };
+            let Err(ProverError::InvalidProvingGenesis {
+                proving: rejected,
+                asm: against,
+            }) = config.resolve_proving_genesis(asm)
+            else {
+                panic!("{proving} should be rejected");
+            };
+            assert_eq!((rejected, against), (proving, asm));
+        }
     }
 
     #[test]
