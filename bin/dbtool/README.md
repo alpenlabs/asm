@@ -14,14 +14,17 @@ The runner persists into three independent sled databases:
   MMR. Backed by the `asm-storage` crate. Targeted by `asm` commands.
 - **Moho DB** — Moho state snapshots and the per-container export-entry MMR.
   Backed by `strata-asm-moho-storage`. Targeted by `moho` commands.
-- **Proof DB** — ASM/Moho proofs and the remote-prover bookkeeping. Backed by
-  `strata-asm-prover-storage`. Targeted by `proof` commands.
+- **Proof DB** — ASM/Moho proofs, ASM batches, and the remote-prover
+  bookkeeping. Backed by `strata-asm-prover-storage`. Targeted by `proof`
+  commands.
 
 Each invocation opens exactly the one database its domain needs, so all are
 selected with a single `--db <path>` flag — point it at whichever directory the
 command operates on. A wrong `--db` fails up front: every command requires the
 runner-created trees it reads to already exist, so dbtool never mutates — or
 reads a phantom empty store out of — a database that isn't the one it expects.
+The proof DB's batch tree is the one exception. A proof DB written before that
+tree existed is still accepted, and opening it adds the tree empty.
 **sled takes an exclusive lock on the directory, so the runner must be
 stopped** while `dbtool` runs.
 
@@ -83,6 +86,10 @@ dbtool --db ./data/moho moho export-entries proof 0 5 --at 100
 dbtool --db ./data/proof --pretty proof moho latest
 dbtool --db ./data/proof proof asm get 1234:6f1a...ee..1240:9c2b...af
 
+# ASM batches: every sealed range, and the one that ends at a block
+dbtool --db ./data/proof proof batch list
+dbtool --db ./data/proof proof batch get 1240:9c2b...af
+
 # Remote-prover bookkeeping: in-flight jobs and one mapping
 dbtool --db ./data/proof proof status in-progress
 dbtool --db ./data/proof proof mapping get-remote moho:1234:6f1a...ee
@@ -124,21 +131,28 @@ Nothing deduplicates entry hashes: a hash may appear as several leaves, and
 |---|---|
 | `proof asm` | `get <range>` · `list` · `delete <range>` (w) · `prune --before <h>` (w) |
 | `proof moho` | `get <commitment>` · `latest` · `list` · `delete <commitment>` (w) · `prune --before <h>` (w) |
+| `proof batch` | `get <end>` · `list` · `delete <end>` (w) · `prune --before <h>` (w) |
 | `proof mapping` | `get-remote <proof_id>` · `get-local <remote_id>` · `list` · `delete <proof_id>` (w) |
 | `proof status` | `get <remote_id>` · `list` · `in-progress` · `delete <remote_id>` (w) |
 | `proof prune` | `--before <h>` (w) |
 
 A `<range>` is `<commitment>` (single block) or `<commitment>..<commitment>`
-(inclusive); a `<proof_id>` is `asm:<range>` or `moho:<commitment>`; a
-`<remote_id>` is the opaque remote id as hex. All three round-trip: the string
-each verb prints copies straight back into the next command.
+(inclusive); an `<end>` is the commitment of a batch's last block; a
+`<proof_id>` is `asm:<range>` or `moho:<commitment>`; a `<remote_id>` is the
+opaque remote id as hex. All four round-trip: the string each verb prints
+copies straight back into the next command.
 
 `proof prune` drops ASM and Moho proofs together. `proof asm prune` and
 `proof moho prune` drop only their own kind. An ASM proof is pruned by its
 range's end height, so a range that reaches the cutoff is kept. None of them
-touch the mapping and status bookkeeping.
+touch ASM batches or the mapping and status bookkeeping.
 The scheduler proves a pruned proof again if it still needs it (see below), so
 pruning past the latest Moho proof re-proves every pruned step of the chain.
+
+A batch is the only record of the range an ASM proof covered. `proof prune`
+keeps batches, so a pruned proof can be made again over the same range.
+`proof batch prune` drops batches by the same end-height rule. Use it and
+`proof batch delete` only for blocks that will not be proved again.
 
 A mapping records that a proof was submitted to the remote prover. The
 scheduler skips a proof only while its remote job is still in flight, which is

@@ -1,4 +1,5 @@
-//! `proof` — ASM/Moho proofs and the remote-prover bookkeeping (proof DB).
+//! `proof` — ASM/Moho proofs, ASM batches, and the remote-prover bookkeeping
+//! (proof DB).
 //!
 //! Proof values use zkaleido's native receipt encoding, so records carry a
 //! lossless `proof_hex` blob. Remote-prover ids are opaque bytes, rendered and
@@ -12,7 +13,10 @@ use strata_identifiers::L1BlockCommitment;
 use zkaleido::RemoteProofStatus;
 
 use crate::{
-    cli::{ProofAsmVerb, ProofMappingVerb, ProofMohoVerb, ProofResource, ProofStatusVerb},
+    cli::{
+        ProofAsmVerb, ProofBatchVerb, ProofMappingVerb, ProofMohoVerb, ProofResource,
+        ProofStatusVerb,
+    },
     output::{commitment_json, commitment_str, proof_id_str, range_json, range_str},
     utils::{ensure_write, parse_commitment, parse_proof_id, parse_range, parse_remote_id},
 };
@@ -21,7 +25,8 @@ pub(crate) fn run(db: &sled::Db, resource: ProofResource, write: bool) -> Result
     // `open` creates missing trees as a side effect, which would mutate a
     // directory dbtool doesn't own and make a wrong `--db` read as an empty
     // store. The runner always creates these trees, so their absence means
-    // this is not a proof DB.
+    // this is not a proof DB. The batch tree is not checked: a proof DB
+    // written before it existed lacks it, and `open` adds it empty.
     if !SledProofDb::exists_in(db) {
         bail!("no proof trees in this database — point --db at the proof DB");
     }
@@ -29,6 +34,7 @@ pub(crate) fn run(db: &sled::Db, resource: ProofResource, write: bool) -> Result
     match resource {
         ProofResource::Asm { verb } => asm(&store, verb, write),
         ProofResource::Moho { verb } => moho(&store, verb, write),
+        ProofResource::Batch { verb } => batch(&store, verb, write),
         ProofResource::Mapping { verb } => mapping(&store, verb, write),
         ProofResource::Status { verb } => status(&store, verb, write),
         ProofResource::Prune { before } => {
@@ -98,6 +104,36 @@ fn moho(store: &SledProofDb, verb: ProofMohoVerb, write: bool) -> Result<Value> 
         ProofMohoVerb::Prune { before } => {
             ensure_write(write)?;
             store.prune_moho_before(before)?;
+            Ok(json!({ "pruned": "before", "height": before }))
+        }
+    }
+}
+
+fn batch(store: &SledProofDb, verb: ProofBatchVerb, write: bool) -> Result<Value> {
+    match verb {
+        ProofBatchVerb::Get { end } => {
+            let end = parse_commitment(&end)?;
+            Ok(match store.get_batch(&end)? {
+                Some(range) => json!({ "found": true, "range": range_json(&range) }),
+                None => json!({ "found": false, "end": commitment_json(&end) }),
+            })
+        }
+        ProofBatchVerb::List => {
+            let batches = store.list_batches()?;
+            Ok(json!({
+                "count": batches.len(),
+                "entries": batches.iter().map(range_json).collect::<Vec<_>>(),
+            }))
+        }
+        ProofBatchVerb::Delete { end } => {
+            ensure_write(write)?;
+            let end = parse_commitment(&end)?;
+            let deleted = store.delete_batch(&end)?;
+            Ok(json!({ "deleted": deleted, "end": commitment_json(&end) }))
+        }
+        ProofBatchVerb::Prune { before } => {
+            ensure_write(write)?;
+            store.prune_batches_before(before)?;
             Ok(json!({ "pruned": "before", "height": before }))
         }
     }

@@ -45,7 +45,7 @@ pub(crate) enum Domain {
         #[command(subcommand)]
         resource: MohoResource,
     },
-    /// Proofs and remote-prover bookkeeping (proof DB).
+    /// Proofs, ASM batches, and remote-prover bookkeeping (proof DB).
     Proof {
         #[command(subcommand)]
         resource: ProofResource,
@@ -82,6 +82,12 @@ pub(crate) enum ProofResource {
         #[command(subcommand)]
         verb: ProofMohoVerb,
     },
+    /// Sealed ASM batches: the block range of each ASM step proof, keyed by
+    /// its end block.
+    Batch {
+        #[command(subcommand)]
+        verb: ProofBatchVerb,
+    },
     /// Bidirectional local↔remote proof-id mapping.
     Mapping {
         #[command(subcommand)]
@@ -92,8 +98,8 @@ pub(crate) enum ProofResource {
         #[command(subcommand)]
         verb: ProofStatusVerb,
     },
-    /// Bulk-remove ASM and Moho proofs below a height. Leaves the mapping and
-    /// status bookkeeping untouched.
+    /// Bulk-remove ASM and Moho proofs below a height. Leaves ASM batches and
+    /// the mapping and status bookkeeping untouched.
     Prune {
         /// Remove Moho proofs anchored, and ASM proofs whose range ends,
         /// strictly below this height.
@@ -112,8 +118,8 @@ pub(crate) enum ProofAsmVerb {
     List,
     /// Delete the ASM proof for a range.
     Delete { range: String },
-    /// Bulk-remove ASM proofs below a height. Leaves Moho proofs and the
-    /// mapping and status bookkeeping untouched.
+    /// Bulk-remove ASM proofs below a height. Leaves Moho proofs, ASM batches,
+    /// and the mapping and status bookkeeping untouched.
     Prune {
         /// Remove proofs whose range ends strictly below this height.
         #[arg(long)]
@@ -132,10 +138,29 @@ pub(crate) enum ProofMohoVerb {
     List,
     /// Delete the Moho proof for a commitment `<height>:<blkid_hex>`.
     Delete { commitment: String },
-    /// Bulk-remove Moho proofs below a height. Leaves ASM proofs and the
-    /// mapping and status bookkeeping untouched.
+    /// Bulk-remove Moho proofs below a height. Leaves ASM proofs, ASM batches,
+    /// and the mapping and status bookkeeping untouched.
     Prune {
         /// Remove proofs anchored strictly below this height.
+        #[arg(long)]
+        before: u32,
+    },
+}
+
+/// Verbs for `proof batch`. A batch is named by its end block, a commitment
+/// `<height>:<blkid_hex>`.
+#[derive(Subcommand, Debug)]
+pub(crate) enum ProofBatchVerb {
+    /// Dump the batch that ends at a commitment.
+    Get { end: String },
+    /// List every batch, in ascending order of end block.
+    List,
+    /// Delete the batch that ends at a commitment.
+    Delete { end: String },
+    /// Bulk-remove batches below a height. Leaves proofs and the mapping and
+    /// status bookkeeping untouched.
+    Prune {
+        /// Remove batches whose range ends strictly below this height.
         #[arg(long)]
         before: u32,
     },

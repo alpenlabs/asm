@@ -95,6 +95,12 @@ class AsmDbtoolProofTest(flexitest.Test):
         moho_missing = run_dbtool_json(proof_db, "proof", "moho", "get", f"999999:{'00' * 32}")
         assert moho_missing["found"] is False, moho_missing
 
+        # batch: the runner does not seal batches yet, so the table is empty.
+        batch_list = run_dbtool_json(proof_db, "proof", "batch", "list")
+        assert batch_list == {"count": 0, "entries": []}, batch_list
+        batch_missing = run_dbtool_json(proof_db, "proof", "batch", "get", commitment)
+        assert batch_missing["found"] is False, batch_missing
+
         # mapping: one row per submitted proof, and nothing ever removes them,
         # so every proof above is represented here.
         mapping_list = run_dbtool_json(proof_db, "proof", "mapping", "list")
@@ -110,7 +116,7 @@ class AsmDbtoolProofTest(flexitest.Test):
         assert status_missing["found"] is False, status_missing
 
         # write gate: every prune refuses without --write.
-        for args in (("prune",), ("asm", "prune"), ("moho", "prune")):
+        for args in (("prune",), ("asm", "prune"), ("moho", "prune"), ("batch", "prune")):
             code, _out, err = run_dbtool(proof_db, "proof", *args, "--before", "1")
             assert code != 0 and "write" in err.lower(), (args, code, err)
 
@@ -121,6 +127,8 @@ class AsmDbtoolProofTest(flexitest.Test):
         assert deleted["deleted"] is True, deleted
         gone = run_dbtool_json(snap, "proof", "moho", "get", commitment)
         assert gone["found"] is False, gone
+        no_batch = run_dbtool_json(snap, "--write", "proof", "batch", "delete", commitment)
+        assert no_batch["deleted"] is False, no_batch
 
         # Per-kind prune (on a fresh snapshot): each one empties its own kind
         # and leaves the other kind alone.

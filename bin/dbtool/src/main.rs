@@ -6,8 +6,8 @@
 //!
 //! Covers the `asm` domain (ASM DB: anchor state, aux data, manifests, and the
 //! manifest-hash MMR), the `moho` domain (Moho DB: state snapshots and the
-//! export-entry index), and the `proof` domain (proof DB: ASM/Moho proofs and
-//! the remote-prover bookkeeping). See `README.md`.
+//! export-entry index), and the `proof` domain (proof DB: ASM/Moho proofs, ASM
+//! batches, and the remote-prover bookkeeping). See `README.md`.
 //!
 //! Output is JSON on stdout; errors go to stderr. The tool opens sled read-only
 //! by intent: mutating verbs refuse to run without `--write`. sled takes an
