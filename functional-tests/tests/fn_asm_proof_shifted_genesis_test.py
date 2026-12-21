@@ -1,12 +1,10 @@
 import logging
-from pathlib import Path
 
 import flexitest
-import toml
 
 from envs import ShiftedGenesisEnv
 from utils.utils import (
-    wait_until,
+    assert_restart_refused,
     wait_until_asm_reaches_height,
     wait_until_asm_ready,
     wait_until_bitcoind_ready,
@@ -76,25 +74,13 @@ class AsmProofShiftedGenesisTest(flexitest.Test):
         # The stored proofs start from the proving genesis. Moving it would chain new proofs
         # onto them, so the runner refuses to start.
         logging.info("Restarting the runner with the proving genesis moved up one block")
-        asm_service.stop()
-        config_path = asm_service.get_prop("config_path")
-        config = toml.load(config_path)
-        config["orchestrator"]["proving_genesis"] = {
-            "height": genesis_height + 1,
-            "blkid": first_hash,
-        }
-        with open(config_path, "w") as f:
-            toml.dump(config, f)
 
-        asm_service.start()
-        wait_until(
-            lambda: not asm_service.check_status(),
-            timeout=60,
-            error_msg="runner kept running with a moved proving genesis",
-        )
-        log = Path(asm_service.get_prop("log_path")).read_text()
-        assert "stored Moho proofs start from" in log, (
-            "runner exited without reporting the genesis mismatch"
-        )
+        def move_genesis(config: dict):
+            config["orchestrator"]["proving_genesis"] = {
+                "height": genesis_height + 1,
+                "blkid": first_hash,
+            }
+
+        assert_restart_refused(asm_service, move_genesis, "stored Moho proofs start from")
 
         return True
