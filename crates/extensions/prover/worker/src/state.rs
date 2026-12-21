@@ -15,6 +15,7 @@ use crate::{
     input::InputBuilder,
     plan::{BatchPlanner, ContextPlanStore},
     queue::PendingProofQueue,
+    verify::check_proof_genesis,
 };
 
 /// Service state for the prover worker.
@@ -115,6 +116,13 @@ where
     /// planner's first walk, from the latest Moho state back to the last proven
     /// block, on the first tick or commit. A follower walks on its first
     /// fallback instead.
+    ///
+    /// # Errors
+    ///
+    /// [`ProverError::GenesisMismatch`] if the stored Moho proofs start from
+    /// another block than the input builder's genesis, such as after the
+    /// proving genesis changed. Every proof built on them would fail
+    /// verification, and the worker would prove the same blocks forever.
     pub(crate) async fn new(
         ctx: C,
         asm: AsmHostRegistry<H>,
@@ -128,11 +136,14 @@ where
             .await
             .map_err(|e| ProverError::storage("failed to fetch latest moho state", e))?
             .map(|(block, _)| block);
-        let last_proven = ctx
+        let latest_proof = ctx
             .get_latest_moho_proof()
             .await
-            .map_err(|e| ProverError::storage("failed to fetch latest moho proof", e))?
-            .map(|(block, _)| block);
+            .map_err(|e| ProverError::storage("failed to fetch latest moho proof", e))?;
+        if let Some((_, proof)) = &latest_proof {
+            check_proof_genesis(proof, input_builder.genesis())?;
+        }
+        let last_proven = latest_proof.map(|(block, _)| block);
         let planner = BatchPlanner::new(input_builder.genesis(), config.batch.max_blocks);
 
         Ok(Self {
