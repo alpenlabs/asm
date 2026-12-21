@@ -1,6 +1,6 @@
 //! RPC server implementation for ASM queries
 
-use std::{fmt::Display, sync::Arc, time::Instant};
+use std::{error::Error as StdError, fmt::Display, iter, sync::Arc, time::Instant};
 
 use anyhow::{Result, ensure};
 use asm_storage::{SledAsmManifestDb, SledAsmStateDb};
@@ -29,7 +29,9 @@ use strata_asm_proto_checkpoint::CheckpointState;
 use strata_asm_proto_checkpoint_txs::CHECKPOINT_SUBPROTOCOL_ID;
 use strata_asm_prover_rpc::AsmProofApiServer;
 use strata_asm_prover_storage::{ProofDb, SledProofDb};
-use strata_asm_prover_types::{AsmProof, L1Range, MohoProof, ProverStatus};
+use strata_asm_prover_types::{
+    AsmProof, AsmProofEntry, L1Range, MohoProof, MohoProofEntry, ProverStatus,
+};
 use strata_asm_prover_worker::ProverWorkerHandle;
 use strata_asm_rpc::{
     traits::{AsmControlApiServer, AsmMohoApiServer, AsmStateApiServer},
@@ -40,6 +42,7 @@ use strata_btc_types::{BlockHashExt, L1BlockIdBitcoinExt};
 use strata_identifiers::{Buf32, L1BlockCommitment};
 use strata_merkle::MerkleProof;
 use strata_tasks::ShutdownGuard;
+use tokio::task;
 use tracing::{info, warn};
 
 use crate::bitcoin_client::RetryingBitcoinClient;
@@ -125,6 +128,10 @@ impl CanonicalChain for BitcoindChain<'_> {
 }
 
 /// Errors unless `block` is on `chain`.
+///
+/// The proof lookups check this after they walk the proofs, so that a reorg
+/// during the walk fails the call instead of returning a proof for a sibling of
+/// `block`.
 async fn ensure_on_chain(chain: &impl CanonicalChain, block: L1BlockCommitment) -> Result<()> {
     ensure!(
         chain.contains(block).await?,
@@ -132,6 +139,59 @@ async fn ensure_on_chain(chain: &impl CanonicalChain, block: L1BlockCommitment) 
         block.blkid().to_block_hash()
     );
     Ok(())
+}
+
+/// Runs each step of a sled walk inside [`task::block_in_place`].
+///
+/// A step can read a cold page from disk. The lookups interleave those steps
+/// with bitcoind calls, so the walk cannot run whole on the blocking pool.
+/// Needs the multi-threaded runtime the runner builds.
+fn step_in_place<I>(mut walk: I) -> impl Iterator<Item = I::Item> + Send
+where
+    I: Iterator + Send,
+{
+    iter::from_fn(move || task::block_in_place(|| walk.next()))
+}
+
+/// Returns the first of `ranges` that ends on `chain`, if it reaches `height`.
+///
+/// `ranges` start at or below `height`, highest start first. A range that ends
+/// on the canonical chain lies wholly on it, so if it reaches `height` it holds
+/// the canonical block there. The prover never proves two overlapping ranges on
+/// one chain, so if the first such range falls short of `height`, no later range
+/// holds that block.
+async fn find_range_holding<E>(
+    ranges: impl Iterator<Item = Result<L1Range, E>>,
+    height: u32,
+    chain: &impl CanonicalChain,
+) -> Result<Option<L1Range>>
+where
+    E: StdError + Send + Sync + 'static,
+{
+    for range in ranges {
+        let range = range?;
+        if chain.contains(range.end()).await? {
+            return Ok((range.end().height() >= height).then_some(range));
+        }
+    }
+    Ok(None)
+}
+
+/// Returns the first of `blocks` that is on `chain`.
+async fn find_first_on_chain<E>(
+    blocks: impl Iterator<Item = Result<L1BlockCommitment, E>>,
+    chain: &impl CanonicalChain,
+) -> Result<Option<L1BlockCommitment>>
+where
+    E: StdError + Send + Sync + 'static,
+{
+    for block in blocks {
+        let block = block?;
+        if chain.contains(block).await? {
+            return Ok(Some(block));
+        }
+    }
+    Ok(None)
 }
 
 /// Always-on ASM RPC handlers backed by the ASM state DB and worker status.
@@ -362,6 +422,64 @@ impl AsmProofApiServer for AsmProofRpcServer {
             .await
             .map_err(to_rpc_error)
     }
+
+    async fn get_asm_proof_containing(
+        &self,
+        block_hash: BlockHash,
+    ) -> RpcResult<Option<AsmProofEntry>> {
+        let block = to_block_commitment(&self.bitcoin_client, block_hash)
+            .await
+            .map_err(to_rpc_error)?;
+        let chain = BitcoindChain::read(&self.bitcoin_client)
+            .await
+            .map_err(to_rpc_error)?;
+
+        let ranges = step_in_place(self.proof_db.iter_asm_ranges_down_from(block.height()));
+        let range = find_range_holding(ranges, block.height(), &chain)
+            .await
+            .map_err(to_rpc_error)?;
+        ensure_on_chain(&chain, block).await.map_err(to_rpc_error)?;
+        let Some(range) = range else {
+            return Ok(None);
+        };
+
+        let proof = self
+            .proof_db
+            .get_asm_proof(range)
+            .await
+            .map_err(to_rpc_error)?;
+        Ok(proof.map(|proof| AsmProofEntry { range, proof }))
+    }
+
+    async fn get_latest_moho_proof_covering(
+        &self,
+        block_hash: BlockHash,
+    ) -> RpcResult<Option<MohoProofEntry>> {
+        let block = to_block_commitment(&self.bitcoin_client, block_hash)
+            .await
+            .map_err(to_rpc_error)?;
+        let chain = BitcoindChain::read(&self.bitcoin_client)
+            .await
+            .map_err(to_rpc_error)?;
+
+        // The newest canonical anchor covers the block only if it is at or above
+        // it, so the walk can stop at the block's height.
+        let anchors = step_in_place(self.proof_db.iter_moho_anchors_down_to(block.height()));
+        let anchor = find_first_on_chain(anchors, &chain)
+            .await
+            .map_err(to_rpc_error)?;
+        ensure_on_chain(&chain, block).await.map_err(to_rpc_error)?;
+        let Some(anchor) = anchor else {
+            return Ok(None);
+        };
+
+        let proof = self
+            .proof_db
+            .get_moho_proof(anchor)
+            .await
+            .map_err(to_rpc_error)?;
+        Ok(proof.map(|proof| MohoProofEntry { anchor, proof }))
+    }
 }
 
 /// RPC handlers serving the per-block Moho state and export-entry MMR proofs.
@@ -550,7 +668,7 @@ pub(crate) async fn run_rpc_server(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::{collections::HashSet, convert::Infallible};
 
     use strata_identifiers::L1BlockId;
 
@@ -565,19 +683,94 @@ mod tests {
         }
     }
 
-    /// Returns the block at `height` on the branch tagged `branch`.
-    fn blk(height: u32, branch: u8) -> L1BlockCommitment {
-        L1BlockCommitment::new(height, L1BlockId::from(Buf32::from([branch; 32])))
+    /// Returns the block at `height` on the branch tagged `branch`. Each pair
+    /// gets its own block id.
+    fn block(height: u32, branch: u8) -> L1BlockCommitment {
+        let mut id = [branch; 32];
+        id[..4].copy_from_slice(&height.to_be_bytes());
+        L1BlockCommitment::new(height, L1BlockId::from(Buf32::from(id)))
+    }
+
+    fn range(start: L1BlockCommitment, end: L1BlockCommitment) -> L1Range {
+        L1Range::new(start, end).expect("test ranges ascend")
     }
 
     /// Branch 1 from 90 to 110 is canonical.
     fn chain() -> FakeChain {
-        FakeChain((90..=110).map(|height| blk(height, 1)).collect())
+        FakeChain((90..=110).map(|height| block(height, 1)).collect())
+    }
+
+    fn stored<T>(
+        items: impl IntoIterator<Item = T>,
+    ) -> impl Iterator<Item = Result<T, Infallible>> {
+        items.into_iter().map(Ok)
+    }
+
+    #[tokio::test]
+    async fn range_holding_finds_the_range_that_spans_the_block() {
+        let spanning = range(block(95, 1), block(105, 1));
+        let earlier = range(block(90, 1), block(94, 1));
+
+        let found = find_range_holding(stored([spanning, earlier]), 100, &chain()).await;
+
+        assert_eq!(found.unwrap(), Some(spanning));
+    }
+
+    /// L1 forked at 102, inside a range that was already proven. The proof
+    /// over the abandoned branch sorts first and is passed over.
+    #[tokio::test]
+    async fn range_holding_skips_a_range_that_ends_off_the_chain() {
+        let abandoned = range(block(95, 1), block(105, 2));
+        let canonical = range(block(95, 1), block(104, 1));
+
+        let found = find_range_holding(stored([abandoned, canonical]), 100, &chain()).await;
+
+        assert_eq!(found.unwrap(), Some(canonical));
+    }
+
+    /// The highest canonical range stops below the block, so no proof holds it
+    /// yet.
+    #[tokio::test]
+    async fn range_holding_is_none_when_the_block_is_not_proven() {
+        let below = range(block(95, 1), block(99, 1));
+        let earlier = range(block(90, 1), block(94, 1));
+
+        let found = find_range_holding(stored([below, earlier]), 100, &chain()).await;
+
+        assert_eq!(found.unwrap(), None);
+    }
+
+    /// Proofs written by v0.6.x cover one block each. The walk skips the
+    /// orphaned sibling that sorts before the block's own range, and serves
+    /// that range.
+    #[tokio::test]
+    async fn range_holding_finds_a_one_block_range() {
+        let orphan = L1Range::single(block(100, 2));
+        let exact = L1Range::single(block(100, 1));
+        let earlier = L1Range::single(block(99, 1));
+
+        let found = find_range_holding(stored([orphan, exact, earlier]), 100, &chain()).await;
+
+        assert_eq!(found.unwrap(), Some(exact));
+    }
+
+    #[tokio::test]
+    async fn first_on_chain_skips_blocks_off_the_chain() {
+        let found = find_first_on_chain(stored([block(100, 2), block(97, 1)]), &chain()).await;
+
+        assert_eq!(found.unwrap(), Some(block(97, 1)));
+    }
+
+    #[tokio::test]
+    async fn first_on_chain_is_none_when_no_block_is_on_the_chain() {
+        let found = find_first_on_chain(stored([block(100, 2), block(95, 3)]), &chain()).await;
+
+        assert_eq!(found.unwrap(), None);
     }
 
     #[tokio::test]
     async fn ensure_on_chain_rejects_a_block_off_the_chain() {
-        assert!(ensure_on_chain(&chain(), blk(100, 1)).await.is_ok());
-        assert!(ensure_on_chain(&chain(), blk(100, 2)).await.is_err());
+        assert!(ensure_on_chain(&chain(), block(100, 1)).await.is_ok());
+        assert!(ensure_on_chain(&chain(), block(100, 2)).await.is_err());
     }
 }
