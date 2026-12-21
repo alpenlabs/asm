@@ -149,8 +149,9 @@ bitcoind ─────────────────▶ block watcher �
   keyed by height, so before each fold it makes the stored entries match the parent's export
   state.
 - **Prover worker** ([`crates/extensions/prover/worker`](../crates/extensions/prover/worker))
-  follows the Moho worker. It requests an ASM step proof and a Moho recursive proof per
-  block from a remote or native prover, and stores the results.
+  follows the Moho worker. It groups committed blocks into batches and requests an ASM step
+  proof and a Moho recursive proof per batch from a remote or native prover, and stores the
+  results (see [Proofs](#proofs)).
 - **RPC** serves state, manifests, proofs, and export entry proofs under the `strata_asm`
   namespace. The proof methods are defined in
   [`crates/extensions/prover/rpc`](../crates/extensions/prover/rpc), and the rest in
@@ -196,3 +197,19 @@ for it, once for a single block per step and once for a batch of consecutive blo
 spec. Guests from spec 3 on read batches. The Moho recursive guest comes from the
 [moho](https://github.com/alpenlabs/moho) release, fetched by
 [`contrib/fetch_moho_artifacts.sh`](../contrib/fetch_moho_artifacts.sh).
+
+The prover proves a batch of consecutive blocks with one ASM step proof and one Moho
+recursion. Most of a step proof's cost is paid once per proof, so a batch pays it once for all
+of its blocks. Only a batch's last block gets a Moho proof. Committed blocks gather in an open
+batch until it holds `[orchestrator.batch] max_blocks` blocks, which defaults to 1. A batch
+also ends at a block that updates the ASM predicate, and after one block while the authorized
+guest reads one block per step, as the guests for specs 0 to 2 do. A follower plans nothing
+while it takes the peer's proofs, because the peer's batches can end on any block. When it falls
+back, it walks up from the peer's newest proof and cuts from there.
+
+The prover keeps the batches above the last proven block in memory, with the open batch. On
+startup, and on a commit that does not build on the last planned block, it walks back to the
+last proven block and cuts every block it passed again. The cut depends only on where a batch
+starts and on its blocks, so the walk repeats the cut made before, unless `max_blocks` changed.
+Then ASM proofs already made above the last proven block go unused. That walk also finds
+blocks the Moho worker never announced, such as those of a branch L1 reorganized back to.

@@ -6,6 +6,7 @@
 //! - Proof persistence and remote-job tracking — reused verbatim from `strata-asm-prover-storage`
 //!   ([`ProofDb`], [`RemoteProofMappingDb`], [`RemoteProofStatusDb`], [`MohoStateDb`]).
 //! - [`AnchorStateReader`] — reads persisted ASM anchor states.
+//! - [`AsmLogReader`] — reads the logs the STF emitted for a block.
 //! - [`AuxDataReader`] — reads per-block auxiliary data captured during STF execution.
 //! - [`L1BlockProvider`] — reads L1 blocks/headers from the Bitcoin source.
 //!
@@ -17,7 +18,7 @@
 use std::error::Error as StdError;
 
 use bitcoin::{Block, block::Header};
-use strata_asm_common::{AnchorState, AuxData};
+use strata_asm_common::{AnchorState, AsmLogEntry, AuxData};
 use strata_asm_moho_storage::MohoStateDb;
 use strata_asm_prover_storage::{ProofDb, RemoteProofMappingDb, RemoteProofStatusDb};
 use strata_identifiers::{L1BlockCommitment, L1BlockId};
@@ -31,6 +32,16 @@ pub trait AnchorStateReader {
     /// Errors if the state is missing — the orchestrator only requests proofs
     /// for blocks the ASM worker has already processed.
     fn get_anchor_state(&self, blockid: &L1BlockCommitment) -> ProverResult<AnchorState>;
+}
+
+/// Reads the logs the STF emitted for a block, as the ASM worker recorded them.
+pub trait AsmLogReader {
+    /// Fetches the [`AsmLogEntry`]s the STF emitted for the block at
+    /// `blockid`. An empty vec means the block had no logs.
+    ///
+    /// Errors if the block's logs are missing — the orchestrator only plans
+    /// blocks the ASM worker has already processed.
+    fn get_asm_logs(&self, blockid: &L1BlockCommitment) -> ProverResult<Vec<AsmLogEntry>>;
 }
 
 /// Reads per-block auxiliary data captured during STF execution.
@@ -79,6 +90,7 @@ pub trait ProverContext:
     + RemoteProofStatusDb<Error: StdError + Send + Sync + 'static>
     + MohoStateDb<Error: StdError + Send + Sync + 'static>
     + AnchorStateReader
+    + AsmLogReader
     + AuxDataReader
     + L1BlockProvider
 {
@@ -90,6 +102,7 @@ impl<T> ProverContext for T where
         + RemoteProofStatusDb<Error: StdError + Send + Sync + 'static>
         + MohoStateDb<Error: StdError + Send + Sync + 'static>
         + AnchorStateReader
+        + AsmLogReader
         + AuxDataReader
         + L1BlockProvider
 {
