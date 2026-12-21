@@ -190,31 +190,35 @@ impl InputBuilder {
         ))
     }
 
-    /// Assembles the [`MohoRecursiveInput`] for a Moho recursive proof at
-    /// `l1_ref`, or reports which prerequisite proofs are still missing: the
-    /// ASM step proof for the block and, unless the parent is genesis, the
-    /// Moho recursive proof for the parent. Only Moho proofs have proof
-    /// prerequisites — ASM step proofs depend solely on worker-persisted
-    /// state.
+    /// Assembles the [`MohoRecursiveInput`] for the Moho recursive proof at the
+    /// end of `range`, or reports which prerequisite proofs are still missing:
+    /// the ASM step proof for `range` and, unless the batch starts right above
+    /// genesis, the Moho recursive proof for the block before the batch. Only
+    /// Moho proofs have proof prerequisites — ASM step proofs depend solely on
+    /// worker-persisted state.
+    ///
+    /// `range` is the batch the planner sealed at that block. A Moho proof is
+    /// keyed by its block alone, so the caller has to supply it.
     ///
     /// Only one level of prerequisites is reported. The scheduler enqueues
     /// what is missing, and the recursion continues when those entries are
     /// themselves popped and checked — walking a gap of any depth back to the
-    /// last proven block without re-probing the same ancestry from every
-    /// dependent proof.
+    /// last proven block, batch by batch, without re-probing the same ancestry
+    /// from every dependent proof.
     pub async fn build_moho_runtime_input<C: ProverContext>(
         &self,
         ctx: &C,
-        l1_ref: L1BlockCommitment,
+        range: L1Range,
     ) -> ProverResult<MohoInput> {
-        // 1. Fetch the prerequisite proofs: the inner ASM step proof for this
-        // block and, unless the parent is genesis, the previous Moho proof.
+        // 1. Fetch the prerequisite proofs: the inner ASM step proof for the
+        // batch and, unless the block before the batch is genesis, the previous
+        // Moho proof.
         let asm_proof = ctx
-            .get_asm_proof(L1Range::single(l1_ref))
+            .get_asm_proof(range)
             .await
             .map_err(|e| ProverError::storage("failed to fetch ASM step proof", e))?;
 
-        let parent = parent_commitment(ctx, l1_ref).await?;
+        let parent = parent_commitment(ctx, range.start()).await?;
         let requires_prev = parent != self.genesis;
         let prev_moho = if requires_prev {
             ctx.get_moho_proof(parent)
@@ -230,7 +234,7 @@ impl InputBuilder {
             (asm, requires_prev, prev) => {
                 let mut missing = Vec::new();
                 if asm.is_none() {
-                    missing.push(ProofId::Asm(L1Range::single(l1_ref)));
+                    missing.push(ProofId::Asm(range));
                 }
                 if requires_prev && prev.is_none() {
                     missing.push(ProofId::Moho(parent));

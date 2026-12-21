@@ -134,8 +134,9 @@ where
         // Capture the tick interval before `config` is moved into the state.
         let tick_interval = config.tick_interval;
 
-        // State construction seeds the pending queue from durable state; a
-        // failure fails the launch, matching the ASM worker's startup reads.
+        // State construction reads the committed and proven tips from durable
+        // state; a failure fails the launch, matching the ASM worker's startup
+        // reads.
         let state =
             ProverServiceState::new(ctx, asm_hosts, moho_host, config, input_builder, peer).await?;
 

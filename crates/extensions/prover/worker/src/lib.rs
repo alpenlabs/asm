@@ -9,8 +9,9 @@
 //! [`ProverWorkerHandle`]. The worker defines a [`ProverContext`] umbrella trait
 //! abstracting its storage and chain-data dependencies. The service is fed by
 //! the Moho worker's commit subscription (overlaid with a periodic tick): each
-//! committed block — already carrying a persisted MohoState — expands into the
-//! ASM step proof and Moho recursive proof it requires. Concrete sled-backed
+//! committed block — already carrying a persisted MohoState — joins a batch, and
+//! each sealed batch expands into the ASM step proof and Moho recursive proof
+//! it requires. Concrete sled-backed
 //! storage lives in the sibling
 //! `strata-asm-prover-storage` crate; the binary supplies the `ProverContext`
 //! impl that wires storage and the Bitcoin client together.
@@ -24,6 +25,7 @@ mod follow;
 mod handle;
 mod input;
 mod message;
+mod plan;
 mod proof_store;
 mod queue;
 mod reconcile;

@@ -1,10 +1,10 @@
 //! Service state for the prover worker.
 
 use jsonrpsee::http_client::HttpClient;
-use strata_asm_prover_types::{L1Range, ProofId};
+use strata_asm_prover_types::ProofId;
 use strata_identifiers::L1BlockCommitment;
 use strata_service::ServiceState;
-use tracing::{debug, info};
+use tracing::debug;
 use zkaleido::ZkVmRemoteHost;
 
 use crate::{
@@ -13,6 +13,7 @@ use crate::{
     constants,
     errors::{ProverError, ProverResult},
     input::InputBuilder,
+    plan::{BatchPlanner, ContextPlanStore},
     queue::PendingProofQueue,
 };
 
@@ -20,7 +21,8 @@ use crate::{
 ///
 /// Holds everything the [`ProverService`](crate::service::ProverService) mutates
 /// or reads while processing inputs: the storage/chain context, the remote
-/// hosts, the input builder, and the in-memory pending-proof queue. Generic over
+/// hosts, the input builder, the batch planner, and the in-memory pending-proof
+/// queue. Generic over
 /// the prover context `C` and the remote host `H`, mirroring how
 /// [`AsmWorkerServiceState`](https://docs.rs/strata-asm-worker) is generic over
 /// its worker context and ASM spec.
@@ -43,6 +45,9 @@ pub struct ProverServiceState<C, H> {
 
     /// Proofs awaiting submission to the remote prover.
     pub(crate) queue: PendingProofQueue,
+
+    /// Seals committed blocks into batches and enqueues their proofs.
+    pub(crate) planner: BatchPlanner,
 
     /// Most recent block the Moho worker committed. Initialized from the
     /// latest persisted Moho state at construction and advanced by the commit
@@ -71,7 +76,7 @@ pub(crate) struct Peer {
     /// What the follower has seen of this peer so far.
     pub(crate) health: PeerHealth,
 
-    /// Whether the follower is proving locally. It queues proofs only while
+    /// Whether the follower is proving locally. It plans proofs only while
     /// this holds.
     pub(crate) falling_back: bool,
 }
@@ -105,9 +110,10 @@ where
 {
     /// Creates the service state.
     ///
-    /// A generator seeds the pending queue at once, as
-    /// [`seed_recovery`](Self::seed_recovery) describes. A follower seeds it
-    /// when it starts to fall back.
+    /// The queue starts empty. Proofs pending at shutdown are recovered by the
+    /// planner's first walk, from the latest Moho state back to the last proven
+    /// block, on the first tick or commit. A follower walks on its first
+    /// fallback instead.
     pub(crate) async fn new(
         ctx: C,
         asm: AsmHostRegistry<H>,
@@ -126,14 +132,16 @@ where
             .await
             .map_err(|e| ProverError::storage("failed to fetch latest moho proof", e))?
             .map(|(block, _)| block);
+        let planner = BatchPlanner::new(input_builder.genesis());
 
-        let mut state = Self {
+        Ok(Self {
             ctx,
             asm,
             moho,
             config,
             input_builder,
             queue: PendingProofQueue::new(),
+            planner,
             last_committed,
             last_proven,
             peer: peer.map(|client| Peer {
@@ -141,107 +149,80 @@ where
                 health: PeerHealth::default(),
                 falling_back: false,
             }),
-        };
-        if state.peer.is_none() {
-            state.seed_recovery();
-        }
-        Ok(state)
+        })
     }
 
-    /// Enqueues the Moho proof of the last committed block, so proving resumes
-    /// from it.
+    /// Whether committed blocks are planned: always for a generator, and for a
+    /// follower only while it falls back.
     ///
-    /// The latest Moho state is the exact watermark of the commit stream that
-    /// drives the prover, and that stream only delivers blocks committed after
-    /// subscribing — so proofs pending at shutdown would otherwise sit
-    /// unrecovered until the next new L1 block arrives. The single seed is
-    /// sufficient: the scheduler pulls a deferred proof's missing
-    /// prerequisites back into the queue, recursively walking the chain down
-    /// to the last block that already has a Moho proof. Already-completed or
-    /// already-submitted proofs are filtered out by the scheduler, so this
-    /// only resurrects the genuinely-missing work.
-    ///
-    /// The latest Moho state may sit on an abandoned reorg branch (orphaned
-    /// states are never pruned). That is acceptable for a seed: its ancestry
-    /// still covers all history shared with the canonical chain, and any
-    /// canonical-only blocks are pulled in by the cascade when the next
-    /// commit arrives.
-    fn seed_recovery(&mut self) {
-        let Some(seed) = self.last_committed else {
-            return;
-        };
-        // Nothing to recover when the committed tip is already proven.
-        // Compare blocks, not heights: an orphaned proof can outrank the
-        // committed tip after a reorg to a shorter chain.
-        //
-        // Proofs exist only above genesis; seeding a Moho proof at or
-        // below it would leave the scheduler chasing prerequisites that
-        // can never be built.
-        if self.last_proven != Some(seed) && seed.height() > self.input_builder.genesis().height() {
-            info!(%seed, "seeding proof recovery from latest committed block");
-            // The Moho proof alone is enough: its ASM step proof, if
-            // missing, is pulled in by the prerequisite cascade.
-            self.queue.enqueue(ProofId::Moho(seed));
-        }
-    }
-
-    /// Whether committed blocks are queued for proving: always for a
-    /// generator, and for a follower only while it falls back.
-    ///
-    /// A follower's proofs come from the peer. A proof queued while it follows
+    /// A follower's proofs come from the peer. A proof planned while it follows
     /// may sit below the peer's next proof, and proving it would only repeat
     /// what that proof covers.
-    fn queues_commits(&self) -> bool {
+    fn plans_commits(&self) -> bool {
         self.peer.as_ref().is_none_or(|peer| peer.falling_back)
     }
 
-    /// Starts proving locally for a follower, seeding the queue from the last
-    /// committed block if it was not falling back already. The cascade stops
-    /// at the newest Moho proof, which is the peer's unless local proving got
-    /// further.
+    /// Starts proving locally for a follower. The next
+    /// [`recover_plan`](Self::recover_plan) walks from the last committed
+    /// block down to the newest Moho proof, which is the peer's unless local
+    /// proving got further.
     pub(crate) fn start_fallback(&mut self) {
-        let Some(peer) = self.peer.as_mut() else {
-            return;
-        };
-        if !peer.falling_back {
+        if let Some(peer) = self.peer.as_mut() {
             peer.falling_back = true;
-            self.seed_recovery();
         }
     }
 
-    /// Stops proving locally for a follower and drops the queued proofs. Local
-    /// jobs already in flight still complete through reconcile.
+    /// Stops proving locally for a follower and drops the plan and the queued
+    /// proofs. Local jobs already in flight still complete through reconcile.
     pub(crate) fn stop_fallback(&mut self) {
         if let Some(peer) = self.peer.as_mut() {
             peer.falling_back = false;
+            self.planner.reset();
             self.queue.clear();
         }
     }
 
-    /// Expands a committed block into the proofs it requires and enqueues them.
+    /// Plans a block the Moho worker committed.
     ///
-    /// Each committed [`L1BlockCommitment`] maps to one ASM step proof and one
-    /// Moho recursive proof. Scheduling happens on the next tick; this only
-    /// records the work.
-    pub(crate) fn enqueue_block_proofs(&mut self, block: L1BlockCommitment) {
+    /// Scheduling happens on the next tick; this only records the work.
+    pub(crate) async fn plan_commit(&mut self, block: L1BlockCommitment) -> ProverResult<()> {
         self.last_committed = Some(block);
-        if !self.queues_commits() {
-            return;
+        if !self.plans_commits() {
+            return Ok(());
         }
-        debug!(%block, "moho worker committed block, enqueuing proofs");
-        self.queue.enqueue(ProofId::Asm(L1Range::single(block)));
-        self.queue.enqueue(ProofId::Moho(block));
+        debug!(%block, "moho worker committed block, planning its proofs");
+        let store = ContextPlanStore { ctx: &self.ctx };
+        self.planner
+            .plan_commit(&store, &mut self.queue, block)
+            .await
     }
 
-    /// Advances the proven frontier if `proof_id` is a Moho proof above it.
+    /// Plans from the last committed block again if the planner has not
+    /// planned it yet: at startup, after a planning step failed, or when a
+    /// follower starts to fall back.
+    pub(crate) async fn recover_plan(&mut self) -> ProverResult<()> {
+        if !self.plans_commits() {
+            return Ok(());
+        }
+        let store = ContextPlanStore { ctx: &self.ctx };
+        self.planner
+            .recover(&store, &mut self.queue, self.last_committed)
+            .await
+    }
+
+    /// Advances the proven frontier if `proof_id` is a Moho proof above it, and
+    /// lets the planner drop the batches the proof makes unneeded.
     ///
     /// Called whenever a completed Moho proof lands in the proof store —
     /// whether reconciled from the remote prover or fetched from a peer.
     pub(crate) fn advance_proven(&mut self, proof_id: &ProofId) {
-        if let ProofId::Moho(block) = proof_id
-            && self
-                .last_proven
-                .is_none_or(|cur| block.height() > cur.height())
+        let ProofId::Moho(block) = proof_id else {
+            return;
+        };
+        self.planner.forget_proven(*block);
+        if self
+            .last_proven
+            .is_none_or(|cur| block.height() > cur.height())
         {
             self.last_proven = Some(*block);
         }

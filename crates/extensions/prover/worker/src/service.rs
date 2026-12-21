@@ -6,18 +6,19 @@
 //! fed by a [`TickingInput`](strata_service::TickingInput) that merges the Moho
 //! worker's commit subscription with a periodic wakeup tick:
 //!
-//! - [`TickMsg::Msg`] — a newly committed block; expand it into its ASM step and Moho recursive
-//!   proofs and enqueue them, and warn about queued ASM upgrades this node has no artifact for
-//!   ([`upgrade_watch`]).
-//! - [`TickMsg::Tick`] — reconcile in-flight remote proofs ([`reconcile`]), then acquire pending
-//!   ones: schedule them on the proving backend ([`schedule`]) in generator mode, or take the peer
-//!   asm-runner's newest Moho proof ([`follow`]) in follower mode.
+//! - [`TickMsg::Msg`] — a newly committed block; plan it into a batch and enqueue the batch's
+//!   proofs once it is sealed ([`plan`](crate::plan)), and warn about queued ASM upgrades this node
+//!   has no artifact for ([`upgrade_watch`]).
+//! - [`TickMsg::Tick`] — reconcile in-flight remote proofs ([`reconcile`]), plan again if the
+//!   planner has not caught up with the last committed block, then acquire pending proofs: schedule
+//!   them on the proving backend ([`schedule`]) in generator mode, or take the peer asm-runner's
+//!   newest Moho proof ([`follow`]) in follower mode.
 
 use std::marker;
 
 use strata_asm_prover_types::ProverStatus;
 use strata_service::{AsyncService, Response, Service, TickMsg};
-use tracing::{debug, error};
+use tracing::{debug, error, warn};
 use zkaleido::ZkVmRemoteHost;
 
 use crate::{
@@ -59,10 +60,12 @@ where
 {
     async fn process_input(state: &mut Self::State, input: Self::Msg) -> anyhow::Result<Response> {
         match input {
-            // A newly committed block: record the proofs it requires. Scheduling
-            // happens on the next tick.
+            // A newly committed block: plan its proofs. Scheduling happens on the
+            // next tick. A planning failure is retried there too.
             TickMsg::Msg(block) => {
-                state.enqueue_block_proofs(block);
+                if let Err(e) = state.plan_commit(block).await {
+                    warn!(?e, %block, "failed to plan committed block");
+                }
                 upgrade_watch::warn_unprovable_asm_upgrades(&state.ctx, &state.asm, &block);
             }
 
@@ -82,11 +85,14 @@ where
     }
 }
 
-/// Executes one orchestration cycle: reconcile in-flight proofs, then acquire
-/// pending ones per the configured [`ProverMode`].
+/// Executes one orchestration cycle: reconcile in-flight proofs, catch the
+/// plan up with the last committed block, then acquire pending proofs per the
+/// configured [`ProverMode`].
 ///
 /// Reconciliation runs in both modes: a follower may have local jobs in
 /// flight from an earlier fallback, and it is a no-op when nothing is.
+///
+/// A planning failure does not stop the cycle: the queue may already hold work.
 async fn tick<C, H>(state: &mut ProverServiceState<C, H>) -> ProverResult<()>
 where
     C: ProverContext + Send + Sync,
@@ -97,6 +103,9 @@ where
     }
 
     reconcile::reconcile_active_proofs(state).await?;
+    if let Err(e) = state.recover_plan().await {
+        warn!(?e, "failed to plan committed blocks");
+    }
     match state.config.mode {
         ProverMode::Generator => schedule::schedule_proofs(state).await?,
         ProverMode::Follower(_) => follow::follow_proofs(state).await?,
