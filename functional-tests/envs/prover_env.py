@@ -38,6 +38,8 @@ ASM_RELEASES_URL = "https://github.com/alpenlabs/asm/releases/download"
 ASM_V0_RELEASE = "v0.4.0"
 # The last ASM release whose guest compiles spec 1.
 ASM_V1_RELEASE = "v0.5.0-rc.2"
+# The last ASM release whose guests compile spec 2, one per network.
+ASM_V2_RELEASE = "v0.6.2"
 
 
 class ProverEnv(BasicEnv):
@@ -95,16 +97,11 @@ def fetch_release_guest(release: str) -> tuple[Path, str]:
     """
     logging.info("Fetching the ASM guest of release %s", release)
 
-    def _download_release_file(name: str) -> bytes:
-        response = requests.get(f"{ASM_RELEASES_URL}/{release}/{name}", timeout=60)
-        response.raise_for_status()
-        return response.content
-
-    sums = _download_release_file("SHA256SUMS").decode()
+    sums = _download_release_file(release, "SHA256SUMS").decode()
     digests = {name: digest for digest, name in (line.split() for line in sums.splitlines())}
 
     def download_checked(name: str) -> bytes:
-        data = _download_release_file(name)
+        data = _download_release_file(release, name)
         digest = hashlib.sha256(data).hexdigest()
         if digest != digests[name]:
             raise RuntimeError(f"{name} has sha256 {digest}, release lists {digests[name]}")
@@ -112,8 +109,32 @@ def fetch_release_guest(release: str) -> tuple[Path, str]:
 
     elf = download_checked("asm.elf")
     predicate = download_checked("asm-predicate.txt").decode().strip()
+    return _write_release_elf(f"asm-{release}.elf", elf), predicate
 
-    elf_path = SP1_GENERATED_DIR / f"asm-{release}.elf"
+
+@functools.cache
+def fetch_network_release_guest(release: str, network: str) -> tuple[Path, str]:
+    """Download `network`'s ASM guest of `release`, once per run.
+
+    From v0.6.1 on, a release has one guest per network, built with that network's params file,
+    and no `SHA256SUMS`. Releases are immutable and attested, so this trusts the download.
+    Returns the ELF's path together with the predicate.
+    """
+    logging.info("Fetching the %s ASM guest of release %s", network, release)
+    elf = _download_release_file(release, f"{network}-asm.elf")
+    predicate = _download_release_file(release, f"{network}-asm-predicate.txt").decode().strip()
+    return _write_release_elf(f"asm-{release}-{network}.elf", elf), predicate
+
+
+def _download_release_file(release: str, name: str) -> bytes:
+    response = requests.get(f"{ASM_RELEASES_URL}/{release}/{name}", timeout=60)
+    response.raise_for_status()
+    return response.content
+
+
+def _write_release_elf(name: str, elf: bytes) -> Path:
+    """Write a downloaded ELF next to the local build and return its path."""
+    elf_path = SP1_GENERATED_DIR / name
     SP1_GENERATED_DIR.mkdir(parents=True, exist_ok=True)
     elf_path.write_bytes(elf)
-    return elf_path, predicate
+    return elf_path

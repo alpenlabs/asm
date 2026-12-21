@@ -14,6 +14,7 @@ mod sp1;
 pub use artifact::{AsmProgramDescriptor, AsmProofHost};
 pub use registry::AsmHostRegistry;
 use strata_asm_common::AsmSpec;
+use strata_asm_proof_impl::program::AsmStepFormat;
 use strata_predicate::PredicateKey;
 use zkaleido::{ZkVm, ZkVmHost};
 #[cfg(feature = "sp1")]
@@ -75,10 +76,12 @@ impl ProofBackend {
     }
 }
 
-/// Loads the ASM host from `source` and binds it to spec `S`.
+/// Loads the ASM host from `source` and binds it to spec `S` and `step_format`.
 ///
 /// The caller is responsible for pairing `expected` with the spec it
-/// implements (the execution registry records that pairing).
+/// implements (the execution registry records that pairing), and for naming
+/// the step format the artifact reads. A native host runs the statement for
+/// `step_format`.
 ///
 /// # Errors
 ///
@@ -90,12 +93,15 @@ pub async fn load_spec_host<S: AsmSpec + Send + Sync + 'static>(
     source: &ArtifactSource,
     expected: &PredicateKey,
     spec: S,
+    step_format: AsmStepFormat,
 ) -> ProverResult<AsmProofHost<ProofHost>> {
     let host = match source {
         ArtifactSource::Sp1 { elf_path } => sp1::load_host(elf_path).await?,
-        ArtifactSource::Native { signing_key } => native::asm_host(signing_key.clone(), spec)?,
+        ArtifactSource::Native { signing_key } => {
+            native::asm_host(signing_key.clone(), spec, step_format)?
+        }
     };
-    AsmProofHost::bind_expected::<S>(host, expected)
+    AsmProofHost::bind_expected::<S>(host, expected, step_format)
 }
 
 /// Resolves the [`PredicateKey`] for proofs produced by `host`, dispatching on

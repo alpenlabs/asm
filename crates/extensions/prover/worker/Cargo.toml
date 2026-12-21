@@ -8,7 +8,6 @@ workspace = true
 
 [dependencies]
 moho-recursive-proof.workspace = true
-moho-runtime-impl.workspace = true
 moho-types.workspace = true
 strata-asm-common.workspace = true
 strata-asm-moho-storage.workspace = true
@@ -48,6 +47,7 @@ zkaleido-sp1-groth16-verifier = { workspace = true, optional = true }
 zkaleido-sp1-host = { workspace = true, optional = true }
 
 [dev-dependencies]
+strata-asm-proof-impl = { workspace = true, features = ["test-utils"] }
 strata-asm-spec.workspace = true
 
 sled.workspace = true

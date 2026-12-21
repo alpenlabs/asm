@@ -191,6 +191,7 @@ mod tests {
         MohoStateCommitment, RecursiveMohoAttestation, StateRefAttestation, StateReference,
         StepMohoAttestation,
     };
+    use strata_asm_proof_impl::program::AsmStepFormat;
     use strata_asm_spec::StrataAsmSpec;
     use strata_predicate::PredicateKey;
     use zkaleido::ZkVmVkProvider;
@@ -212,7 +213,7 @@ mod tests {
 
     #[test]
     fn asm_receipt_retrieval_uses_the_parent_authorized_host() {
-        let asm = AsmProofHost::bind::<StrataAsmSpec>(host(1)).unwrap();
+        let asm = AsmProofHost::bind::<StrataAsmSpec>(host(1), AsmStepFormat::Single).unwrap();
         let predicate = asm.descriptor().predicate().clone();
         let registry = AsmHostRegistry::new(vec![asm]).unwrap();
         let moho = host(2);
@@ -231,9 +232,10 @@ mod tests {
 
     #[test]
     fn moho_receipt_retrieval_uses_the_fixed_host() {
-        let registry =
-            AsmHostRegistry::new(vec![AsmProofHost::bind::<StrataAsmSpec>(host(1)).unwrap()])
-                .unwrap();
+        let registry = AsmHostRegistry::new(vec![
+            AsmProofHost::bind::<StrataAsmSpec>(host(1), AsmStepFormat::Single).unwrap(),
+        ])
+        .unwrap();
         let moho = host(2);
         let expected =
             ExpectedAttestation::Recursive(RecursiveMohoAttestation::new(endpoint(0), endpoint(2)));
@@ -244,9 +246,10 @@ mod tests {
 
     #[test]
     fn missing_asm_host_does_not_fall_back_to_moho_for_retrieval() {
-        let registry =
-            AsmHostRegistry::new(vec![AsmProofHost::bind::<StrataAsmSpec>(host(1)).unwrap()])
-                .unwrap();
+        let registry = AsmHostRegistry::new(vec![
+            AsmProofHost::bind::<StrataAsmSpec>(host(1), AsmStepFormat::Single).unwrap(),
+        ])
+        .unwrap();
         let expected = ExpectedAttestation::Step {
             attestation: StepMohoAttestation::new(endpoint(1), endpoint(2)),
             predicate: PredicateKey::always_accept(),
