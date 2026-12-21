@@ -36,7 +36,7 @@ use strata_asm_rpc::{
     types::{AdminSeqNoBlock, AdminSeqNoBlockTag, AsmStatus, ExportEntryWithProof},
 };
 use strata_asm_worker::{AsmWorkerHandle, AsmWorkerStatus};
-use strata_btc_types::BlockHashExt;
+use strata_btc_types::{BlockHashExt, L1BlockIdBitcoinExt};
 use strata_identifiers::{Buf32, L1BlockCommitment};
 use strata_merkle::MerkleProof;
 use strata_tasks::ShutdownGuard;
@@ -77,15 +77,61 @@ async fn to_canonical_block_commitment(
     block_hash: BlockHash,
 ) -> anyhow::Result<L1BlockCommitment> {
     let commitment = to_block_commitment(bitcoin_client, block_hash).await?;
-    let canonical = bitcoin_client
-        .no_retry()
-        .get_block_hash(commitment.height() as u64)
-        .await?;
-    ensure!(
-        canonical == block_hash,
-        "block {block_hash} is not on the canonical chain"
-    );
+    let chain = BitcoindChain::read(bitcoin_client).await?;
+    ensure_on_chain(&chain, commitment).await?;
     Ok(commitment)
+}
+
+/// Tells which blocks are on the canonical chain.
+trait CanonicalChain {
+    /// Whether `block` is on the canonical chain.
+    async fn contains(&self, block: L1BlockCommitment) -> Result<bool>;
+}
+
+/// bitcoind's canonical chain.
+///
+/// Each check asks bitcoind again, so a reorg between two checks can change the
+/// answer. The tip is read once, up front, so that a block above it counts as
+/// off the chain instead of failing the height lookup.
+struct BitcoindChain<'a> {
+    bitcoin_client: &'a RetryingBitcoinClient,
+    tip_height: u64,
+}
+
+impl<'a> BitcoindChain<'a> {
+    /// Reads the tip. Reads without retrying, like [`to_block_commitment`].
+    async fn read(bitcoin_client: &'a RetryingBitcoinClient) -> Result<Self> {
+        let tip_height = bitcoin_client.no_retry().get_block_count().await?;
+        Ok(Self {
+            bitcoin_client,
+            tip_height,
+        })
+    }
+}
+
+impl CanonicalChain for BitcoindChain<'_> {
+    async fn contains(&self, block: L1BlockCommitment) -> Result<bool> {
+        let height = u64::from(block.height());
+        if height > self.tip_height {
+            return Ok(false);
+        }
+        let canonical = self
+            .bitcoin_client
+            .no_retry()
+            .get_block_hash(height)
+            .await?;
+        Ok(canonical == block.blkid().to_block_hash())
+    }
+}
+
+/// Errors unless `block` is on `chain`.
+async fn ensure_on_chain(chain: &impl CanonicalChain, block: L1BlockCommitment) -> Result<()> {
+    ensure!(
+        chain.contains(block).await?,
+        "block {} is not on the canonical chain",
+        block.blkid().to_block_hash()
+    );
+    Ok(())
 }
 
 /// Always-on ASM RPC handlers backed by the ASM state DB and worker status.
@@ -500,4 +546,38 @@ pub(crate) async fn run_rpc_server(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use strata_identifiers::L1BlockId;
+
+    use super::*;
+
+    /// A canonical chain made of exactly the blocks it holds.
+    struct FakeChain(HashSet<L1BlockCommitment>);
+
+    impl CanonicalChain for FakeChain {
+        async fn contains(&self, block: L1BlockCommitment) -> Result<bool> {
+            Ok(self.0.contains(&block))
+        }
+    }
+
+    /// Returns the block at `height` on the branch tagged `branch`.
+    fn blk(height: u32, branch: u8) -> L1BlockCommitment {
+        L1BlockCommitment::new(height, L1BlockId::from(Buf32::from([branch; 32])))
+    }
+
+    /// Branch 1 from 90 to 110 is canonical.
+    fn chain() -> FakeChain {
+        FakeChain((90..=110).map(|height| blk(height, 1)).collect())
+    }
+
+    #[tokio::test]
+    async fn ensure_on_chain_rejects_a_block_off_the_chain() {
+        assert!(ensure_on_chain(&chain(), blk(100, 1)).await.is_ok());
+        assert!(ensure_on_chain(&chain(), blk(100, 2)).await.is_err());
+    }
 }
