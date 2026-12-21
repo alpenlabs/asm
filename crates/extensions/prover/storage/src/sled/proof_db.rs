@@ -114,15 +114,18 @@ impl SledProofDb {
             .collect()
     }
 
-    /// Walks the stored ASM proof ranges that start at or below `height`,
-    /// highest start first.
+    /// Walks the stored ASM proof ranges that span `height`, highest start
+    /// first.
     ///
-    /// The walk is lazy, so a caller can stop at the first range it wants.
+    /// The walk is lazy, so a caller can stop at the first range it wants. It
+    /// cannot stop by itself at a range that ends below `height`: ranges on one
+    /// chain can overlap, so a longer range from a lower start may still span
+    /// it. When no range does, the walk reads every key from `height` down.
     ///
     /// # Panics
     ///
     /// Panics on reaching a malformed key. Only this store writes the keys.
-    pub fn iter_asm_ranges_down_from(
+    pub fn iter_asm_ranges_spanning(
         &self,
         height: u32,
     ) -> impl Iterator<Item = Result<L1Range, sled::Error>> + Send {
@@ -134,6 +137,11 @@ impl SledProofDb {
             .keys()
             .rev()
             .map(|key| Ok(range_from_key(&key?)))
+            .filter(move |range| {
+                range
+                    .as_ref()
+                    .map_or(true, |range| range.end().height() >= height)
+            })
     }
 
     /// Walks the stored Moho proof anchors at or above `height`, highest first.
@@ -369,28 +377,31 @@ mod tests {
         L1BlockCommitment::new(height, L1BlockId::from(Buf32::from(id)))
     }
 
-    /// The walk down skips ranges that start above the height, and orders
-    /// ranges that share a start by their end.
+    /// The walk skips ranges that miss the height on either side, and goes on
+    /// past a short one to a longer range below it. Ranges that share a start
+    /// are ordered by their end.
     #[test]
-    fn asm_ranges_walk_down_from_a_height() {
+    fn asm_ranges_spanning_a_height_are_walked_down() {
         let (db, _dir) = temp_db();
         let mut runner = TestRunner::deterministic();
         let proof = arb_asm_proof().new_tree(&mut runner).unwrap().current();
         let early = L1Range::new(block(3, 1), block(4, 1)).unwrap();
+        let crossing = L1Range::new(block(3, 1), block(7, 1)).unwrap();
+        let short = L1Range::new(block(5, 1), block(6, 1)).unwrap();
         let shorter = L1Range::new(block(5, 1), block(8, 2)).unwrap();
         let longer = L1Range::new(block(5, 1), block(9, 1)).unwrap();
         let at_height = L1Range::single(block(7, 1));
         let above = L1Range::single(block(8, 1));
-        for range in [early, shorter, longer, at_height, above] {
+        for range in [early, crossing, short, shorter, longer, at_height, above] {
             db.store_asm(&range, &proof).unwrap();
         }
 
         let walked: Vec<_> = db
-            .iter_asm_ranges_down_from(7)
+            .iter_asm_ranges_spanning(7)
             .collect::<Result<_, _>>()
             .unwrap();
 
-        assert_eq!(walked, vec![at_height, longer, shorter, early]);
+        assert_eq!(walked, vec![at_height, longer, shorter, crossing]);
     }
 
     /// The walk down stops below the height, and includes every anchor at it.

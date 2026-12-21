@@ -4,10 +4,23 @@
 //! blocks that one ASM step proof covers and one Moho recursion consumes. The
 //! planner seals each batch and enqueues its proofs.
 //!
+//! Committed blocks gather in an open batch, which is sealed when one of these
+//! holds:
+//!
+//! - It reached the configured `max_blocks`.
+//! - Its last block updates the ASM predicate. The recursion checks a step only against the
+//!   predicate it starts under, so the batch guest refuses an update before the last block. The
+//!   test is the guest's own: an `AsmStfUpdate` log, even one that sets the same key again.
+//! - The program that proves it reads one block per step, as the guests for specs 0 to 2 do. Its
+//!   batches end after one block.
+//!
+//! These rules depend only on where a batch starts and on its blocks. So the
+//! same blocks, walked again from the same start, are cut the same way.
+//!
 //! Sealed batches live in memory, from the last proven block up. A Moho proof
 //! is keyed by its block alone, so the scheduler looks up the batch it consumes
 //! here. Below the last proven block nothing needs a batch again: every Moho
-//! proof there already exists.
+//! proof there already exists. The open batch lives only in memory too.
 //!
 //! The planner remembers the last block it planned. A commit that builds on it
 //! is planned on the spot. Any other commit means the planner has nothing to
@@ -15,21 +28,26 @@
 //! planning step failed. Then the planner walks back from the commit to the
 //! last proven block, and plans every block it passed. The walk follows real
 //! parents, so it picks up blocks the commit stream never delivered and drops
-//! the batches of an abandoned branch.
+//! the batches of an abandoned branch. The last proven block ends a batch, so
+//! the walk cuts the blocks above it as they were cut before, unless
+//! `max_blocks` changed.
 //!
 //! A walk enqueues only the Moho proof at the highest batch end. The
 //! scheduler's prerequisite cascade walks down from there, batch by batch, to
 //! the last proven block, all in one tick.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroU32};
 
 use async_trait::async_trait;
+use strata_asm_proof_impl::{
+    moho_program::extract_next_predicate_from_logs, program::AsmStepFormat,
+};
 use strata_asm_prover_types::{L1Range, ProofId};
 use strata_identifiers::L1BlockCommitment;
 use tracing::{debug, info};
 
 use crate::{
-    ProverContext,
+    AsmHostRegistry, ProverContext,
     errors::{ProverError, ProverResult},
     input::parent_commitment,
     queue::PendingProofQueue,
@@ -46,17 +64,32 @@ pub(crate) trait PlanStore {
 
     /// Whether `block` has a Moho proof.
     async fn is_proven(&self, block: L1BlockCommitment) -> ProverResult<bool>;
+
+    /// Reads what decides where `block`'s batch can end.
+    async fn get_block_facts(&self, block: L1BlockCommitment) -> ProverResult<BlockFacts>;
 }
 
-/// [`PlanStore`] backed by the prover context.
-pub(crate) struct ContextPlanStore<'a, C> {
+/// What decides where a committed block's batch can end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BlockFacts {
+    /// The block emits an ASM predicate update, so its batch ends at it.
+    pub(crate) updates_predicate: bool,
+
+    /// The program that proves the block reads batches.
+    pub(crate) reads_batches: bool,
+}
+
+/// [`PlanStore`] backed by the prover context and the loaded ASM hosts.
+pub(crate) struct ContextPlanStore<'a, C, H> {
     pub(crate) ctx: &'a C,
+    pub(crate) asm: &'a AsmHostRegistry<H>,
 }
 
 #[async_trait]
-impl<C> PlanStore for ContextPlanStore<'_, C>
+impl<C, H> PlanStore for ContextPlanStore<'_, C, H>
 where
     C: ProverContext + Send + Sync,
+    H: Sync,
 {
     async fn get_parent(&self, block: L1BlockCommitment) -> ProverResult<L1BlockCommitment> {
         parent_commitment(self.ctx, block).await
@@ -70,6 +103,79 @@ where
             .map_err(|e| ProverError::storage("failed to check Moho proof", e))?
             .is_some())
     }
+
+    async fn get_block_facts(&self, block: L1BlockCommitment) -> ProverResult<BlockFacts> {
+        let logs = self.ctx.get_asm_logs(&block)?;
+        let updates_predicate = extract_next_predicate_from_logs(&logs).is_some();
+
+        // The block's own Moho state names the predicate after it. That is the
+        // one it ran under unless it updates the predicate, and then its batch
+        // ends at it anyway. With no artifact for the predicate, proving stops
+        // before any batch reaches a host, so one block per batch is as good as
+        // any.
+        let state = self
+            .ctx
+            .get_moho_state(block)
+            .await
+            .map_err(|e| ProverError::storage("failed to fetch moho state", e))?
+            .ok_or(ProverError::NotFound("moho state not found for block"))?;
+        let reads_batches = self
+            .asm
+            .get(state.next_predicate())
+            .is_ok_and(|host| host.descriptor().step_format() == AsmStepFormat::Batch);
+
+        Ok(BlockFacts {
+            updates_predicate,
+            reads_batches,
+        })
+    }
+}
+
+/// Blocks admitted to the batch being built, oldest first.
+#[derive(Debug, Default)]
+struct OpenBatch {
+    blocks: Vec<L1BlockCommitment>,
+
+    /// Most blocks this batch may hold, fixed by its first block.
+    limit: usize,
+}
+
+impl OpenBatch {
+    /// Admits `block`, which builds on the last block admitted, and returns
+    /// the batch's range if `block` closes it.
+    ///
+    /// Every block of a batch runs under the predicate its first block ran
+    /// under, because a predicate update closes the batch. So the first
+    /// block's program sets the limit for all of them.
+    fn admit(
+        &mut self,
+        block: L1BlockCommitment,
+        facts: BlockFacts,
+        max_blocks: NonZeroU32,
+    ) -> Option<L1Range> {
+        if self.blocks.is_empty() {
+            self.limit = if facts.reads_batches {
+                max_blocks.get() as usize
+            } else {
+                1
+            };
+        }
+        self.blocks.push(block);
+        if !facts.updates_predicate && self.blocks.len() < self.limit {
+            return None;
+        }
+        let range = self
+            .range()
+            .expect("the batch holds the block just admitted");
+        self.blocks.clear();
+        Some(range)
+    }
+
+    /// Returns the range the batch covers so far, or `None` if it is empty.
+    fn range(&self) -> Option<L1Range> {
+        let (first, last) = (self.blocks.first()?, self.blocks.last()?);
+        Some(L1Range::new(*first, *last).expect("admitted blocks ascend"))
+    }
 }
 
 /// Seals committed blocks into batches and enqueues the proofs each batch needs.
@@ -78,8 +184,12 @@ pub(crate) struct BatchPlanner {
     /// The block the recursive Moho chain is rooted at. Batches start above it.
     genesis: L1BlockCommitment,
 
-    /// The last block planned. `None` until the first walk, and again after a
-    /// planning step fails, so that the next commit or tick walks again.
+    /// Most blocks one batch may hold.
+    max_blocks: NonZeroU32,
+
+    /// The last block planned, sealed or still open. `None` until the first
+    /// walk, and again after a planning step fails, so that the next commit or
+    /// tick walks again.
     tip: Option<L1BlockCommitment>,
 
     /// Sealed batches above the last proven block, keyed by their end block.
@@ -87,16 +197,27 @@ pub(crate) struct BatchPlanner {
     /// The last walk rebuilt them on one chain, and commits since only
     /// extended it.
     sealed: BTreeMap<L1BlockCommitment, L1Range>,
+
+    /// The batch being built.
+    open: OpenBatch,
 }
 
 impl BatchPlanner {
     /// Creates a planner that has planned nothing yet.
-    pub(crate) fn new(genesis: L1BlockCommitment) -> Self {
+    pub(crate) fn new(genesis: L1BlockCommitment, max_blocks: NonZeroU32) -> Self {
         Self {
             genesis,
+            max_blocks,
             tip: None,
             sealed: BTreeMap::new(),
+            open: OpenBatch::default(),
         }
+    }
+
+    /// Returns the range of the batch being built, or `None` if it holds no
+    /// blocks.
+    pub(crate) fn open_batch(&self) -> Option<L1Range> {
+        self.open.range()
     }
 
     /// Returns the sealed batch that ends at `end`, if the planner holds one.
@@ -121,6 +242,7 @@ impl BatchPlanner {
     pub(crate) fn reset(&mut self) {
         self.tip = None;
         self.sealed.clear();
+        self.open = OpenBatch::default();
     }
 
     /// Plans `block`, which the Moho worker just committed.
@@ -147,9 +269,10 @@ impl BatchPlanner {
     ) -> ProverResult<()> {
         match self.tip {
             Some(tip) if store.get_parent(block).await? == tip => {
-                let range = self.admit(block);
-                queue.enqueue(ProofId::Asm(range));
-                queue.enqueue(ProofId::Moho(range.end()));
+                if let Some(range) = self.admit(store, block).await? {
+                    queue.enqueue(ProofId::Asm(range));
+                    queue.enqueue(ProofId::Moho(range.end()));
+                }
                 Ok(())
             }
             _ => self.replan(store, queue, block).await,
@@ -177,15 +300,18 @@ impl BatchPlanner {
 
     fn forget_tip_on_error(&mut self, result: ProverResult<()>) -> ProverResult<()> {
         if result.is_err() {
+            // The next walk rebuilds the open batch. Until then it could name
+            // blocks on an abandoned branch.
             self.tip = None;
+            self.open = OpenBatch::default();
         }
         result
     }
 
     /// Plans every block between `tip` and the last proven block.
     ///
-    /// The sealed batches are rebuilt from scratch, so those of an abandoned
-    /// branch are dropped.
+    /// The sealed batches and the open batch are rebuilt from scratch, so
+    /// those of an abandoned branch are dropped.
     ///
     /// Only the Moho proof at the highest batch end is enqueued. The cascade
     /// pulls in the rest.
@@ -205,11 +331,19 @@ impl BatchPlanner {
             cursor = store.get_parent(cursor).await?;
         }
 
-        info!(%tip, base = %cursor, unplanned = unplanned.len(), "planning the blocks above base into ASM batches");
+        info!(
+            %tip,
+            base = %cursor,
+            unplanned = unplanned.len(),
+            "planning the blocks above base into ASM batches"
+        );
         self.sealed.clear();
+        self.open = OpenBatch::default();
         let mut top = None;
         for block in unplanned.into_iter().rev() {
-            top = Some(self.admit(block).end());
+            if let Some(range) = self.admit(store, block).await? {
+                top = Some(range.end());
+            }
         }
         if let Some(end) = top {
             queue.enqueue(ProofId::Moho(end));
@@ -218,13 +352,21 @@ impl BatchPlanner {
         Ok(())
     }
 
-    /// Seals `block`'s batch and returns it.
-    fn admit(&mut self, block: L1BlockCommitment) -> L1Range {
-        let range = L1Range::single(block);
+    /// Adds `block`, which builds on the tip, to the open batch. If `block`
+    /// closes the batch, seals it and returns its range.
+    async fn admit<S: PlanStore + Sync>(
+        &mut self,
+        store: &S,
+        block: L1BlockCommitment,
+    ) -> ProverResult<Option<L1Range>> {
+        let facts = store.get_block_facts(block).await?;
+        self.tip = Some(block);
+        let Some(range) = self.open.admit(block, facts, self.max_blocks) else {
+            return Ok(None);
+        };
         debug!(%range, "sealing ASM batch");
         self.sealed.insert(range.end(), range);
-        self.tip = Some(block);
-        range
+        Ok(Some(range))
     }
 }
 
@@ -255,9 +397,11 @@ mod tests {
     struct FakeStore {
         parents: HashMap<L1BlockCommitment, L1BlockCommitment>,
         proven: HashSet<L1BlockCommitment>,
+        /// Facts for blocks that differ from [`ORDINARY`].
+        facts: HashMap<L1BlockCommitment, BlockFacts>,
         /// Blocks whose parent the planner asked for, in order.
         parent_reads: Mutex<Vec<L1BlockCommitment>>,
-        /// Fail every proof read.
+        /// Fail every proof and facts read.
         fail_reads: bool,
     }
 
@@ -278,8 +422,20 @@ mod tests {
             self
         }
 
+        fn with_facts(mut self, block: L1BlockCommitment, facts: BlockFacts) -> Self {
+            self.facts.insert(block, facts);
+            self
+        }
+
         fn parent_reads(&self) -> usize {
             self.parent_reads.lock().unwrap().len()
+        }
+
+        fn fail(&self) -> ProverResult<()> {
+            if self.fail_reads {
+                return Err(ProverError::NotFound("scripted read failure"));
+            }
+            Ok(())
         }
     }
 
@@ -294,15 +450,39 @@ mod tests {
         }
 
         async fn is_proven(&self, block: L1BlockCommitment) -> ProverResult<bool> {
-            if self.fail_reads {
-                return Err(ProverError::NotFound("scripted read failure"));
-            }
+            self.fail()?;
             Ok(self.proven.contains(&block))
+        }
+
+        async fn get_block_facts(&self, block: L1BlockCommitment) -> ProverResult<BlockFacts> {
+            self.fail()?;
+            Ok(self.facts.get(&block).copied().unwrap_or(ORDINARY))
         }
     }
 
+    /// A block that neither updates the predicate nor runs under a single-block
+    /// program.
+    const ORDINARY: BlockFacts = BlockFacts {
+        updates_predicate: false,
+        reads_batches: true,
+    };
+
+    const UPDATES_PREDICATE: BlockFacts = BlockFacts {
+        updates_predicate: true,
+        reads_batches: true,
+    };
+
+    const SINGLE_BLOCK_PROGRAM: BlockFacts = BlockFacts {
+        updates_predicate: false,
+        reads_batches: false,
+    };
+
     fn single(height: u32, branch: u8) -> L1Range {
         L1Range::single(blk(height, branch))
+    }
+
+    fn range(start: u32, end: u32, branch: u8) -> L1Range {
+        L1Range::new(blk(start, branch), blk(end, branch)).unwrap()
     }
 
     fn drain(queue: &mut PendingProofQueue) -> Vec<ProofId> {
@@ -310,13 +490,34 @@ mod tests {
     }
 
     fn planner() -> BatchPlanner {
-        BatchPlanner::new(blk(GENESIS, 0))
+        batch_planner(1)
+    }
+
+    fn batch_planner(max_blocks: u32) -> BatchPlanner {
+        BatchPlanner::new(blk(GENESIS, 0), NonZeroU32::new(max_blocks).unwrap())
     }
 
     fn sealed(planner: &BatchPlanner) -> Vec<L1Range> {
         let mut ranges: Vec<_> = planner.sealed.values().copied().collect();
         ranges.sort();
         ranges
+    }
+
+    /// Commits `from..=to` on `branch` one at a time.
+    async fn commit_all(
+        planner: &mut BatchPlanner,
+        store: &FakeStore,
+        queue: &mut PendingProofQueue,
+        branch: u8,
+        from: u32,
+        to: u32,
+    ) {
+        for height in from..=to {
+            planner
+                .plan_commit(store, queue, blk(height, branch))
+                .await
+                .unwrap();
+        }
     }
 
     /// The first commit walks back to genesis and plans every block it passed.
@@ -373,18 +574,21 @@ mod tests {
     #[tokio::test]
     async fn startup_plans_above_the_last_proven_block() {
         let store = FakeStore::default()
-            .chain(blk(GENESIS, 0), 1, 101, 104)
+            .chain(blk(GENESIS, 0), 1, 101, 106)
             .proven(blk(102, 1));
-        let mut planner = planner();
+        let mut planner = batch_planner(2);
         let mut queue = PendingProofQueue::new();
 
         planner
-            .recover(&store, &mut queue, Some(blk(104, 1)))
+            .recover(&store, &mut queue, Some(blk(106, 1)))
             .await
             .unwrap();
 
-        assert_eq!(sealed(&planner), vec![single(103, 1), single(104, 1)]);
-        assert_eq!(drain(&mut queue), vec![ProofId::Moho(blk(104, 1))]);
+        assert_eq!(
+            sealed(&planner),
+            vec![range(103, 104, 1), range(105, 106, 1)]
+        );
+        assert_eq!(drain(&mut queue), vec![ProofId::Moho(blk(106, 1))]);
     }
 
     /// Nothing to plan when the committed tip is already proven.
@@ -461,6 +665,31 @@ mod tests {
         assert_eq!(sealed(&planner), vec![single(101, 1)]);
     }
 
+    /// A failed step clears the open batch, and the next walk rebuilds it.
+    #[tokio::test]
+    async fn failed_step_clears_the_open_batch() {
+        let mut store = FakeStore::default().chain(blk(GENESIS, 0), 1, 101, 103);
+        let mut planner = batch_planner(3);
+        let mut queue = PendingProofQueue::new();
+        commit_all(&mut planner, &store, &mut queue, 1, 101, 102).await;
+
+        store.fail_reads = true;
+        assert!(
+            planner
+                .plan_commit(&store, &mut queue, blk(103, 1))
+                .await
+                .is_err()
+        );
+        assert_eq!(planner.open_batch(), None);
+
+        store.fail_reads = false;
+        planner
+            .recover(&store, &mut queue, Some(blk(103, 1)))
+            .await
+            .unwrap();
+        assert_eq!(sealed(&planner), vec![range(101, 103, 1)]);
+    }
+
     /// A walk that reaches the genesis height on another branch fails instead
     /// of walking on below genesis.
     #[tokio::test]
@@ -493,5 +722,123 @@ mod tests {
 
         planner.forget_proven(blk(102, 1));
         assert_eq!(sealed(&planner), vec![single(103, 1)]);
+    }
+
+    /// Blocks gather until the batch is full. The batch seals on the block
+    /// that fills it, without waiting for the next one, and the next block
+    /// opens a new batch.
+    #[tokio::test]
+    async fn blocks_gather_until_the_batch_is_full() {
+        let store = FakeStore::default().chain(blk(GENESIS, 0), 1, 101, 104);
+        let mut planner = batch_planner(3);
+        let mut queue = PendingProofQueue::new();
+
+        commit_all(&mut planner, &store, &mut queue, 1, 101, 102).await;
+        assert!(sealed(&planner).is_empty());
+        assert!(queue.is_empty());
+        assert_eq!(planner.open_batch(), Some(range(101, 102, 1)));
+
+        commit_all(&mut planner, &store, &mut queue, 1, 103, 104).await;
+        assert_eq!(sealed(&planner), vec![range(101, 103, 1)]);
+        assert_eq!(
+            drain(&mut queue),
+            vec![ProofId::Asm(range(101, 103, 1)), ProofId::Moho(blk(103, 1))]
+        );
+        assert_eq!(planner.open_batch(), Some(single(104, 1)));
+    }
+
+    /// A block that updates the predicate closes its batch, however short.
+    #[tokio::test]
+    async fn predicate_update_closes_the_batch() {
+        let store = FakeStore::default()
+            .chain(blk(GENESIS, 0), 1, 101, 105)
+            .with_facts(blk(102, 1), UPDATES_PREDICATE)
+            .with_facts(blk(103, 1), UPDATES_PREDICATE);
+        let mut planner = batch_planner(4);
+        let mut queue = PendingProofQueue::new();
+
+        commit_all(&mut planner, &store, &mut queue, 1, 101, 105).await;
+
+        assert_eq!(sealed(&planner), vec![range(101, 102, 1), single(103, 1)]);
+        assert_eq!(planner.open_batch(), Some(range(104, 105, 1)));
+    }
+
+    /// A program that reads one block per step gets one-block batches.
+    #[tokio::test]
+    async fn single_block_program_gets_one_block_batches() {
+        let store = FakeStore::default()
+            .chain(blk(GENESIS, 0), 1, 101, 103)
+            .with_facts(blk(101, 1), SINGLE_BLOCK_PROGRAM)
+            .with_facts(blk(102, 1), SINGLE_BLOCK_PROGRAM);
+        let mut planner = batch_planner(4);
+        let mut queue = PendingProofQueue::new();
+
+        commit_all(&mut planner, &store, &mut queue, 1, 101, 103).await;
+
+        assert_eq!(sealed(&planner), vec![single(101, 1), single(102, 1)]);
+        assert_eq!(planner.open_batch(), Some(single(103, 1)));
+    }
+
+    /// The walk feeds blocks through the same cut as commits, so a restart
+    /// cuts a run of blocks as the commits before it did.
+    #[tokio::test]
+    async fn walk_and_commits_cut_alike() {
+        let store = FakeStore::default()
+            .chain(blk(GENESIS, 0), 1, 101, 110)
+            .with_facts(blk(104, 1), UPDATES_PREDICATE);
+        let mut queue = PendingProofQueue::new();
+
+        let mut by_commit = batch_planner(3);
+        commit_all(&mut by_commit, &store, &mut queue, 1, 101, 110).await;
+
+        let mut by_walk = batch_planner(3);
+        by_walk
+            .recover(&store, &mut queue, Some(blk(110, 1)))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            sealed(&by_commit),
+            vec![
+                range(101, 103, 1),
+                single(104, 1),
+                range(105, 107, 1),
+                range(108, 110, 1)
+            ]
+        );
+        assert_eq!(sealed(&by_walk), sealed(&by_commit));
+        assert_eq!(by_walk.open_batch(), by_commit.open_batch());
+    }
+
+    /// Regression test for blocks only the open batch held. A reorg drops the
+    /// open batch. When L1 reorganizes back, the ASM worker does not commit
+    /// the restored blocks again, so the next commit's walk has to find them.
+    #[tokio::test]
+    async fn reorg_back_recovers_blocks_the_open_batch_dropped() {
+        let fork = blk(101, 1);
+        let store = FakeStore::default()
+            .chain(blk(GENESIS, 0), 1, 101, 104)
+            .chain(fork, 2, 102, 102);
+        let mut planner = batch_planner(4);
+        let mut queue = PendingProofQueue::new();
+
+        commit_all(&mut planner, &store, &mut queue, 1, 101, 103).await;
+        planner
+            .plan_commit(&store, &mut queue, blk(102, 2))
+            .await
+            .unwrap();
+        assert_eq!(
+            planner.open_batch(),
+            Some(L1Range::new(fork, blk(102, 2)).unwrap())
+        );
+
+        // Back on the first branch, 102 and 103 are never committed again.
+        planner
+            .plan_commit(&store, &mut queue, blk(104, 1))
+            .await
+            .unwrap();
+
+        assert_eq!(sealed(&planner), vec![range(101, 104, 1)]);
+        assert_eq!(drain(&mut queue), vec![ProofId::Moho(blk(104, 1))]);
     }
 }

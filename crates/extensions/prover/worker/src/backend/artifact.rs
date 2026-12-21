@@ -28,6 +28,11 @@ impl AsmProgramDescriptor {
         self.spec_id
     }
 
+    /// Returns the step format declared by the program's assembly code.
+    pub fn step_format(&self) -> AsmStepFormat {
+        self.step_format
+    }
+
     /// Returns the predicate derived from the loaded host.
     pub fn predicate(&self) -> &PredicateKey {
         &self.predicate

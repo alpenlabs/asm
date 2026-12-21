@@ -41,7 +41,7 @@ pub use backend::{
 };
 pub use builder::ProverWorkerBuilder;
 pub use config::{
-    ArtifactSource, AsmArtifactConfig, FollowerConfig, OrchestratorConfig, ProverMode,
+    ArtifactSource, AsmArtifactConfig, BatchConfig, FollowerConfig, OrchestratorConfig, ProverMode,
 };
 pub use errors::{ProverError, ProverResult};
 pub use handle::ProverWorkerHandle;
@@ -50,7 +50,7 @@ pub use message::ProverMessage;
 pub use service::ProverService;
 pub use state::ProverServiceState;
 pub use strata_asm_proof_impl::program::AsmStepFormat;
-pub use traits::{AnchorStateReader, AuxDataReader, L1BlockProvider, ProverContext};
+pub use traits::{AnchorStateReader, AsmLogReader, AuxDataReader, L1BlockProvider, ProverContext};
 pub use verify::{EndpointMismatch, ExpectedAttestation, ProofVerifier, VerifyError};
 // In `sp1` builds the native host path is compiled out, leaving the
 // `zkaleido-native-adapter` dependency otherwise unused; this keeps the
