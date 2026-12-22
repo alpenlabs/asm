@@ -130,8 +130,11 @@ impl CanonicalChain for BitcoindChain<'_> {
 /// Errors unless `block` is on `chain`.
 ///
 /// The proof lookups check this after they walk the proofs, so that a reorg
-/// during the walk fails the call instead of returning a proof for a sibling of
-/// `block`.
+/// that takes `block` off the chain during the walk fails the call. A reorg the
+/// other way is not caught. If the walk finds a proof on one branch and the
+/// chain then moves to `block`'s branch, both checks pass, and the call returns
+/// a proof that does not cover `block`. The window is the gap between two
+/// bitcoind calls, so this is accepted.
 async fn ensure_on_chain(chain: &impl CanonicalChain, block: L1BlockCommitment) -> Result<()> {
     ensure!(
         chain.contains(block).await?,
