@@ -52,8 +52,9 @@ pub trait ProofDb {
         &self,
     ) -> impl Future<Output = Result<Option<(L1BlockCommitment, MohoProof)>, Self::Error>> + Send;
 
-    /// Prunes all proofs (both ASM and Moho) for blocks before the given height.
+    /// Prunes the proofs below the given height.
     ///
-    /// Deletes all entries with height strictly less than `before_height`.
+    /// Deletes the Moho proofs anchored strictly below `before_height` and the
+    /// ASM proofs whose range ends strictly below it.
     fn prune(&self, before_height: u32) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }

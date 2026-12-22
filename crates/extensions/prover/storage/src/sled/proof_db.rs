@@ -4,7 +4,10 @@ use strata_asm_prover_types::{AsmProof, L1Range, MohoProof};
 use strata_identifiers::L1BlockCommitment;
 use zkaleido::ProofReceiptWithMetadata;
 
-use super::{SledProofDb, decode_asm_key, decode_moho_key, encode_asm_key, encode_moho_key};
+use super::{
+    ENCODED_L1_COMMITMENT_SIZE, ENCODED_L1_RANGE_SIZE, SledProofDb, decode_asm_key,
+    decode_moho_key, encode_asm_key, encode_moho_key,
+};
 use crate::ProofDb;
 
 /// Synchronous proof accessors.
@@ -12,7 +15,8 @@ use crate::ProofDb;
 /// The [`ProofDb`] async trait below delegates to these; the worker uses the
 /// trait, while offline tooling (the dbtool) drives them directly to stay
 /// synchronous. `list_*`, `delete_*`, and the per-kind `prune_*_before` have no
-/// async-trait counterpart — they exist only for that tooling.
+/// async-trait counterpart — they exist only for that tooling. Neither do the
+/// `iter_*` height walks, which serve the proof RPC.
 impl SledProofDb {
     /// Stores an ASM step proof for `range`.
     pub fn store_asm(&self, range: &L1Range, proof: &AsmProof) -> Result<(), sled::Error> {
@@ -60,15 +64,28 @@ impl SledProofDb {
             .transpose()
     }
 
-    /// Removes both ASM and Moho proofs for blocks below `before_height`.
+    /// Removes the Moho proofs anchored below `before_height` and the ASM
+    /// proofs whose range ends below it.
     pub fn prune_before(&self, before_height: u32) -> Result<(), sled::Error> {
         self.prune_moho_before(before_height)?;
         self.prune_asm_before(before_height)
     }
 
-    /// Removes the ASM proofs whose range starts below `before_height`.
+    /// Removes the ASM proofs whose range ends below `before_height`.
+    ///
+    /// A range that starts below the cutoff and ends at or above it is kept:
+    /// the Moho proof at its end still needs it.
     pub fn prune_asm_before(&self, before_height: u32) -> Result<(), sled::Error> {
-        prune_tree_before(&self.asm_proofs, before_height)
+        // Keys sort by start height, and a range ends at or above its start, so
+        // every range that ends below the cutoff also starts below it.
+        let upper: &[u8] = &before_height.to_be_bytes();
+        for key in self.asm_proofs.range(..upper).keys() {
+            let key = key?;
+            if range_from_key(&key).end().height() < before_height {
+                self.asm_proofs.remove(key)?;
+            }
+        }
+        Ok(())
     }
 
     /// Removes the Moho proofs anchored below `before_height`.
@@ -84,14 +101,7 @@ impl SledProofDb {
         self.asm_proofs
             .iter()
             .keys()
-            .map(|key| {
-                let key = key?;
-                let bytes: &[u8; super::ENCODED_L1_RANGE_SIZE] = key
-                    .as_ref()
-                    .try_into()
-                    .expect("asm proof key is a fixed-size range key");
-                Ok(decode_asm_key(bytes))
-            })
+            .map(|key| Ok(range_from_key(&key?)))
             .collect()
     }
 
@@ -102,6 +112,49 @@ impl SledProofDb {
             .keys()
             .map(|key| Ok(decode_moho_key(&key?)))
             .collect()
+    }
+
+    /// Walks the stored ASM proof ranges that start at or below `height`,
+    /// highest start first.
+    ///
+    /// The walk is lazy, so a caller can stop at the first range it wants.
+    ///
+    /// # Panics
+    ///
+    /// Panics on reaching a malformed key. Only this store writes the keys.
+    pub fn iter_asm_ranges_down_from(
+        &self,
+        height: u32,
+    ) -> impl Iterator<Item = Result<L1Range, sled::Error>> + Send {
+        // The largest key whose range starts at `height`.
+        let mut upper = [u8::MAX; ENCODED_L1_RANGE_SIZE];
+        upper[..4].copy_from_slice(&height.to_be_bytes());
+        self.asm_proofs
+            .range(..=upper)
+            .keys()
+            .rev()
+            .map(|key| Ok(range_from_key(&key?)))
+    }
+
+    /// Walks the stored Moho proof anchors at or above `height`, highest first.
+    ///
+    /// The walk is lazy, so a caller can stop at the first anchor it wants.
+    ///
+    /// # Panics
+    ///
+    /// Panics on reaching a malformed key. Only this store writes the keys.
+    pub fn iter_moho_anchors_down_to(
+        &self,
+        height: u32,
+    ) -> impl Iterator<Item = Result<L1BlockCommitment, sled::Error>> + Send {
+        // The smallest key anchored at `height`.
+        let mut lower = [0; ENCODED_L1_COMMITMENT_SIZE];
+        lower[..4].copy_from_slice(&height.to_be_bytes());
+        self.moho_proofs
+            .range(lower..)
+            .keys()
+            .rev()
+            .map(|key| Ok(decode_moho_key(&key?)))
     }
 
     /// Removes the ASM proof for `range`, returning whether one was present.
@@ -117,14 +170,21 @@ impl SledProofDb {
 
 /// Removes every entry in `tree` below `before_height`.
 ///
-/// Both proof trees key on a big-endian height prefix (the Moho anchor height,
-/// or the ASM range's start height), so a byte-range scan selects by height.
+/// The tree must key on a big-endian height prefix, so a byte-range scan
+/// selects by height.
 fn prune_tree_before(tree: &sled::Tree, before_height: u32) -> Result<(), sled::Error> {
     let upper: &[u8] = &before_height.to_be_bytes();
     for key in tree.range(..upper).keys() {
         tree.remove(key?)?;
     }
     Ok(())
+}
+
+fn range_from_key(key: &[u8]) -> L1Range {
+    let bytes: &[u8; ENCODED_L1_RANGE_SIZE] = key
+        .try_into()
+        .expect("asm proof key is a fixed-size range key");
+    decode_asm_key(bytes)
 }
 
 fn decode_proof(bytes: &[u8]) -> Result<ProofReceiptWithMetadata, sled::Error> {
@@ -299,6 +359,75 @@ mod tests {
         db.prune_moho_before(10).unwrap();
         assert_eq!(db.list_moho().unwrap(), vec![high]);
         assert_eq!(db.list_asm().unwrap(), vec![L1Range::single(high)]);
+    }
+
+    /// Returns the block at `height` on the branch tagged `branch`. Each pair
+    /// gets its own block id.
+    fn block(height: u32, branch: u8) -> L1BlockCommitment {
+        let mut id = [branch; 32];
+        id[..4].copy_from_slice(&height.to_be_bytes());
+        L1BlockCommitment::new(height, L1BlockId::from(Buf32::from(id)))
+    }
+
+    /// The walk down skips ranges that start above the height, and orders
+    /// ranges that share a start by their end.
+    #[test]
+    fn asm_ranges_walk_down_from_a_height() {
+        let (db, _dir) = temp_db();
+        let mut runner = TestRunner::deterministic();
+        let proof = arb_asm_proof().new_tree(&mut runner).unwrap().current();
+        let early = L1Range::new(block(3, 1), block(4, 1)).unwrap();
+        let shorter = L1Range::new(block(5, 1), block(8, 2)).unwrap();
+        let longer = L1Range::new(block(5, 1), block(9, 1)).unwrap();
+        let at_height = L1Range::single(block(7, 1));
+        let above = L1Range::single(block(8, 1));
+        for range in [early, shorter, longer, at_height, above] {
+            db.store_asm(&range, &proof).unwrap();
+        }
+
+        let walked: Vec<_> = db
+            .iter_asm_ranges_down_from(7)
+            .collect::<Result<_, _>>()
+            .unwrap();
+
+        assert_eq!(walked, vec![at_height, longer, shorter, early]);
+    }
+
+    /// The walk down stops below the height, and includes every anchor at it.
+    #[test]
+    fn moho_anchors_walk_down_to_a_height() {
+        let (db, _dir) = temp_db();
+        let mut runner = TestRunner::deterministic();
+        let proof = arb_moho_proof().new_tree(&mut runner).unwrap().current();
+        for anchor in [block(4, 1), block(5, 2), block(5, 1), block(9, 1)] {
+            db.store_moho(&anchor, &proof).unwrap();
+        }
+
+        let walked: Vec<_> = db
+            .iter_moho_anchors_down_to(5)
+            .collect::<Result<_, _>>()
+            .unwrap();
+
+        assert_eq!(walked, vec![block(9, 1), block(5, 2), block(5, 1)]);
+    }
+
+    /// A range that starts below the cutoff but ends at or above it is kept,
+    /// because the Moho proof at its end still needs it.
+    #[test]
+    fn asm_prune_keeps_ranges_that_end_at_or_above_the_cutoff() {
+        let (db, _dir) = temp_db();
+        let mut runner = TestRunner::deterministic();
+        let proof = arb_asm_proof().new_tree(&mut runner).unwrap().current();
+        let below = L1Range::new(block(4, 7), block(9, 7)).unwrap();
+        let straddling = L1Range::new(block(8, 7), block(12, 7)).unwrap();
+        let at_cutoff = L1Range::new(block(6, 7), block(10, 7)).unwrap();
+        for range in [below, straddling, at_cutoff] {
+            db.store_asm(&range, &proof).unwrap();
+        }
+
+        db.prune_asm_before(10).unwrap();
+
+        assert_eq!(db.list_asm().unwrap(), vec![at_cutoff, straddling]);
     }
 
     #[test]

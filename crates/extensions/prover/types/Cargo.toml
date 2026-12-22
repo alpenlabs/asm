@@ -10,3 +10,6 @@ workspace = true
 serde.workspace = true
 strata-identifiers.workspace = true
 zkaleido.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

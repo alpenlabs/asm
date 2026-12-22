@@ -131,7 +131,7 @@ class AsmDbtoolProofTest(flexitest.Test):
         assert run_dbtool_json(snap, "proof", "asm", "list")["count"] == asm_list["count"]
 
         snap = snapshot_db(proof_db)
-        past_asm = max(e["start"]["height"] for e in asm_list["entries"]) + 1
+        past_asm = max(e["end"]["height"] for e in asm_list["entries"]) + 1
         run_dbtool_json(snap, "--write", "proof", "asm", "prune", "--before", str(past_asm))
         assert run_dbtool_json(snap, "proof", "asm", "list")["count"] == 0
         assert run_dbtool_json(snap, "proof", "moho", "list")["count"] == moho_list["count"]
