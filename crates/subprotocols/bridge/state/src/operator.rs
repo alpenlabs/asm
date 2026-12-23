@@ -7,7 +7,7 @@ use bitcoin::{
     secp256k1::{PublicKey, SECP256K1, XOnlyPublicKey},
 };
 use musig2::KeyAggContext;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, ser};
 use ssz::{Decode as SszDecode, DecodeError, Encode as SszEncode};
 use ssz_derive::{Decode, Encode};
 use strata_asm_bridge_types::{OperatorBitmap, OperatorIdx};
@@ -17,6 +17,7 @@ use strata_asm_common::{
 };
 use strata_btc_types::BitcoinXOnlyPublicKey;
 use strata_crypto::EvenPublicKey;
+use strata_identifiers::Buf32;
 use thiserror::Error;
 
 /// A registered bridge operator.
@@ -25,7 +26,28 @@ pub struct OperatorEntry {
     idx: OperatorIdx,
 
     /// Key this operator contributes to the MuSig2 aggregated key.
-    musig2_pk: EvenPublicKey,
+    ///
+    /// Stored as the x-only bytes, which is how the key encodes in SSZ anyway. Decoding the state
+    /// then skips lifting every key to a curve point, so it does not check that the bytes are a
+    /// valid point. New keys only enter through `OperatorTable::add_operators`, which takes an
+    /// [`EvenPublicKey`]. The proof chain binds any state we decode to one built that way.
+    ///
+    /// Serde goes through [`EvenPublicKey`], so it still rejects bytes that are not a valid key.
+    #[serde(
+        serialize_with = "serialize_musig2_pk",
+        deserialize_with = "deserialize_musig2_pk"
+    )]
+    musig2_pk: Buf32,
+}
+
+fn serialize_musig2_pk<S: Serializer>(key: &Buf32, serializer: S) -> Result<S::Ok, S::Error> {
+    EvenPublicKey::try_from(*key)
+        .map_err(ser::Error::custom)?
+        .serialize(serializer)
+}
+
+fn deserialize_musig2_pk<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Buf32, D::Error> {
+    EvenPublicKey::deserialize(deserializer).map(Buf32::from)
 }
 
 impl PartialOrd for OperatorEntry {
@@ -47,7 +69,20 @@ impl OperatorEntry {
     }
 
     /// Returns the key this operator contributes to the MuSig2 aggregated key.
-    pub fn musig2_pk(&self) -> &EvenPublicKey {
+    ///
+    /// Use [`Self::musig2_pk_bytes`] when the x-only bytes are enough, since this lifts the key
+    /// to a curve point.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the stored bytes are not a valid x-only key. Keys only enter the table as an
+    /// [`EvenPublicKey`], so this marks a broken invariant.
+    pub fn musig2_pk(&self) -> EvenPublicKey {
+        EvenPublicKey::try_from(self.musig2_pk).expect("stored from a valid EvenPublicKey")
+    }
+
+    /// Returns the MuSig2 public key as its x-only bytes, without lifting it to a curve point.
+    pub fn musig2_pk_bytes(&self) -> &Buf32 {
         &self.musig2_pk
     }
 }
@@ -463,9 +498,15 @@ impl OperatorTable {
     /// Panics if `next_idx` reaches `u32::MAX`.
     fn add_operators(&mut self, active: &mut OperatorBitmap, operators: &[EvenPublicKey]) {
         for musig2_pk in operators {
+            let musig2_pk_bytes = Buf32::from(*musig2_pk);
+
             // Check if it already exists in the table (which handles both existing operators
             // and internal duplicates in the input list, as the first occurrence is added)
-            if self.operators.iter().any(|op| op.musig2_pk() == musig2_pk) {
+            if self
+                .operators
+                .iter()
+                .any(|op| op.musig2_pk_bytes() == &musig2_pk_bytes)
+            {
                 warn!(?musig2_pk, "Skipping duplicate operator");
                 continue;
             }
@@ -477,7 +518,7 @@ impl OperatorTable {
             let idx = self.next_idx;
             let entry = OperatorEntry {
                 idx,
-                musig2_pk: *musig2_pk,
+                musig2_pk: musig2_pk_bytes,
             };
 
             // SortedVec handles insertion and maintains sorted order
@@ -527,7 +568,7 @@ impl OperatorTable {
     fn calculate_aggregated_key(&self, active: &OperatorBitmap) -> XOnlyPublicKey {
         let active_keys: Vec<PublicKey> = active
             .active_indices()
-            .filter_map(|op| self.get(op).map(|entry| **entry.musig2_pk()))
+            .filter_map(|op| self.get(op).map(|entry| *entry.musig2_pk()))
             .collect();
 
         if active_keys.is_empty() {
@@ -647,7 +688,7 @@ mod tests {
             let found = table
                 .operators()
                 .iter()
-                .any(|entry| entry.musig2_pk() == op_pk);
+                .any(|entry| entry.musig2_pk() == *op_pk);
             assert!(found, "Operator {:?} not found in table", op_pk);
         }
 
@@ -673,7 +714,7 @@ mod tests {
             let idx = (i + 1) as u32;
             let entry = table.get(idx).unwrap();
             assert_eq!(entry.idx(), idx);
-            assert_eq!(entry.musig2_pk(), op_pk);
+            assert_eq!(entry.musig2_pk(), *op_pk);
             assert!(table.is_active(idx));
         }
     }
@@ -701,7 +742,7 @@ mod tests {
         // Should have deduplicated to just 1 operator
         assert_eq!(table.len(), 1);
         assert_eq!(table.next_idx, 1);
-        assert_eq!(*table.get(0).unwrap().musig2_pk(), operators[0]);
+        assert_eq!(table.get(0).unwrap().musig2_pk(), operators[0]);
     }
 
     #[test]
@@ -857,5 +898,18 @@ mod tests {
         .unwrap();
         assert_eq!(entry.as_ssz_bytes(), expected);
         assert_eq!(&OperatorEntry::from_ssz_bytes(&expected).unwrap(), entry);
+    }
+
+    #[test]
+    fn test_operator_entry_json_matches_even_public_key() {
+        let key = create_test_operator_pubkeys(1)[0];
+        let entry = OperatorTable::from_operator_list(&[key])
+            .get(0)
+            .unwrap()
+            .clone();
+
+        let expected = json!({ "idx": 0, "musig2_pk": key });
+        assert_eq!(to_value(&entry).unwrap(), expected);
+        assert_eq!(from_value::<OperatorEntry>(expected).unwrap(), entry);
     }
 }
