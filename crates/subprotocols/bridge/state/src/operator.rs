@@ -6,8 +6,9 @@ use std::cmp;
 
 use bitcoin::{
     ScriptBuf,
-    secp256k1::{SECP256K1, XOnlyPublicKey},
+    secp256k1::{PublicKey, SECP256K1, XOnlyPublicKey},
 };
+use musig2::KeyAggContext;
 use serde::{Deserialize, Serialize};
 use ssz::{Decode as SszDecode, DecodeError, Encode as SszEncode};
 use ssz_derive::{Decode, Encode};
@@ -17,8 +18,7 @@ use strata_asm_common::{
     sorted_vec::SortedVec,
 };
 use strata_btc_types::{BitcoinScriptBuf, BitcoinXOnlyPublicKey};
-use strata_crypto::{EvenPublicKey, aggregate_schnorr_keys};
-use strata_identifiers::Buf32;
+use strata_crypto::EvenPublicKey;
 
 /// Bridge operator entry containing identification and cryptographic keys.
 ///
@@ -30,7 +30,7 @@ use strata_identifiers::Buf32;
 /// # Bitcoin Compatibility
 ///
 /// The `musig2_pk` follows [BIP 340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki#design)
-/// standard, corresponding to a [`PublicKey`](bitcoin::secp256k1::PublicKey) with even parity
+/// standard, corresponding to a [`PublicKey`] with even parity
 /// for compatibility with Bitcoin's Taproot and MuSig2 implementations.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize, Encode, Decode)]
 pub struct OperatorEntry {
@@ -604,19 +604,20 @@ impl OperatorTable {
     ///
     /// Panics if there are no active operators.
     fn calculate_aggregated_key(&self, active: &OperatorBitmap) -> XOnlyPublicKey {
-        let active_keys: Vec<Buf32> = active
+        let active_keys: Vec<PublicKey> = active
             .active_indices()
-            .filter_map(|op| {
-                self.get_operator(op)
-                    .map(|entry| Buf32::from(entry.musig2_pk().x_only_public_key().0.serialize()))
-            })
+            .filter_map(|op| self.get_operator(op).map(|entry| **entry.musig2_pk()))
             .collect();
 
         if active_keys.is_empty() {
             panic!("Cannot have empty multisig - at least one operator must be active");
         }
 
-        aggregate_schnorr_keys(active_keys.iter()).expect("Failed to generate aggregated key")
+        KeyAggContext::new(active_keys)
+            .expect("Failed to generate aggregated key")
+            .aggregated_pubkey::<PublicKey>()
+            .x_only_public_key()
+            .0
     }
 }
 
