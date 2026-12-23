@@ -18,6 +18,7 @@ use crate::{
     AsmHostRegistry, ProverContext,
     errors::{ProverError, ProverResult},
     input::{InputBuilder, MohoInput},
+    plan::BatchPlanner,
     proof_store,
     queue::PendingProofQueue,
     state::ProverServiceState,
@@ -45,13 +46,14 @@ where
         return Ok(());
     }
 
-    // Disjoint field borrows: the submitter reads ctx/hosts/input_builder while
-    // `schedule_with` mutates the queue.
+    // Disjoint field borrows: the submitter reads ctx/hosts/input_builder/planner
+    // while `schedule_with` mutates the queue.
     let mut submitter = StateSubmitter {
         ctx: &state.ctx,
         asm: &state.asm,
         moho: &state.moho,
         input_builder: &state.input_builder,
+        planner: &state.planner,
     };
     schedule_with(&mut state.queue, &mut submitter, capacity).await
 }
@@ -80,6 +82,10 @@ enum SkipReason {
     AlreadySubmitted,
     /// A completed proof already exists in local storage.
     ProofExists,
+    /// No batch the planner holds ends at this Moho proof's block. The entry
+    /// is left from a branch L1 abandoned. If the block is still needed, the
+    /// planner's next walk enqueues it again.
+    Unplanned,
 }
 
 /// Submits a single proof to the remote prover.
@@ -164,14 +170,15 @@ async fn schedule_with<S: ProofSubmitter>(
     Ok(())
 }
 
-/// [`ProofSubmitter`] backed by the service state's context, hosts, and input
-/// builder. Constructed inline by [`schedule_proofs`] for the duration of one
-/// scheduling cycle.
+/// [`ProofSubmitter`] backed by the service state's context, hosts, input
+/// builder, and planner. Constructed inline by [`schedule_proofs`] for the
+/// duration of one scheduling cycle.
 struct StateSubmitter<'a, C, H> {
     ctx: &'a C,
     asm: &'a AsmHostRegistry<H>,
     moho: &'a H,
     input_builder: &'a InputBuilder,
+    planner: &'a BatchPlanner,
 }
 
 #[async_trait]
@@ -207,9 +214,12 @@ where
                     .await?
             }
             ProofId::Moho(block) => {
+                let Some(range) = self.planner.batch_ending_at(*block) else {
+                    return Ok(SubmitOutcome::Skipped(SkipReason::Unplanned));
+                };
                 let input = match self
                     .input_builder
-                    .build_moho_runtime_input(self.ctx, *block)
+                    .build_moho_runtime_input(self.ctx, range)
                     .await?
                 {
                     MohoInput::Ready(input) => input,

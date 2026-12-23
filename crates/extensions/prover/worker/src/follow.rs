@@ -26,12 +26,12 @@
 //! a proof for one block should ask for the newest proof covering it
 //! (`getLatestMohoProofCovering`) rather than for the proof at that block.
 //!
-//! Proofs are queued only while the follower falls back. A proof queued while
-//! it follows could sit below the peer's next proof, and proving it would only
-//! repeat what that proof covers. A fallback seeds the queue from the last
-//! committed block, and the cascade stops at the newest Moho proof, which is
-//! the peer's unless local proving got further. A newer proof from the peer
-//! drops the queue, and the fallback seeds it again from there.
+//! Proofs are planned only while the follower falls back. A proof planned
+//! while it follows could sit below the peer's next proof, and proving it
+//! would only repeat what that proof covers. A fallback walks up from the
+//! newest Moho proof, which is the peer's unless local proving got further,
+//! and plans each commit from there. A newer proof from the peer drops the
+//! plan, and the fallback walks again from it.
 
 use jsonrpsee::http_client::HttpClient;
 use strata_asm_prover_rpc::AsmProofApiClient;
@@ -118,6 +118,9 @@ where
         }
     }
     state.start_fallback();
+    if let Err(e) = state.recover_plan().await {
+        warn!(?e, "failed to plan committed blocks");
+    }
     schedule::schedule_proofs(state).await
 }
 

@@ -153,15 +153,16 @@ pub(crate) async fn bootstrap(
             .await?;
 
         // The prover context wires the proof store, moho-state store, ASM
-        // anchor-state store, aux-data store, and Bitcoin client into the
-        // worker's traits. Clone the two stores the RPC handlers also read from
-        // before the context takes ownership.
+        // anchor-state, manifest, and aux-data stores, and Bitcoin client into
+        // the worker's traits. Clone the two stores the RPC handlers also read
+        // from before the context takes ownership.
         let rpc_proof_db = proof_db.clone();
         let rpc_moho_state_db = moho_state_db.clone();
         let prover_ctx = AsmProverContext::new(
             proof_db,
             moho_state_db,
             state_db.clone(),
+            manifest_db.clone(),
             aux_db.clone(),
             bitcoin_client.clone(),
         );
