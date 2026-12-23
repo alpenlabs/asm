@@ -8427,6 +8427,7 @@ version = "0.6.0"
 dependencies = [
  "arbitrary",
  "bitcoin",
+ "hex",
  "musig2",
  "proptest",
  "rand 0.8.6",

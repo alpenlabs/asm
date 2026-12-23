@@ -859,4 +859,23 @@ mod tests {
         assert_eq!(historical_scripts[0].script(), &initial_script);
         assert_eq!(historical_scripts[1].script(), &new_script);
     }
+
+    #[test]
+    fn test_operator_entry_ssz_layout() {
+        // The generator point: secret key 1. Its y coordinate is even.
+        let mut sk_bytes = [0u8; 32];
+        sk_bytes[31] = 1;
+        let sk = SecretKey::from_slice(&sk_bytes).unwrap();
+        let table = OperatorTable::from_operator_list(&[sk.public_key(SECP256K1).into()]);
+        let entry = table.get_operator(0).unwrap();
+
+        // Layout: the `u32` index in little-endian, then the 32-byte x-only key.
+        let expected = hex::decode(concat!(
+            "00000000",
+            "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        ))
+        .unwrap();
+        assert_eq!(entry.as_ssz_bytes(), expected);
+        assert_eq!(&OperatorEntry::from_ssz_bytes(&expected).unwrap(), entry);
+    }
 }
