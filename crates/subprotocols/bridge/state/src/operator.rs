@@ -4,7 +4,11 @@
 
 use std::cmp;
 
-use bitcoin::{ScriptBuf, secp256k1::SECP256K1};
+use bitcoin::{
+    ScriptBuf,
+    secp256k1::{PublicKey, SECP256K1, XOnlyPublicKey},
+};
+use musig2::KeyAggContext;
 use serde::{Deserialize, Serialize};
 use ssz::{Decode as SszDecode, DecodeError, Encode as SszEncode};
 use ssz_derive::{Decode, Encode};
@@ -14,8 +18,7 @@ use strata_asm_common::{
     sorted_vec::SortedVec,
 };
 use strata_btc_types::{BitcoinScriptBuf, BitcoinXOnlyPublicKey};
-use strata_crypto::{EvenPublicKey, aggregate_schnorr_keys};
-use strata_identifiers::Buf32;
+use strata_crypto::EvenPublicKey;
 
 /// Bridge operator entry containing identification and cryptographic keys.
 ///
@@ -27,7 +30,7 @@ use strata_identifiers::Buf32;
 /// # Bitcoin Compatibility
 ///
 /// The `musig2_pk` follows [BIP 340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki#design)
-/// standard, corresponding to a [`PublicKey`](bitcoin::secp256k1::PublicKey) with even parity
+/// standard, corresponding to a [`PublicKey`] with even parity
 /// for compatibility with Bitcoin's Taproot and MuSig2 implementations.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize, Encode, Decode)]
 pub struct OperatorEntry {
@@ -74,14 +77,8 @@ impl OperatorEntry {
 }
 
 /// Builds a key-path-only P2TR script for the provided aggregated operator key.
-pub fn build_nn_script(agg_key: &BitcoinXOnlyPublicKey) -> BitcoinScriptBuf {
-    // A key-path-only P2TR script is a fixed 34 bytes, always within `MAX_SCRIPT_SIZE`.
-    BitcoinScriptBuf::try_from(ScriptBuf::new_p2tr(
-        SECP256K1,
-        agg_key.to_xonly_public_key(),
-        None,
-    ))
-    .expect("p2tr script within size bound")
+pub fn build_nn_script(agg_key: XOnlyPublicKey) -> ScriptBuf {
+    ScriptBuf::new_p2tr(SECP256K1, agg_key, None)
 }
 
 /// Position of a `HistoricalNnScript` within `NnScriptHistory`.
@@ -212,7 +209,8 @@ impl NnScriptHistory {
         let placeholder_agg_key = BitcoinXOnlyPublicKey::new([1u8; 32].into()).unwrap();
         let mut history = Self::new_empty();
         history.push(HistoricalNnScript::new(
-            build_nn_script(&placeholder_agg_key),
+            BitcoinScriptBuf::try_from(build_nn_script(placeholder_agg_key.to_xonly_public_key()))
+                .unwrap(),
             operators,
         ));
         history
@@ -517,17 +515,19 @@ impl OperatorTable {
     ///
     /// Panics if `active` has no active operators.
     fn record_nn_script(&mut self, active: OperatorBitmap) {
-        self.agg_key = self.calculate_aggregated_key(&active);
+        let agg_key = self.calculate_aggregated_key(&active);
+        self.agg_key = agg_key.into();
         // The recomputed aggregated key changes the N/N deposit lock script, so surface it.
         info!(
             active_operators = active.active_indices().count(),
             agg_key = ?self.agg_key,
             "Recomputed N/N aggregated key after membership change"
         );
-        self.historical_nn_scripts.push(HistoricalNnScript::new(
-            build_nn_script(&self.agg_key),
-            active,
-        ));
+        // A key-path-only P2TR script is a fixed 34 bytes, always within `MAX_SCRIPT_SIZE`.
+        let script = BitcoinScriptBuf::try_from(build_nn_script(agg_key))
+            .expect("p2tr script within size bound");
+        self.historical_nn_scripts
+            .push(HistoricalNnScript::new(script, active));
     }
 
     /// Adds new operators to the table and marks them as active.
@@ -605,22 +605,21 @@ impl OperatorTable {
     /// # Panics
     ///
     /// Panics if there are no active operators.
-    fn calculate_aggregated_key(&self, active: &OperatorBitmap) -> BitcoinXOnlyPublicKey {
-        let active_keys: Vec<Buf32> = active
+    fn calculate_aggregated_key(&self, active: &OperatorBitmap) -> XOnlyPublicKey {
+        let active_keys: Vec<PublicKey> = active
             .active_indices()
-            .filter_map(|op| {
-                self.get_operator(op)
-                    .map(|entry| Buf32::from(entry.musig2_pk().x_only_public_key().0.serialize()))
-            })
+            .filter_map(|op| self.get_operator(op).map(|entry| **entry.musig2_pk()))
             .collect();
 
         if active_keys.is_empty() {
             panic!("Cannot have empty multisig - at least one operator must be active");
         }
 
-        aggregate_schnorr_keys(active_keys.iter())
+        KeyAggContext::new(active_keys)
             .expect("Failed to generate aggregated key")
-            .into()
+            .aggregated_pubkey::<PublicKey>()
+            .x_only_public_key()
+            .0
     }
 }
 

@@ -16,6 +16,6 @@ anyhow.workspace = true
 bitcoin = { workspace = true, features = ["rand"] }
 bitcoind-async-client.workspace = true
 corepc-node.workspace = true
-musig2.workspace = true
+musig2 = { workspace = true, features = ["serde"] }
 rand.workspace = true
 thiserror.workspace = true
