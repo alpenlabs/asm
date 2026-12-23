@@ -75,6 +75,7 @@ class AsmRpcFactory(flexitest.Factory):
             "rpc_url": f"http://127.0.0.1:{rpc_port}",
             "db_path": db_path,
             "moho_db_path": moho_db_path,
+            "config_path": config_toml_path,
             "log_path": logfile,
         }
 

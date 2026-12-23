@@ -24,6 +24,8 @@ from .basic_env import BasicEnv
 # `k256::schnorr::SigningKey::from_bytes`).
 NATIVE_TEST_ASM_SIGNING_KEY = "01" * 32
 NATIVE_TEST_MOHO_SIGNING_KEY = "02" * 32
+# Signing key of a native Moho host other than the env's, so its predicate differs.
+NATIVE_TEST_OTHER_MOHO_SIGNING_KEY = "06" * 32
 # Predicate the native ASM host derives from `NATIVE_TEST_ASM_SIGNING_KEY`.
 NATIVE_TEST_ASM_PREDICATE = (
     "Bip340Schnorr:1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f"
@@ -85,6 +87,19 @@ def _artifact_sources() -> tuple[ArtifactSource, ArtifactSource, str]:
             NativeArtifact(signing_key=NATIVE_TEST_ASM_SIGNING_KEY),
             NATIVE_TEST_ASM_PREDICATE,
         )
+    raise ValueError(f"Unknown ASM_PROVER_BACKEND: {backend!r} (expected: native|sp1)")
+
+
+def other_moho_source() -> ArtifactSource:
+    """Pick a Moho source with another predicate than the env's, for the binary built by
+    run_test.sh."""
+    backend = os.environ.get("ASM_PROVER_BACKEND", "native")
+    if backend == "sp1":
+        # Any SP1 program has another predicate than the Moho guest. The local ASM guest is the
+        # one run_test.sh already builds.
+        return Sp1Artifact(elf_path=str(SP1_GENERATED_DIR / "asm.elf"))
+    if backend == "native":
+        return NativeArtifact(signing_key=NATIVE_TEST_OTHER_MOHO_SIGNING_KEY)
     raise ValueError(f"Unknown ASM_PROVER_BACKEND: {backend!r} (expected: native|sp1)")
 
 

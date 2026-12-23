@@ -16,6 +16,7 @@
 use std::error::Error as StdError;
 
 use strata_asm_common::SpecId;
+use strata_identifiers::{L1BlockCommitment, L1BlockId};
 use strata_predicate::PredicateKey;
 use thiserror::Error;
 
@@ -54,6 +55,44 @@ pub enum ProverError {
     /// The selected ASM host does not match the parent state's predicate.
     #[error("parent predicate does not match the loaded ASM artifact for spec {spec_id}")]
     UnsupportedAsmPredicate { spec_id: SpecId },
+
+    /// The configured proving genesis is neither the ASM genesis nor a block
+    /// above it.
+    #[error("proving genesis {proving} is neither the ASM genesis {asm} nor above it")]
+    InvalidProvingGenesis {
+        /// The configured proving genesis.
+        proving: L1BlockCommitment,
+        /// The ASM genesis from the params file.
+        asm: L1BlockCommitment,
+    },
+
+    /// A Moho proof was requested at or below the genesis height. The block
+    /// that needs it does not descend from the proving genesis.
+    #[error("{0} is not above the proving genesis, so it has no Moho proof")]
+    NotAboveGenesis(L1BlockCommitment),
+
+    /// The proof store holds Moho proofs that start from another block than
+    /// the proving genesis. A proof that extends them would start there too.
+    #[error("stored Moho proofs start from {stored}, not the proving genesis {configured}")]
+    GenesisMismatch {
+        /// The block the stored proofs start from.
+        stored: L1BlockId,
+        /// The proving genesis this worker runs under.
+        configured: L1BlockCommitment,
+    },
+
+    /// The proof store holds Moho proofs made under another Moho predicate
+    /// than the configured Moho program's. The Moho guest checks the previous
+    /// proof under the predicate it proves with, so it cannot extend them.
+    #[error(
+        "stored Moho proofs were made under {stored}, not the configured Moho predicate {configured}"
+    )]
+    MohoPredicateMismatch {
+        /// The predicate the stored proofs were made under.
+        stored: PredicateKey,
+        /// The predicate of the configured Moho program.
+        configured: PredicateKey,
+    },
 
     /// A required dependency was not supplied to the builder.
     #[error("missing required dependency: {0}")]

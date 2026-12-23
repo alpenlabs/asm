@@ -150,7 +150,9 @@ bitcoind ─────────────────▶ block watcher �
   state.
 - **Prover worker** ([`crates/extensions/prover/worker`](../crates/extensions/prover/worker))
   follows the Moho worker. It requests an ASM step proof and a Moho recursive proof per
-  block from a remote or native prover, and stores the results.
+  block from a remote or native prover, and stores the results. The proof chain starts at
+  the ASM genesis, or at a later block that `orchestrator.proving_genesis` names. Blocks up
+  to that block get no proofs.
 - **RPC** serves state, manifests, proofs, and export entry proofs under the `strata_asm`
   namespace. The proof methods are defined in
   [`crates/extensions/prover/rpc`](../crates/extensions/prover/rpc), and the rest in

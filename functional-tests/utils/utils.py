@@ -3,6 +3,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+import toml
+
 from rpc.asm_types import AsmStatus
 
 
@@ -192,3 +194,31 @@ def wait_until_moho_proof_exists(asm_rpc, block_hash: str, timeout: int = 600, s
         step=step,
         error_msg=f"Moho proof was not generated for block {block_hash} within timeout",
     )
+
+
+def assert_restart_refused(
+    asm_service,
+    change_config: Callable[[dict], None],
+    error: str,
+    timeout: int = 60,
+):
+    """Restart the runner with `change_config` applied to its config.toml, then check that it
+    exits and logs `error`.
+
+    Only the lines logged after the restart are searched.
+    """
+    asm_service.stop()
+    config_path = asm_service.get_prop("config_path")
+    config = toml.load(config_path)
+    change_config(config)
+    with open(config_path, "w") as f:
+        toml.dump(config, f)
+
+    log_offsets = snapshot_log_offsets([asm_service.get_prop("log_path")])
+    asm_service.start()
+    wait_until(
+        lambda: not asm_service.check_status(),
+        timeout=timeout,
+        error_msg=f"runner kept running instead of failing with {error!r}",
+    )
+    assert error in read_logs_since(log_offsets), f"runner exited without logging {error!r}"

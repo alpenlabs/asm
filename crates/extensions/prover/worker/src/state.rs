@@ -113,6 +113,14 @@ where
     /// still covers all history shared with the canonical chain, and any
     /// canonical-only blocks are pulled in by the cascade when the next
     /// commit arrives.
+    ///
+    /// # Errors
+    ///
+    /// [`ProverError::GenesisMismatch`] or [`ProverError::MohoPredicateMismatch`]
+    /// if the stored Moho proofs start from another block than the input
+    /// builder's genesis or were made by another Moho program, such as after
+    /// the proving genesis or the Moho artifact changed. No new proof could
+    /// extend them, and the worker would prove the same blocks forever.
     pub(crate) async fn new(
         ctx: C,
         asm: AsmHostRegistry<H>,
@@ -126,11 +134,14 @@ where
             .await
             .map_err(|e| ProverError::storage("failed to fetch latest moho state", e))?
             .map(|(block, _)| block);
-        let last_proven = ctx
+        let latest_proof = ctx
             .get_latest_moho_proof()
             .await
-            .map_err(|e| ProverError::storage("failed to fetch latest moho proof", e))?
-            .map(|(block, _)| block);
+            .map_err(|e| ProverError::storage("failed to fetch latest moho proof", e))?;
+        if let Some((_, proof)) = &latest_proof {
+            input_builder.verifier().check_stored_proof(proof)?;
+        }
+        let last_proven = latest_proof.map(|(block, _)| block);
 
         let mut queue = PendingProofQueue::new();
         if let Some(seed) = last_committed {
@@ -141,7 +152,7 @@ where
             // Proofs exist only above genesis; seeding a Moho proof at or
             // below it would leave the scheduler chasing prerequisites that
             // can never be built.
-            if last_proven != Some(seed) && seed.height() > input_builder.genesis().height() {
+            if last_proven != Some(seed) && input_builder.is_above_genesis(&seed) {
                 info!(%seed, "seeding proof recovery from latest committed block");
                 // The Moho proof alone is enough: its ASM step proof, if
                 // missing, is pulled in by the prerequisite cascade.
@@ -165,16 +176,22 @@ where
         })
     }
 
-    /// Expands a committed block into the proofs it requires and enqueues them.
+    /// Expands a committed block into the proofs it requires and enqueues them,
+    /// returning whether the block needs any.
     ///
-    /// Each committed [`L1BlockCommitment`] maps to one ASM step proof and one
-    /// Moho recursive proof. Scheduling happens on the next tick; this only
-    /// records the work.
-    pub(crate) fn enqueue_block_proofs(&mut self, block: L1BlockCommitment) {
+    /// Each committed [`L1BlockCommitment`] above genesis maps to one ASM step
+    /// proof and one Moho recursive proof. The Moho worker also commits the
+    /// blocks from the ASM genesis up to a later proving genesis, and those need
+    /// none. Scheduling happens on the next tick; this only records the work.
+    pub(crate) fn enqueue_block_proofs(&mut self, block: L1BlockCommitment) -> bool {
+        self.last_committed = Some(block);
+        if !self.input_builder.is_above_genesis(&block) {
+            return false;
+        }
         debug!(%block, "moho worker committed block, enqueuing proofs");
         self.queue.enqueue(ProofId::Asm(L1Range::single(block)));
         self.queue.enqueue(ProofId::Moho(block));
-        self.last_committed = Some(block);
+        true
     }
 
     /// Advances the proven frontier if `proof_id` is a Moho proof above it.

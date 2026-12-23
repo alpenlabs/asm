@@ -127,6 +127,12 @@ impl InputBuilder {
         self.genesis
     }
 
+    /// Whether `block` is above the genesis height. Only those blocks have
+    /// proofs.
+    pub(crate) fn is_above_genesis(&self, block: &L1BlockCommitment) -> bool {
+        block.height() > self.genesis.height()
+    }
+
     /// A verifier over the Moho predicate key and genesis block held here.
     ///
     /// ASM step receipts are checked against the predicate their parent's Moho
@@ -197,11 +203,21 @@ impl InputBuilder {
     /// themselves popped and checked — walking a gap of any depth back to the
     /// last proven block without re-probing the same ancestry from every
     /// dependent proof.
+    ///
+    /// # Errors
+    ///
+    /// [`ProverError::NotAboveGenesis`] if `l1_ref` is at or below the genesis
+    /// height. The walk reaches such a block only from a block that does not
+    /// descend from genesis, and would otherwise go on below it.
     pub async fn build_moho_runtime_input<C: ProverContext>(
         &self,
         ctx: &C,
         l1_ref: L1BlockCommitment,
     ) -> ProverResult<MohoInput> {
+        if !self.is_above_genesis(&l1_ref) {
+            return Err(ProverError::NotAboveGenesis(l1_ref));
+        }
+
         // 1. Fetch the prerequisite proofs: the inner ASM step proof for this
         // block and, unless the parent is genesis, the previous Moho proof.
         let asm_proof = ctx

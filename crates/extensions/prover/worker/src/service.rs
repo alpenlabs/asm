@@ -60,10 +60,13 @@ where
     async fn process_input(state: &mut Self::State, input: Self::Msg) -> anyhow::Result<Response> {
         match input {
             // A newly committed block: record the proofs it requires. Scheduling
-            // happens on the next tick.
+            // happens on the next tick. Only blocks this worker proves are
+            // checked for queued upgrades. An upgrade still queued above genesis
+            // shows up again in those blocks.
             TickMsg::Msg(block) => {
-                state.enqueue_block_proofs(block);
-                upgrade_watch::warn_unprovable_asm_upgrades(&state.ctx, &state.asm, &block);
+                if state.enqueue_block_proofs(block) {
+                    upgrade_watch::warn_unprovable_asm_upgrades(&state.ctx, &state.asm, &block);
+                }
             }
 
             // Periodic wakeup: drive reconcile + schedule. Transient failures are
