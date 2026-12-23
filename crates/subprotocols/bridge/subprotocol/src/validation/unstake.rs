@@ -33,7 +33,7 @@ pub(crate) fn validate_unstake_info(
     let config = state
         .operators()
         .historical_nn_scripts()
-        .find(|config| config.script() == nn_keypath_script.inner())
+        .find(|config| config.script() == &nn_keypath_script)
         .ok_or(UnstakeValidationError::UnknownNnKey)?;
 
     // The operator being unstaked must have been a member of that historical N/N multisig.

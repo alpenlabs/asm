@@ -77,10 +77,8 @@ impl OperatorEntry {
 }
 
 /// Builds a key-path-only P2TR script for the provided aggregated operator key.
-pub fn build_nn_script(agg_key: XOnlyPublicKey) -> BitcoinScriptBuf {
-    // A key-path-only P2TR script is a fixed 34 bytes, always within `MAX_SCRIPT_SIZE`.
-    BitcoinScriptBuf::try_from(ScriptBuf::new_p2tr(SECP256K1, agg_key, None))
-        .expect("p2tr script within size bound")
+pub fn build_nn_script(agg_key: XOnlyPublicKey) -> ScriptBuf {
+    ScriptBuf::new_p2tr(SECP256K1, agg_key, None)
 }
 
 /// Position of a `HistoricalNnScript` within `NnScriptHistory`.
@@ -211,7 +209,8 @@ impl NnScriptHistory {
         let placeholder_agg_key = BitcoinXOnlyPublicKey::new([1u8; 32].into()).unwrap();
         let mut history = Self::new_empty();
         history.push(HistoricalNnScript::new(
-            build_nn_script(placeholder_agg_key.to_xonly_public_key()),
+            BitcoinScriptBuf::try_from(build_nn_script(placeholder_agg_key.to_xonly_public_key()))
+                .unwrap(),
             operators,
         ));
         history
@@ -524,8 +523,11 @@ impl OperatorTable {
             agg_key = ?self.agg_key,
             "Recomputed N/N aggregated key after membership change"
         );
+        // A key-path-only P2TR script is a fixed 34 bytes, always within `MAX_SCRIPT_SIZE`.
+        let script = BitcoinScriptBuf::try_from(build_nn_script(agg_key))
+            .expect("p2tr script within size bound");
         self.historical_nn_scripts
-            .push(HistoricalNnScript::new(build_nn_script(agg_key), active));
+            .push(HistoricalNnScript::new(script, active));
     }
 
     /// Adds new operators to the table and marks them as active.
