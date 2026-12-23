@@ -1,7 +1,6 @@
 use bitcoin::ScriptBuf;
 use strata_asm_proto_bridge_state::{BridgeStateV1, operator::build_nn_script};
 use strata_asm_proto_bridge_txs::unstake::{UnstakeInfo, expected_stake_connector_script_pubkey};
-use strata_btc_types::BitcoinXOnlyPublicKey;
 
 use crate::errors::UnstakeValidationError;
 
@@ -30,8 +29,7 @@ pub(crate) fn validate_unstake_info(
     // The witness-pushed pubkey must be a historical N/N aggregated key. We don't store
     // historical pubkeys directly, only their key-path P2TR representation, so reconstruct
     // that and check membership.
-    let witness_pubkey = BitcoinXOnlyPublicKey::from(*info.witness_pushed_pubkey());
-    let nn_keypath_script = build_nn_script(&witness_pubkey);
+    let nn_keypath_script = build_nn_script(*info.witness_pushed_pubkey());
     let config = state
         .operators()
         .historical_nn_scripts()
