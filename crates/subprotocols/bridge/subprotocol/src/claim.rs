@@ -11,7 +11,6 @@
 
 use strata_asm_bridge_types::{OperatorClaimUnlockV0, OperatorClaimUnlockV1, OperatorIdx};
 use strata_asm_proto_bridge_state::operator::OperatorTable;
-use strata_identifiers::Buf32;
 
 /// Selects the claim shape a bridge subprotocol version commits for a fulfilled withdrawal.
 pub trait ClaimVersion: 'static {
@@ -54,12 +53,10 @@ pub struct ClaimV1;
 
 impl ClaimVersion for ClaimV1 {
     fn export_leaf(operators: &OperatorTable, deposit_idx: u32, assignee: OperatorIdx) -> [u8; 32] {
-        let operator_pubkey = Buf32::from(
-            *operators
-                .get_operator(assignee)
-                .expect("assignee is registered in the operator table")
-                .musig2_pk(),
-        );
+        let operator_pubkey = *operators
+            .get_operator(assignee)
+            .expect("assignee is registered in the operator table")
+            .musig2_pk_bytes();
         OperatorClaimUnlockV1::new(deposit_idx, operator_pubkey).compute_hash()
     }
 }
