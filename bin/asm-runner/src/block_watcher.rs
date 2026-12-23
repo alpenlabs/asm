@@ -12,11 +12,21 @@
 //! would sit at its persisted height until the next block is mined. To avoid
 //! that idle wait, the watcher submits the current chain tip once after
 //! subscribing; the worker walks back from it to catch up immediately.
+//!
+//! A device on the path to bitcoind can drop an idle connection without telling
+//! either end, and a subscriber never sends, so it would wait on the dead
+//! connection forever. The watcher therefore sends a ZMTP heartbeat, and ZMQ
+//! replaces a connection that stops answering. ZMQ does not replay the block
+//! announced into the lost connection; the worker's walk-back picks it up with
+//! the next block.
 
 use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, bail};
-use bitcoincore_zmq::{Message, SocketMessage, subscribe_async_wait_handshake};
+use bitcoincore_zmq::{
+    Message, MonitorMessage, SocketEvent, SocketMessage, subscribe_async_monitor,
+    subscribe_async_monitor_stream::MessageStream,
+};
 use futures::StreamExt;
 use strata_asm_worker::AsmWorkerHandle;
 use strata_tasks::ShutdownGuard;
@@ -43,9 +53,11 @@ pub(crate) async fn drive_asm_from_bitcoin(
     info!("starting ASM block watcher");
 
     let socket = config.hashblock_connection_string.as_str();
+    let heartbeat_interval_ms = i32::try_from(config.zmq_heartbeat_interval.as_millis())
+        .context("ZMQ heartbeat interval is too large")?;
     let stream = timeout(
         ZMQ_HANDSHAKE_TIMEOUT,
-        subscribe_async_wait_handshake(&[socket]),
+        subscribe_with_heartbeat(socket, heartbeat_interval_ms),
     )
     .await
     .context("timed out waiting for bitcoind ZMQ handshake")?
@@ -113,4 +125,36 @@ pub(crate) async fn drive_asm_from_bitcoin(
             Err(err) => error!(?err, %block_hash, "failed to submit block from ZMQ"),
         }
     }
+}
+
+/// Subscribes to `endpoint` with a heartbeat of `heartbeat_interval_ms` on its
+/// connection, and waits until the endpoint has completed its handshake.
+///
+/// Messages that arrive during the wait are discarded. A
+/// `heartbeat_interval_ms` of zero disables the heartbeat.
+async fn subscribe_with_heartbeat(
+    endpoint: &str,
+    heartbeat_interval_ms: i32,
+) -> Result<MessageStream, bitcoincore_zmq::Error> {
+    // The socket starts with no endpoint: ZMQ applies socket options only to
+    // the connections made after they are set.
+    let mut stream = subscribe_async_monitor(&[])?;
+    {
+        let socket = stream.as_zmq_socket().as_raw_socket();
+        socket.set_heartbeat_ivl(heartbeat_interval_ms)?;
+        socket.set_heartbeat_timeout(heartbeat_interval_ms)?;
+        socket.connect(endpoint)?;
+    }
+
+    while let Some(item) = stream.next().await {
+        if let SocketMessage::Event(MonitorMessage {
+            event: SocketEvent::HandshakeSucceeded,
+            ..
+        }) = item?
+        {
+            break;
+        }
+    }
+
+    Ok(stream)
 }

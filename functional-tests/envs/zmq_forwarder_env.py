@@ -1,10 +1,14 @@
 import flexitest
 
+from factory.common_cfg import Duration
 from utils.forwarder import TcpForwarder
 
 from .basic_env import BasicEnv
 
 FORWARDER_SERVICE_NAME = "zmq_forwarder"
+
+# Short enough for a test to see the runner replace a dropped connection within seconds.
+ZMQ_HEARTBEAT_INTERVAL = Duration(secs=1, nanos=0)
 
 
 class ZmqForwarderEnv(BasicEnv):
@@ -27,6 +31,7 @@ class ZmqForwarderEnv(BasicEnv):
             params_file_path,
             orchestrator=self._orchestrator_config(ectx),
             execution_targets=self._execution_targets(),
+            zmq_heartbeat_interval=ZMQ_HEARTBEAT_INTERVAL,
         )
 
         return flexitest.LiveEnv(svcs)
