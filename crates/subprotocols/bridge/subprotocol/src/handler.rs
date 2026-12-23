@@ -180,7 +180,6 @@ mod tests {
         test_utils::{create_test_withdrawal_fulfillment_tx, parse_sps50_tx},
         withdrawal_fulfillment::parse_withdrawal_fulfillment_tx,
     };
-    use strata_identifiers::Buf32;
     use strata_test_utils_arb::ArbitraryGenerator;
 
     use super::{BRIDGE_SUBPROTOCOL_ID, NewExportEntry, handle_parsed_tx};
@@ -294,13 +293,11 @@ mod tests {
         let assignment = state.assignments().assignments().first().unwrap().clone();
 
         // Resolve the key before fulfilling, since fulfillment consumes the assignment.
-        let operator_pubkey = Buf32::from(
-            *state
-                .operators()
-                .get_operator(assignment.current_assignee())
-                .expect("assignee should be registered")
-                .musig2_pk(),
-        );
+        let operator_pubkey = *state
+            .operators()
+            .get_operator(assignment.current_assignee())
+            .expect("assignee should be registered")
+            .musig2_pk_bytes();
 
         let withdrawal_info = create_withdrawal_info_from_assignment(&assignment);
         let tx = create_test_withdrawal_fulfillment_tx(&withdrawal_info);
