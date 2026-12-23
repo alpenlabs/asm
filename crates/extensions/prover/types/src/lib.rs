@@ -9,11 +9,11 @@ use zkaleido::ProofReceiptWithMetadata;
 /// Status snapshot of a prover worker.
 ///
 /// Produced by the prover worker's service monitor and served over RPC, so
-/// operators — and follower nodes deciding whether to fetch or fall back to
-/// local proving — can judge how far a prover has progressed.
+/// operators can judge how far a prover has progressed.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProverStatus {
-    /// Number of proofs queued but not yet submitted or fetched.
+    /// Number of proofs queued but not yet submitted, or, on a follower, not
+    /// yet covered by a fetched proof.
     pub pending: usize,
 
     /// Most recent block the Moho worker committed, if any — from the
