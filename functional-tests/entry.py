@@ -4,7 +4,14 @@ import sys
 import flexitest
 
 from constants import TEST_DIR
-from envs import BasicEnv, FollowerEnv, ProverEnv, UpgradeEnv, UpgradeV2Env
+from envs import (
+    BasicEnv,
+    FollowerEnv,
+    ProverEnv,
+    UpgradeEnv,
+    UpgradeV2Env,
+    ZmqForwarderEnv,
+)
 from envs.testenv import AsmTestRuntime
 from factory.asm_rpc import AsmRpcFactory
 from factory.bitcoin import BitcoinFactory
@@ -21,8 +28,8 @@ def main(argv: list[str]) -> int:
     modules = flexitest.runtime.scan_dir_for_modules(test_dir)
     tests = flexitest.runtime.load_candidate_modules(modules)
 
-    bfac = BitcoinFactory([12300 + i for i in range(100)])
-    asmfac = AsmRpcFactory([12400 + i for i in range(100)])
+    bfac = BitcoinFactory([12300 + i for i in range(200)])
+    asmfac = AsmRpcFactory([12500 + i for i in range(100)])
     factories = {"bitcoin": bfac, "asm_rpc": asmfac}
 
     env_configs: dict[str, flexitest.EnvConfig] = {
@@ -31,6 +38,7 @@ def main(argv: list[str]) -> int:
         "follower": FollowerEnv(),
         "upgrade": UpgradeEnv(),
         "upgrade_v2": UpgradeV2Env(),
+        "zmq_forwarder": ZmqForwarderEnv(),
     }
 
     rt = AsmTestRuntime(env_configs, datadir_root, factories)

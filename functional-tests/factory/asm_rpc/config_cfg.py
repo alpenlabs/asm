@@ -39,6 +39,7 @@ class BitcoinConfig:
     rpc_user: str
     rpc_password: str
     hashblock_connection_string: str
+    zmq_heartbeat_interval: Duration | None = None
     retry_count: int | None = None
     retry_interval: Duration | None = None
 
