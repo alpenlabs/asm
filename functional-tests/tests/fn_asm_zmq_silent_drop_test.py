@@ -25,7 +25,8 @@ class AsmZmqSilentDropTest(flexitest.Test):
 
     The test puts a forwarder between the runner and bitcoind's `hashblock` publisher and
     makes it stop delivering. The runner must replace the connection on its own. It must then
-    also process the block announced into the dropped connection, which ZMQ never replays.
+    also process the block announced into the dropped connection, which ZMQ never replays,
+    without waiting for a later block.
     """
 
     def __init__(self, ctx: flexitest.InitContext):
@@ -57,10 +58,9 @@ class AsmZmqSilentDropTest(flexitest.Test):
         dropped_hash = bitcoin_rpc.proxy.getblockhash(dropped_height)
         logging.info("block %s was announced into the dropped connection", dropped_height)
 
-        # ZMQ does not replay, so the runner hears of the dropped block only through a later
-        # one. Each poll mines a block for the replaced connection to carry.
+        # ZMQ does not replay and no later block is mined, so the runner can only learn of the
+        # dropped block by resubmitting the tip once it has replaced the connection.
         def processed_dropped_block() -> bool:
-            bitcoin_rpc.proxy.generatetoaddress(1, wallet_addr)
             status = AsmStatus.from_dict(asm_rpc.strata_asm_getStatus())
             return status.cur_block is not None and status.cur_block.height >= dropped_height
 

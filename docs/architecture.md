@@ -138,8 +138,9 @@ bitcoind ─────────────────▶ block watcher �
 - **Block watcher** sends each new block hash to the ASM worker. On startup it also sends
   the current tip. A device on the path to bitcoind can drop an idle connection without
   telling either end, so the watcher sends a heartbeat on its ZMQ connection. ZMQ replaces a
-  connection that does not answer within the interval. The worker's walk-back then covers
-  the block that was announced into the lost connection. The interval is
+  connection that does not answer within the interval. ZMQ does not replay a block that was
+  announced into the lost connection, so the watcher sends the current tip again once the
+  connection is re-established. The interval is
   `zmq_heartbeat_interval` in the `[bitcoin]` config. It defaults to 30 seconds, and zero
   disables the heartbeat. The heartbeat is tested with libzmq 4.3.5 on both sides: the
   runner builds it from the pinned `zeromq-src`, and Bitcoin Core 30.2 bundles it.

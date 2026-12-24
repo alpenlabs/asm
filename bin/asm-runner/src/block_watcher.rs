@@ -17,8 +17,8 @@
 //! either end, and a subscriber never sends, so it would wait on the dead
 //! connection forever. The watcher therefore sends a ZMTP heartbeat, and ZMQ
 //! replaces a connection that stops answering. ZMQ does not replay the block
-//! announced into the lost connection; the worker's walk-back picks it up with
-//! the next block.
+//! announced into the lost connection, so the watcher submits the chain tip
+//! again once the connection is re-established.
 
 use std::{sync::Arc, time::Duration};
 
@@ -114,6 +114,28 @@ pub(crate) async fn drive_asm_from_bitcoin(
 
         let block_hash = match socket_msg {
             SocketMessage::Message(Message::HashBlock(hash, _)) => hash,
+            // The initial handshake is consumed in `subscribe_with_heartbeat`, so
+            // this is a reconnect: resubmit the tip to cover blocks missed meanwhile.
+            SocketMessage::Event(MonitorMessage {
+                event: SocketEvent::HandshakeSucceeded,
+                ..
+            }) => {
+                info!("bitcoind ZMQ connection re-established; resubmitting chain tip");
+                match bitcoin_client.get_blockchain_info().await {
+                    Ok(info) => info.best_block_hash,
+                    Err(err) => {
+                        warn!(?err, "failed to fetch chain tip after ZMQ reconnect");
+                        continue;
+                    }
+                }
+            }
+            SocketMessage::Event(MonitorMessage {
+                event: SocketEvent::Disconnected { .. },
+                ..
+            }) => {
+                warn!("bitcoind ZMQ connection lost");
+                continue;
+            }
             // We only subscribe to hashblock, but ignore anything else defensively.
             _ => continue,
         };
