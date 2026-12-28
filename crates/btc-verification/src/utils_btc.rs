@@ -8,7 +8,6 @@ use bitcoin::{
     io::{Result as IoResult, Write},
 };
 use sha2::{Digest, Sha256};
-use strata_crypto::hash::sha256d;
 use strata_identifiers::Buf32;
 
 /// A [`Write`] sink that feeds everything written to it straight into a SHA-256 hasher.
@@ -41,6 +40,13 @@ impl Write for Sha256dWriter {
     fn flush(&mut self) -> IoResult<()> {
         Ok(())
     }
+}
+
+/// Returns `SHA256(SHA256(buf))`.
+fn sha256d(buf: &[u8]) -> Buf32 {
+    let mut writer = Sha256dWriter::new();
+    writer.0.update(buf);
+    writer.finalize_double()
 }
 
 /// Returns the block hash.

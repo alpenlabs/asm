@@ -2306,7 +2306,6 @@ dependencies = [
  "ssz_primitives",
  "ssz_types",
  "strata-btc-types",
- "strata-crypto",
  "strata-identifiers",
  "thiserror",
  "tree_hash",

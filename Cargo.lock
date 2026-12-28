@@ -8832,7 +8832,6 @@ dependencies = [
  "ssz_primitives",
  "ssz_types",
  "strata-btc-types",
- "strata-crypto",
  "strata-identifiers",
  "strata-test-utils-btc",
  "thiserror 2.0.18",
