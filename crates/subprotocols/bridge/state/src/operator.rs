@@ -15,8 +15,9 @@ use strata_asm_common::{
     logging::{debug, info, warn},
     sorted_vec::SortedVec,
 };
-use strata_btc_types::{BitcoinScriptBuf, BitcoinXOnlyPublicKey};
+use strata_btc_types::BitcoinXOnlyPublicKey;
 use strata_crypto::EvenPublicKey;
+use thiserror::Error;
 
 /// A registered bridge operator.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize, Encode, Decode)]
@@ -56,6 +57,60 @@ pub fn build_nn_script(agg_key: XOnlyPublicKey) -> ScriptBuf {
     ScriptBuf::new_p2tr(SECP256K1, agg_key, None)
 }
 
+/// Script that locks a covenant's deposits, restricted to P2TR.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct CovenantScript(ScriptBuf);
+
+/// Error returned when a [`CovenantScript`] is built from a script that is not P2TR.
+#[derive(Debug, Error)]
+#[error("covenant script must be P2TR")]
+pub(crate) struct NotP2trScript;
+
+impl CovenantScript {
+    /// Builds the key-path-only script for `agg_key`.
+    pub(crate) fn from_agg_key(agg_key: XOnlyPublicKey) -> Self {
+        Self(build_nn_script(agg_key))
+    }
+}
+
+impl TryFrom<ScriptBuf> for CovenantScript {
+    type Error = NotP2trScript;
+
+    fn try_from(script: ScriptBuf) -> Result<Self, Self::Error> {
+        if script.is_p2tr() {
+            Ok(Self(script))
+        } else {
+            Err(NotP2trScript)
+        }
+    }
+}
+
+// The length is fixed, but existing state encodes the script as a variable-length list.
+impl SszEncode for CovenantScript {
+    fn is_ssz_fixed_len() -> bool {
+        false
+    }
+
+    fn ssz_append(&self, buf: &mut Vec<u8>) {
+        buf.extend_from_slice(self.0.as_bytes());
+    }
+
+    fn ssz_bytes_len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl SszDecode for CovenantScript {
+    fn is_ssz_fixed_len() -> bool {
+        false
+    }
+
+    fn from_ssz_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        Self::try_from(ScriptBuf::from(bytes.to_vec()))
+            .map_err(|err| DecodeError::BytesInvalid(err.to_string()))
+    }
+}
+
 /// Position of a [`Covenant`] within [`CovenantHistory`].
 ///
 /// The history is append-only, so the position never changes. Deposits store it to identify
@@ -78,7 +133,7 @@ pub type CovenantIdx = u32;
 #[derive(Clone, Debug, Eq, PartialEq, Encode, Decode)]
 pub struct Covenant {
     /// Key-path-only P2TR script (no merkle root) for the aggregated key of `operators`.
-    script: BitcoinScriptBuf,
+    script: CovenantScript,
 
     /// Operators that were active when `script` was current.
     operators: OperatorBitmap,
@@ -88,13 +143,13 @@ impl Covenant {
     /// Pairs a `script` with its active `operators`, without validation.
     ///
     /// The caller **MUST** uphold the coherence invariant documented on [`Covenant`].
-    pub(crate) fn new(script: BitcoinScriptBuf, operators: OperatorBitmap) -> Self {
+    pub(crate) fn new(script: CovenantScript, operators: OperatorBitmap) -> Self {
         Self { script, operators }
     }
 
     /// Returns the key-path-only P2TR script for this configuration.
     pub fn script(&self) -> &ScriptBuf {
-        self.script.inner()
+        &self.script.0
     }
 
     /// Returns the bitmap of operators that were active in this configuration.
@@ -171,8 +226,7 @@ impl CovenantHistory {
         let placeholder_agg_key = BitcoinXOnlyPublicKey::new([1u8; 32].into()).unwrap();
         let mut history = Self::new_empty();
         history.push(Covenant::new(
-            BitcoinScriptBuf::try_from(build_nn_script(placeholder_agg_key.to_xonly_public_key()))
-                .unwrap(),
+            CovenantScript::from_agg_key(placeholder_agg_key.to_xonly_public_key()),
             operators,
         ));
         history
@@ -397,10 +451,8 @@ impl OperatorTable {
             agg_key = ?self.agg_key,
             "Recomputed N/N aggregated key after membership change"
         );
-        // A key-path-only P2TR script is a fixed 34 bytes, always within `MAX_SCRIPT_SIZE`.
-        let script = BitcoinScriptBuf::try_from(build_nn_script(agg_key))
-            .expect("p2tr script within size bound");
-        self.covenant_history.push(Covenant::new(script, active));
+        self.covenant_history
+            .push(Covenant::new(CovenantScript::from_agg_key(agg_key), active));
     }
 
     /// Registers new operators and marks them active in `active`, skipping known keys.
@@ -547,6 +599,14 @@ mod tests {
         );
         assert_eq!(bytes.to_lower_hex_string(), expected);
         assert_eq!(&Covenant::from_ssz_bytes(&bytes).unwrap(), covenant);
+    }
+
+    #[test]
+    fn test_covenant_script_rejects_non_p2tr() {
+        let p2wsh = ScriptBuf::new_p2wsh(&ScriptBuf::new().wscript_hash());
+
+        assert!(CovenantScript::try_from(p2wsh.clone()).is_err());
+        assert!(CovenantScript::from_ssz_bytes(p2wsh.as_bytes()).is_err());
     }
 
     #[test]
