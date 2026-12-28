@@ -5,8 +5,7 @@ use strata_btc_types::{BlockHashExt, BtcParams};
 use strata_identifiers::{Buf32, L1BlockCommitment, L1BlockId, L1Height};
 
 use crate::{
-    BtcWork, errors::L1VerificationError, timestamp_store::TimestampStore,
-    utils_btc::compute_block_hash,
+    BtcWork, errors::L1VerificationError, hash::compute_block_hash, timestamp_store::TimestampStore,
 };
 
 /// A struct containing all necessary information for validating a Bitcoin block header.
@@ -322,6 +321,7 @@ pub fn get_relative_difficulty_adjustment_height(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
 
     use bitcoin::{
         BlockHash, CompactTarget, Network, TxMerkleNode,
@@ -329,8 +329,7 @@ mod tests {
         hashes::Hash,
         params::{MAINNET, Params},
     };
-    use rand::{Rng, rngs::OsRng};
-    use ssz::{Decode, Encode};
+    use proptest::{prelude::*, sample::select};
     use strata_btc_types::BlockHashExt;
     use strata_identifiers::{L1BlockCommitment, L1Height};
     use strata_test_utils_btc::BtcMainnetSegment;
@@ -380,30 +379,158 @@ mod tests {
         Ok(HeaderVerificationState::init(anchor))
     }
 
-    #[test]
-    fn test_blocks() {
-        let chain = BtcMainnetSegment::load();
-        let (start, end) = chain.height_bounds();
-        let h2 = get_relative_difficulty_adjustment_height(2, start, &MAINNET);
-        let r1 = OsRng.gen_range(h2..end);
-        let mut verification_state = verification_state_at(&chain, r1).unwrap();
+    /// Height of the last block in [`STATE`].
+    const STATE_HEIGHT: L1Height = 40_111;
 
-        for header_idx in r1 + 1..end {
-            verification_state
-                .check_and_update(&chain.get_block_header_at(header_idx).unwrap())
-                .unwrap()
+    /// A mainnet state with a full timestamp history. Loading the fixture is slow, so the property
+    /// tests share one state instead of building it for every case.
+    static STATE: LazyLock<HeaderVerificationState> = LazyLock::new(|| {
+        let chain = BtcMainnetSegment::load();
+        let anchor_height = STATE_HEIGHT - TIMESTAMPS_FOR_MEDIAN as L1Height;
+        let mut state = verification_state_at(&chain, anchor_height).unwrap();
+        for height in anchor_height + 1..=STATE_HEIGHT {
+            let header = chain.get_block_header_at(height).unwrap();
+            state.check_and_update(&header).unwrap();
+        }
+        state
+    });
+
+    /// The mainnet header that comes after [`STATE`].
+    static NEXT_HEADER: LazyLock<Header> = LazyLock::new(|| {
+        BtcMainnetSegment::load()
+            .get_block_header_at(STATE_HEIGHT + 1)
+            .unwrap()
+    });
+
+    /// Checks `header` against [`STATE`] and returns the error. A rejected header must not change
+    /// the state.
+    fn rejection(header: &Header) -> L1VerificationError {
+        let mut state = STATE.clone();
+        let err = state
+            .check_and_update(header)
+            .expect_err("header must be rejected");
+        assert_eq!(state, *STATE, "a rejected header changed the state");
+        err
+    }
+
+    // Each test changes one field of a valid header, so only the check for that field can fail.
+    proptest! {
+        #[test]
+        fn wrong_prev_blockhash_is_rejected(prev_blockhash in any::<[u8; 32]>()) {
+            let mut header = *NEXT_HEADER;
+            header.prev_blockhash = BlockHash::from_byte_array(prev_blockhash);
+            prop_assume!(header != *NEXT_HEADER);
+
+            let err = rejection(&header);
+            prop_assert!(
+                matches!(
+                    err,
+                    L1VerificationError::ContinuityError { expected, found }
+                        if expected == *STATE.last_verified_block.blkid()
+                            && found == header.prev_blockhash.to_l1_block_id()
+                ),
+                "{}", err
+            );
+        }
+
+        #[test]
+        fn wrong_target_is_rejected(bits in any::<u32>()) {
+            let mut header = *NEXT_HEADER;
+            header.bits = CompactTarget::from_consensus(bits);
+            prop_assume!(header != *NEXT_HEADER);
+
+            let err = rejection(&header);
+            prop_assert!(
+                matches!(
+                    err,
+                    L1VerificationError::PowMismatch { expected, found }
+                        if expected == STATE.next_block_target() && found == bits
+                ),
+                "{}", err
+            );
+        }
+
+        /// A new timestamp also changes the block hash, so one that passes the median check fails
+        /// proof of work instead.
+        #[test]
+        fn timestamp_must_be_above_the_median(
+            offset in prop_oneof![-2..=2i64, any::<i32>().prop_map(i64::from)],
+        ) {
+            let median = STATE.block_timestamp_history().median();
+            let mut header = *NEXT_HEADER;
+            header.time = (i64::from(median) + offset).clamp(0, i64::from(u32::MAX)) as u32;
+            prop_assume!(header != *NEXT_HEADER);
+
+            let err = rejection(&header);
+            if header.time <= median {
+                prop_assert!(
+                    matches!(
+                        err,
+                        L1VerificationError::TimestampError { time, median: m }
+                            if time == header.time && m == median
+                    ),
+                    "{}", err
+                );
+            } else {
+                prop_assert!(matches!(err, L1VerificationError::PowNotMet { .. }), "{}", err);
+            }
+        }
+
+        #[test]
+        fn insufficient_pow_is_rejected(nonce in any::<u32>()) {
+            let mut header = *NEXT_HEADER;
+            header.nonce = nonce;
+            prop_assume!(header != *NEXT_HEADER);
+
+            let err = rejection(&header);
+            prop_assert!(matches!(err, L1VerificationError::PowNotMet { .. }), "{}", err);
+        }
+
+        /// The retarget timespan is limited to between a quarter of and four times the two-week
+        /// target. That includes a negative one, which an earlier final timestamp can cause.
+        #[test]
+        fn retarget_uses_the_clamped_timespan(
+            epoch_start in 1_000_000..=u32::MAX - 6_000_000,
+            timespan in -1_000_000..=6_000_000i64,
+            bits in select(vec![0x1d00ffff, 0x1b0404cb, 0x170331db]),
+        ) {
+            let params = Params::from(Network::Bitcoin);
+            let bits = CompactTarget::from_consensus(bits);
+            let time = (i64::from(epoch_start) + timespan) as u32;
+            let got = state_at_retarget_boundary(epoch_start)
+                .next_target(&header_with_time_and_bits(time, bits));
+
+            let target_timespan = params.pow_target_timespan as i64;
+            let clamped = timespan.clamp(target_timespan / 4, target_timespan * 4) as u64;
+            let expected = CompactTarget::from_next_work_required(bits, clamped, &params);
+            prop_assert_eq!(got, expected.to_consensus());
+        }
+
+        #[test]
+        fn relative_adjustment_height_counts_from_the_current_epoch(
+            epoch in 0..5_000u32,
+            blocks_into_epoch in 0..2016u32,
+            idx in 0..1_000usize,
+        ) {
+            let start = epoch * 2016 + blocks_into_epoch;
+            prop_assert_eq!(
+                get_relative_difficulty_adjustment_height(idx, start, &MAINNET),
+                (epoch + idx as u32) * 2016
+            );
         }
     }
 
     #[test]
-    fn test_get_difficulty_adjustment_height() {
-        let start: L1Height = 0;
-        let idx = OsRng.gen_range(1..1000usize);
-        let h = get_relative_difficulty_adjustment_height(idx, start, &MAINNET);
-        assert_eq!(
-            h,
-            MAINNET.difficulty_adjustment_interval() as u32 * idx as u32
-        );
+    fn test_blocks() {
+        let chain = BtcMainnetSegment::load();
+        let (start, end) = chain.height_bounds();
+        let mut verification_state = verification_state_at(&chain, start).unwrap();
+
+        for header_idx in start + 1..end {
+            verification_state
+                .check_and_update(&chain.get_block_header_at(header_idx).unwrap())
+                .unwrap()
+        }
     }
 
     // ========================================================================
@@ -619,35 +746,6 @@ mod tests {
         );
     }
 
-    /// Test that incorrect target encoding is rejected.
-    #[test]
-    fn test_invalid_target_rejected() {
-        let chain = BtcMainnetSegment::load();
-
-        let height = 40_100;
-        let mut verification_state = verification_state_at(&chain, height - 1).unwrap();
-
-        let mut header = chain.get_block_header_at(height).unwrap();
-
-        // Modify the bits to be incorrect
-        let correct_bits = header.bits;
-        header.bits = CompactTarget::from_consensus(correct_bits.to_consensus() + 1);
-
-        let result = verification_state.check_and_update(&header);
-
-        assert!(result.is_err(), "Invalid target should be rejected");
-
-        // Verify it's the PowMismatch error with the expected values
-        let err = result.unwrap_err();
-        match err {
-            L1VerificationError::PowMismatch { expected, found } => {
-                assert_eq!(expected, correct_bits.to_consensus());
-                assert_ne!(expected, found);
-            }
-            other => panic!("Expected PowMismatch error, got: {other}"),
-        }
-    }
-
     /// Test that target calculation uses correct epoch start timestamp at adjustment boundary.
     #[test]
     fn test_adjustment_uses_correct_epoch_start() {
@@ -756,28 +854,6 @@ mod tests {
         );
     }
 
-    /// A normal epoch (final block one target-timespan after the epoch start) must be unaffected by
-    /// the underflow guard: `saturating_sub` on a positive difference equals the plain subtraction.
-    #[test]
-    fn test_next_target_normal_timespan_unchanged() {
-        let params = Params::from(Network::Bitcoin);
-        let bits = CompactTarget::from_consensus(0x1b0404cb);
-
-        let epoch_start_timestamp = 1_600_000_000;
-        let mut state = state_at_retarget_boundary(epoch_start_timestamp);
-
-        let timespan = params.pow_target_timespan;
-        let header = header_with_time_and_bits(epoch_start_timestamp + timespan as u32, bits);
-        let got = state.next_target(&header);
-
-        let expected =
-            CompactTarget::from_next_work_required(bits, timespan, &params).to_consensus();
-        assert_eq!(
-            got, expected,
-            "positive timespan must pass through unchanged"
-        );
-    }
-
     /// Test that the relative difficulty adjustment height calculation is correct.
     #[test]
     fn test_difficulty_adjustment_height_calculation() {
@@ -865,137 +941,6 @@ mod tests {
         assert_eq!(median, expected_median);
     }
 
-    /// Test that a timestamp exactly equal to the median is rejected with `TimestampError`.
-    #[test]
-    fn test_timestamp_exactly_at_median_rejected() {
-        let chain = BtcMainnetSegment::load();
-        let height = 40_100;
-        let mut verification_state = verification_state_at(&chain, height).unwrap();
-
-        let median = verification_state.block_timestamp_history().median();
-
-        // Create a header with timestamp exactly at median
-        let mut header = chain.get_block_header_at(height + 1).unwrap();
-        header.time = median;
-
-        let result = verification_state.check_and_update(&header);
-
-        assert!(
-            matches!(
-                result.unwrap_err(),
-                L1VerificationError::TimestampError { .. }
-            ),
-            "Header with timestamp at median should be rejected with TimestampError"
-        );
-    }
-
-    /// Test that a timestamp one second greater than median passes the timestamp check.
-    /// The modified timestamp changes the block hash, so PoW fails next — confirming
-    /// the timestamp validation itself accepted the value.
-    #[test]
-    fn test_timestamp_one_second_after_median() {
-        let chain = BtcMainnetSegment::load();
-        let height = 40_100;
-        let mut verification_state = verification_state_at(&chain, height).unwrap();
-
-        let median = verification_state.block_timestamp_history().median();
-
-        // Create a header with timestamp = median + 1
-        let mut header = chain.get_block_header_at(height + 1).unwrap();
-        header.time = median + 1;
-
-        let result = verification_state.check_and_update(&header);
-
-        // Timestamp check passes (median + 1 > median), but the modified timestamp
-        // changes the block hash, so PoW fails.
-        assert!(
-            matches!(result.unwrap_err(), L1VerificationError::PowNotMet { .. }),
-            "Timestamp check should pass; expect PowNotMet from changed hash"
-        );
-    }
-
-    /// Test that timestamps must be greater than median (decreasing rejected with
-    /// `TimestampError`).
-    #[test]
-    fn test_timestamp_less_than_median_rejected() {
-        let chain = BtcMainnetSegment::load();
-        let height = 40_100;
-        let mut verification_state = verification_state_at(&chain, height).unwrap();
-
-        // Feed exactly TIMESTAMPS_FOR_MEDIAN blocks to fill the history window.
-        for height in height + 1..=height + TIMESTAMPS_FOR_MEDIAN as u32 {
-            let header = chain.get_block_header_at(height).unwrap();
-            verification_state.check_and_update(&header).unwrap();
-        }
-
-        let median = verification_state.block_timestamp_history().median();
-
-        // Create header at the next height (after the 11 blocks we just processed)
-        let next_height = height + TIMESTAMPS_FOR_MEDIAN as u32 + 1;
-        let mut header = chain.get_block_header_at(next_height).unwrap();
-        header.time = median.saturating_sub(100); // 100 seconds before median
-
-        let result = verification_state.check_and_update(&header);
-
-        assert!(
-            matches!(
-                result.unwrap_err(),
-                L1VerificationError::TimestampError { .. }
-            ),
-            "Header with timestamp less than median should be rejected with TimestampError"
-        );
-    }
-
-    /// Test median calculation correctness with the ring buffer.
-    #[test]
-    fn test_median_calculation_after_updates() {
-        let chain = BtcMainnetSegment::load();
-
-        // Start at a known point
-        let start_height = 40_100;
-        let mut verification_state = verification_state_at(&chain, start_height).unwrap();
-
-        // Process several blocks and verify median updates correctly
-        let initial_median = verification_state.block_timestamp_history().median();
-
-        for height in (start_height + 1)..=(start_height + 5) {
-            let header = chain.get_block_header_at(height).unwrap();
-            verification_state
-                .check_and_update(&header)
-                .expect("Valid block should process");
-
-            let new_median = verification_state.block_timestamp_history().median();
-
-            // Median should be within reasonable bounds
-            assert!(
-                new_median >= initial_median,
-                "Median should not decrease (old: {}, new: {})",
-                initial_median,
-                new_median
-            );
-        }
-    }
-
-    /// Test that timestamp history maintains correct size after many insertions.
-    #[test]
-    fn test_timestamp_ring_buffer_size_constant() {
-        let chain = BtcMainnetSegment::load();
-        let start_height = 40_100;
-        let mut verification_state = verification_state_at(&chain, start_height).unwrap();
-
-        // The ring buffer should always maintain TIMESTAMPS_FOR_MEDIAN entries
-        // Process many blocks to ensure buffer wraps around
-        for height in (start_height + 1)..=(start_height + 50) {
-            let header = chain.get_block_header_at(height).unwrap();
-            verification_state.check_and_update(&header).unwrap();
-
-            // Buffer size is internal, but median should always work
-            let _median = verification_state.block_timestamp_history().median();
-        }
-
-        // If we got here without panicking, ring buffer handled wraparound correctly
-    }
-
     // ========================================================================
     // Proof-of-Work (PoW) Validation Tests
     // ========================================================================
@@ -1024,27 +969,6 @@ mod tests {
         // This block's hash is below target (it's a real Bitcoin block)
         let result = verification_state.check_and_update(&header);
         assert!(result.is_ok(), "Valid Bitcoin block should pass PoW check");
-    }
-
-    /// Test that a block with insufficient work is rejected.
-    #[test]
-    fn test_insufficient_pow_rejected() {
-        let chain = BtcMainnetSegment::load();
-        let height = 40_100;
-        let mut verification_state = verification_state_at(&chain, height).unwrap();
-
-        let mut header = chain.get_block_header_at(height + 1).unwrap();
-
-        // Increase difficulty (lower target) to make current hash insufficient
-        // Multiply target by 2 makes it easier, divide makes it harder
-        let _current_bits = header.bits.to_consensus();
-        // Set an impossibly hard target by manipulating the compact target
-        header.bits = CompactTarget::from_consensus(0x01010000); // Very hard target
-
-        let result = verification_state.check_and_update(&header);
-
-        // Should fail either at PowMismatch or PowNotMet
-        assert!(result.is_err(), "Insufficient PoW should be rejected");
     }
 
     /// Test accumulated work increases with each block.
@@ -1104,59 +1028,6 @@ mod tests {
     // - Source Code: https://github.com/bitcoin/bitcoin/blob/master/src/validation.cpp
     // ========================================================================
 
-    /// Test that wrong previous block hash is rejected.
-    #[test]
-    fn test_wrong_prev_blockhash_rejected() {
-        let chain = BtcMainnetSegment::load();
-        let height = 40_100;
-        let mut verification_state = verification_state_at(&chain, height).unwrap();
-
-        let mut header = chain.get_block_header_at(height + 1).unwrap();
-
-        // Corrupt the previous block hash
-        header.prev_blockhash = BlockHash::from_slice(&[0u8; 32]).unwrap();
-
-        let result = verification_state.check_and_update(&header);
-
-        assert!(
-            matches!(
-                result.unwrap_err(),
-                L1VerificationError::ContinuityError { .. }
-            ),
-            "Wrong prev_blockhash should be rejected with ContinuityError"
-        );
-    }
-
-    /// Test that continuity error contains correct block hash information.
-    #[test]
-    fn test_continuity_error_details() {
-        let chain = BtcMainnetSegment::load();
-        let height = 40_100;
-        let mut verification_state = verification_state_at(&chain, height).unwrap();
-
-        let correct_prev_hash = *verification_state.last_verified_block.blkid();
-        let mut header = chain.get_block_header_at(height + 1).unwrap();
-
-        // Set a different (wrong) previous hash
-        let wrong_hash = BlockHash::from_slice(&[0xab; 32]).unwrap();
-        header.prev_blockhash = wrong_hash;
-
-        let result = verification_state.check_and_update(&header);
-
-        let err = result.unwrap_err();
-        assert!(
-            matches!(
-                err,
-                L1VerificationError::ContinuityError {
-                    expected,
-                    found,
-                } if expected == correct_prev_hash
-                  && found == wrong_hash.to_l1_block_id()
-            ),
-            "Expected ContinuityError with correct hashes, got: {err:?}"
-        );
-    }
-
     /// Test that a valid chain of blocks maintains continuity.
     #[test]
     fn test_valid_chain_continuity() {
@@ -1186,40 +1057,5 @@ mod tests {
                     panic!("Valid chain should maintain continuity at height {height}: {e:?}")
                 });
         }
-    }
-
-    // ========================================================================
-    // State Hash & Serialization Tests
-    // ========================================================================
-    //
-    // HeaderVerificationState must be deterministically serializable for consensus.
-    // The state hash provides a cryptographic commitment to the verification state,
-    // ensuring all nodes agree on the current chain validation state. SSZ is its
-    // canonical binary representation.
-    //
-    // References:
-    // - SSZ specification: https://github.com/ethereum/consensus-specs/tree/dev/ssz
-    // - Consensus Requirements: https://developer.bitcoin.org/devguide/block_chain.html#consensus-rule-changes
-    // - Serialization in Bitcoin: https://en.bitcoin.it/wiki/Protocol_documentation#Common_structures
-    // ========================================================================
-
-    /// Test that serialization round-trip preserves state.
-    #[test]
-    fn test_state_serialization_roundtrip() {
-        let chain = BtcMainnetSegment::load();
-        let height = 40_100;
-        let original_state = verification_state_at(&chain, height).unwrap();
-
-        // Serialize
-        let buffer = original_state.as_ssz_bytes();
-
-        // Deserialize
-        let deserialized_state = HeaderVerificationState::from_ssz_bytes(&buffer)
-            .expect("Deserialization should succeed");
-
-        assert_eq!(
-            original_state, deserialized_state,
-            "Serialization round-trip should preserve state"
-        );
     }
 }

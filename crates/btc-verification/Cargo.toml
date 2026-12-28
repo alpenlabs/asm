@@ -5,7 +5,6 @@ edition = "2024"
 
 [dependencies]
 strata-btc-types.workspace = true
-strata-crypto.workspace = true
 strata-identifiers.workspace = true
 
 arbitrary.workspace = true
@@ -36,7 +35,7 @@ ssz = [
 [dev-dependencies]
 strata-test-utils-btc.workspace = true
 
-rand.workspace = true
+proptest.workspace = true
 
 [lints]
 workspace = true

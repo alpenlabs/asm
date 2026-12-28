@@ -8823,7 +8823,7 @@ version = "0.6.0"
 dependencies = [
  "arbitrary",
  "bitcoin",
- "rand 0.8.6",
+ "proptest",
  "serde",
  "sha2 0.10.9",
  "ssz",
@@ -8832,7 +8832,6 @@ dependencies = [
  "ssz_primitives",
  "ssz_types",
  "strata-btc-types",
- "strata-crypto",
  "strata-identifiers",
  "strata-test-utils-btc",
  "thiserror 2.0.18",

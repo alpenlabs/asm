@@ -80,86 +80,28 @@ impl TimestampStore {
 
 #[cfg(test)]
 mod tests {
-    use std::array;
+    use proptest::{collection::vec, prelude::*};
 
     use super::*;
 
-    #[test]
-    fn test_initial_median_calculation() {
-        // Initialize the buffer with timestamps from 1 to 11
-        // This creates a sorted sequence where the median is predictable (6)
-        let initial_timestamps: [u32; 11] = array::from_fn(|i| (i + 1) as u32);
-        let timestamps = TimestampStore::new(initial_timestamps);
+    proptest! {
+        /// The store must agree with a plain list that is cut to its last 11 entries.
+        #[test]
+        fn median_is_the_middle_of_the_last_eleven(
+            initial in any::<[u32; TIMESTAMPS_FOR_MEDIAN]>(),
+            inserted in vec(any::<u32>(), 0..40),
+        ) {
+            let mut store = TimestampStore::new(initial);
+            let mut all = initial.to_vec();
+            for timestamp in inserted {
+                store.insert(timestamp);
+                all.push(timestamp);
 
-        // Initial median should be 6 (middle of 1-11)
-        assert_eq!(timestamps.median(), 6);
-    }
-
-    #[test]
-    fn test_median_with_incrementing_values() {
-        // Start with sorted sequence 1-11 (median = 6)
-        let initial_timestamps: [u32; 11] = array::from_fn(|i| (i + 1) as u32);
-        let mut timestamps = TimestampStore::new(initial_timestamps);
-        let mut expected_median = 6;
-
-        // Insert new timestamps from 12.. and test median
-        // Since we're inserting values larger than all existing values,
-        // the median shifts upward by 1 with each insertion because the ring buffer
-        // overwrites the smallest values first (due to circular insertion starting from index 0)
-        let new_timestamps: [u32; 20] = array::from_fn(|i| (i + 12) as u32);
-        for &ts in &new_timestamps {
-            timestamps.insert(ts);
-            expected_median += 1;
-            assert_eq!(timestamps.median(), expected_median);
+                let mut window = all[all.len() - TIMESTAMPS_FOR_MEDIAN..].to_vec();
+                window.sort_unstable();
+                prop_assert_eq!(store.median(), window[5]);
+            }
         }
-    }
-
-    #[test]
-    fn test_median_with_large_non_sequential_values() {
-        // Start with a state where we've already inserted some values
-        let initial_timestamps: [u32; 11] = array::from_fn(|i| (i + 1) as u32);
-        let mut timestamps = TimestampStore::new(initial_timestamps);
-
-        // Insert 20 incrementing values to get to a known state
-        let new_timestamps: [u32; 20] = array::from_fn(|i| (i + 12) as u32);
-        for &ts in &new_timestamps {
-            timestamps.insert(ts);
-        }
-
-        let mut expected_median = timestamps.median();
-
-        // Test non-sequential large timestamps
-        // These large values continue to replace smaller values, pushing the median up
-        let large_timestamps: [u32; MEDIAN_TIMESTAMP_INDEX] =
-            array::from_fn(|i| ((i + 12) * 10) as u32);
-        for &ts in &large_timestamps {
-            timestamps.insert(ts);
-            expected_median += 1;
-            assert_eq!(timestamps.median(), expected_median);
-        }
-    }
-
-    #[test]
-    fn test_median_with_zero_insertions() {
-        // Start with a buffer containing larger values
-        let initial_timestamps: [u32; 11] = array::from_fn(|i| (i + 20) as u32);
-        let mut timestamps = TimestampStore::new(initial_timestamps);
-
-        // Test adding zeros - this will replace values starting from head position
-        // The ring buffer insertion is circular, so zeros replace whatever values are at head
-        let median_before_zeros = timestamps.median();
-        for _ in 0..5 {
-            timestamps.insert(0);
-        }
-        let median_with_zeros = timestamps.median();
-
-        // We can't predict exactly how the median changes without knowing the head position,
-        // but we can verify that the zeros were inserted and the median calculation still works
-        assert!(
-            median_with_zeros <= median_before_zeros
-                || timestamps.buffer.iter().filter(|&&x| x == 0).count() == 5,
-            "Should have 5 zeros in buffer or median should not increase"
-        );
     }
 
     #[test]
