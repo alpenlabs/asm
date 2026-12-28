@@ -228,7 +228,7 @@ fn select_random_operator(
 }
 
 /// Live assignments, sorted by deposit index.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AssignmentTable {
     assignments: SortedVec<AssignmentEntry>,
 

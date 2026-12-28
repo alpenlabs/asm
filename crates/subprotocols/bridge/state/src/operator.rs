@@ -58,7 +58,8 @@ pub fn build_nn_script(agg_key: XOnlyPublicKey) -> ScriptBuf {
 }
 
 /// Script that locks a covenant's deposits, restricted to P2TR.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "ScriptBuf")]
 pub(crate) struct CovenantScript(ScriptBuf);
 
 /// Error returned when a [`CovenantScript`] is built from a script that is not P2TR.
@@ -130,7 +131,7 @@ pub type CovenantIdx = u32;
 /// The constructor cannot check this, since it does not have the operator public keys.
 /// `OperatorTable::record_covenant`, the only production caller, derives the script from the same
 /// bitmap it stores.
-#[derive(Clone, Debug, Eq, PartialEq, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Encode, Decode)]
 pub struct Covenant {
     /// Key-path-only P2TR script (no merkle root) for the aggregated key of `operators`.
     script: CovenantScript,
@@ -162,7 +163,7 @@ impl Covenant {
 ///
 /// The last entry is the current operator set. Entries are **never removed or reordered**, because
 /// deposits refer to them by position (see [`CovenantIdx`]).
-#[derive(Clone, Debug, Eq, PartialEq, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Encode, Decode)]
 pub struct CovenantHistory {
     covenants: Vec<Covenant>,
 }
@@ -237,7 +238,7 @@ impl CovenantHistory {
 ///
 /// Indices are assigned sequentially from 0 and never reused, even after an operator is removed.
 /// Index `u32::MAX` is never assigned: withdrawals use it to mean "no selected operator".
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct OperatorTable {
     /// Index the next new operator will get.
     next_idx: OperatorIdx,
@@ -547,6 +548,7 @@ mod tests {
         hex::DisplayHex,
         secp256k1::{SECP256K1, SecretKey},
     };
+    use serde_json::{from_value, json, to_value};
 
     use super::*;
 
@@ -602,11 +604,25 @@ mod tests {
     }
 
     #[test]
+    fn test_covenant_json() {
+        let table = create_fixed_operator_table();
+        let covenant = table.current_covenant();
+        let expected = json!({
+            "script": "5120590820c9e669a3366582c39d4e77da7123479f48ac0bd6e41bfaf2a47aeffdc3",
+            "operators": {"len": 3, "active": [0, 2]},
+        });
+
+        assert_eq!(to_value(covenant).unwrap(), expected);
+        assert_eq!(&from_value::<Covenant>(expected).unwrap(), covenant);
+    }
+
+    #[test]
     fn test_covenant_script_rejects_non_p2tr() {
         let p2wsh = ScriptBuf::new_p2wsh(&ScriptBuf::new().wscript_hash());
 
         assert!(CovenantScript::try_from(p2wsh.clone()).is_err());
         assert!(CovenantScript::from_ssz_bytes(p2wsh.as_bytes()).is_err());
+        assert!(from_value::<CovenantScript>(to_value(&p2wsh).unwrap()).is_err());
     }
 
     #[test]
