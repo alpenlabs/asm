@@ -34,6 +34,11 @@ impl PendingProofQueue {
         self.pending.insert(id);
     }
 
+    /// Drops every entry.
+    pub(crate) fn clear(&mut self) {
+        self.pending.clear();
+    }
+
     /// Removes and returns the next entry in priority order, if any.
     pub(crate) fn dequeue_one(&mut self) -> Option<ProofId> {
         self.pending.pop_first()

@@ -131,8 +131,7 @@ impl InputBuilder {
     ///
     /// ASM step receipts are checked against the predicate their parent's Moho
     /// state authorizes, which the verifier reads per block, so no ASM key is
-    /// held here. Borrows only this builder, which lets the follower hold a
-    /// verifier while the fetch loop borrows the queue mutably.
+    /// held here.
     pub(crate) fn verifier(&self) -> ProofVerifier<'_> {
         ProofVerifier::new(&self.moho_predicate, self.genesis)
     }

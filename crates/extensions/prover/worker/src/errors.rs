@@ -109,12 +109,6 @@ pub enum ProverError {
         source: BoxedError,
     },
 
-    /// A proof ID cannot be addressed over the peer's proof RPC (follower
-    /// mode), e.g. a multi-block ASM range, which `getAsmProof` can only key
-    /// by a single block hash.
-    #[error("proof not addressable over peer RPC: {0}")]
-    PeerUnaddressable(&'static str),
-
     /// A persisted remote proof ID could not be decoded into the host's typed
     /// proof ID.
     ///

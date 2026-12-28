@@ -30,11 +30,12 @@ class AsmProofFollowerSyncTest(flexitest.Test):
     """A follower asm-runner syncs proofs from its peer instead of proving.
 
     Phase 1 (sync): both runners track the same bitcoind, but only the
-    generator proves. The follower must end up serving the same ASM and Moho
-    proofs without ever submitting a local proving job.
+    generator proves. The follower must end up serving the generator's newest
+    Moho proof without ever submitting a local proving job. It takes no ASM
+    step proofs, since the Moho proof covers every block below it.
 
     Phase 2 (fallback): stop the generator and mine more blocks. After the
-    configured number of failed status probes the follower must switch to
+    configured number of failed fetches the follower must switch to
     local proving and keep its last proven block advancing on its own.
     """
 
@@ -56,7 +57,7 @@ class AsmProofFollowerSyncTest(flexitest.Test):
         wait_until_asm_ready(follower_rpc)
 
         # Snapshot only after the generator's RPC is confirmed up: from this
-        # point on, follower status probes succeed, so the unavailability
+        # point on, the follower's fetches succeed, so the unavailability
         # fallback cannot fire and any local submission in the slice below is
         # a genuine bug. (During startup the follower may race the generator's
         # RPC coming up; that window is deliberately excluded.)
@@ -75,8 +76,8 @@ class AsmProofFollowerSyncTest(flexitest.Test):
 
         logging.info("waiting for follower to sync Moho proof at height %s", target_height)
         wait_until_moho_proof_exists(follower_rpc, target_hash)
-        assert follower_rpc.strata_asm_getAsmProof(target_hash) is not None, (
-            "follower should serve the ASM proof it synced from the generator"
+        assert follower_rpc.strata_asm_getAsmProof(target_hash) is None, (
+            "follower should take only Moho proofs from the generator"
         )
 
         # The proofs must have been fetched from the peer, never proven here.
