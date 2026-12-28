@@ -14,6 +14,7 @@ MAX_PENDING_PREDICATE_TRANSITIONS = 8
 ### Defaults to empty (denomination = `ZERO`, count = 0). The denomination is fixed by
 ### the first recorded deposit; from then on, every deposit and withdrawal intent must
 ### match it.
+#~# derive: serde::Serialize, serde::Deserialize
 class DepositPool(Container):
     ### Bridge deposit denomination. Trivially zero until the first deposit fixes it.
     denomination: strata_btc_types.BitcoinAmount
@@ -22,6 +23,7 @@ class DepositPool(Container):
     count: uint32
 
 ### Checkpoint subprotocol state.
+#~# derive: serde::Serialize, serde::Deserialize
 class CheckpointState(Container):
     ### X-only BIP340 Schnorr key that must appear in the checkpoint envelope container.
     ### Updated via `UpdateSequencerKey` message from admin subprotocol.
