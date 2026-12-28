@@ -31,10 +31,8 @@ use bitcoin::{
 use strata_identifiers::Buf32;
 
 use crate::{
-    compute_txid, compute_wtxid,
-    errors::L1BodyError,
-    inclusion_proof::TxidInclusionProof,
-    utils_btc::{Sha256dWriter, calculate_root},
+    compute_txid, compute_wtxid, errors::L1BodyError, inclusion_proof::TxidInclusionProof,
+    merkle::merkle_root, utils_btc::Sha256dWriter,
 };
 
 /// Checks the integrity of a block using the provided coinbase inclusion proof.
@@ -157,7 +155,7 @@ pub fn check_block_integrity(
 ///
 /// Duplicates are detected at the leaves. Two equal nodes higher up mean two equal subtrees, hence
 /// duplicate leaves beneath them, so a leaf scan covers every level. Bitcoin Core instead flags
-/// equal sibling pairs as it walks the tree. Checking here rather than in [`calculate_root`] keeps
+/// equal sibling pairs as it walks the tree. Checking here rather than in [`merkle_root`] keeps
 /// that function a faithful port of its rust-bitcoin counterpart, which has no such check.
 ///
 /// The leaves are sorted before the scan. A repeated subtree of width `w` places its copies `w`
@@ -183,7 +181,7 @@ where
     let mut leaves: Vec<Buf32> = hashes.collect();
 
     // Take the root before sorting; the merkle root depends on the block's own ordering.
-    let root = calculate_root(leaves.iter().copied()).ok_or(L1BodyError::EmptyBlock)?;
+    let root = merkle_root(leaves.iter().copied()).ok_or(L1BodyError::EmptyBlock)?;
 
     leaves.sort_unstable();
     if leaves.windows(2).any(|w| w[0] == w[1]) {
@@ -428,7 +426,7 @@ mod tests {
             let hashes = txdata
                 .iter()
                 .map(|tx| Buf32::from(compute_txid(tx).to_byte_array()));
-            TxMerkleNode::from_byte_array(calculate_root(hashes).unwrap().0)
+            TxMerkleNode::from_byte_array(merkle_root(hashes).unwrap().0)
         };
 
         Block {
@@ -473,7 +471,7 @@ mod tests {
                 .txdata
                 .iter()
                 .map(|tx| Buf32::from(compute_txid(tx).to_byte_array()));
-            TxMerkleNode::from_byte_array(calculate_root(hashes).unwrap().0)
+            TxMerkleNode::from_byte_array(merkle_root(hashes).unwrap().0)
         };
         assert_eq!(
             unchecked_root, block.header.merkle_root,
@@ -529,7 +527,7 @@ mod tests {
             let hashes = reordered
                 .iter()
                 .map(|tx| Buf32::from(compute_txid(tx).to_byte_array()));
-            calculate_root(hashes).unwrap()
+            merkle_root(hashes).unwrap()
         };
         block.header.merkle_root = TxMerkleNode::from_byte_array(reordered_root.0);
 

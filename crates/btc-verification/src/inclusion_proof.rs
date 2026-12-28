@@ -9,7 +9,10 @@ use ssz_derive::{Decode, Encode};
 use strata_btc_types::TxidExt;
 use strata_identifiers::Buf32;
 
-use crate::{compute_txid, utils_btc::hash_pair};
+use crate::{
+    compute_txid,
+    merkle::{merkle_path, merkle_root_from_path, merkle_tree_depth},
+};
 
 /// A Merkle inclusion proof for a Bitcoin transaction, consisting of the transaction's position
 /// in the block and the sibling hashes at each tree level needed to reconstruct the Merkle root.
@@ -57,43 +60,11 @@ impl TxidInclusionProof {
             return None;
         }
 
-        let mut curr_level: Vec<Buf32> = transactions
+        let txids = transactions
             .iter()
             .map(|tx| compute_txid(tx).to_buf32())
             .collect();
-
-        let mut curr_index = idx;
-
-        // The proof depth is ceil(log2(n)), pre-allocate accordingly.
-        let depth = (usize::BITS - curr_level.len().leading_zeros()) as usize;
-        let mut siblings = Vec::with_capacity(depth);
-
-        while curr_level.len() > 1 {
-            let len = curr_level.len();
-            if !len.is_multiple_of(2) {
-                curr_level.push(curr_level[len - 1]);
-            }
-
-            let sibling_index = if curr_index.is_multiple_of(2) {
-                curr_index + 1
-            } else {
-                curr_index - 1
-            };
-
-            siblings.push(curr_level[sibling_index as usize]);
-
-            // Construct the next level by pairwise hashing.
-            curr_level = curr_level
-                .chunks(2)
-                .map(|pair| {
-                    let [a, b] = pair else {
-                        panic!("chunk should be a pair");
-                    };
-                    hash_pair(a, b)
-                })
-                .collect::<Vec<_>>();
-            curr_index >>= 1;
-        }
+        let siblings = merkle_path(txids, idx)?;
 
         Some(TxidInclusionProof::new(idx, siblings))
     }
@@ -102,18 +73,11 @@ impl TxidInclusionProof {
     /// in sequence, using the proof's stored position to determine left/right ordering at
     /// each tree level.
     pub fn compute_root(&self, transaction: &Transaction) -> Buf32 {
-        let mut cur_hash = compute_txid(transaction).to_buf32();
-
-        let mut pos = self.position();
-        for sibling in self.siblings() {
-            cur_hash = if pos & 1 == 0 {
-                hash_pair(&cur_hash, sibling)
-            } else {
-                hash_pair(sibling, &cur_hash)
-            };
-            pos >>= 1;
-        }
-        cur_hash
+        merkle_root_from_path(
+            compute_txid(transaction).to_buf32(),
+            self.siblings.iter().copied(),
+            self.position,
+        )
     }
 
     /// Verifies the inclusion proof of the given `transaction` against the provided Merkle `root`.
@@ -138,15 +102,6 @@ impl TxidInclusionProof {
             return false;
         }
         self.compute_root(transaction) == root
-    }
-}
-
-/// Returns the depth of a Bitcoin Merkle tree with `tx_count` leaves, i.e. the number of sibling
-/// hashes on the path from any leaf to the root: `ceil(log2(tx_count))`, and `0` for a single leaf.
-fn merkle_tree_depth(tx_count: usize) -> usize {
-    match tx_count {
-        0 | 1 => 0,
-        n => (usize::BITS - (n - 1).leading_zeros()) as usize,
     }
 }
 
@@ -219,17 +174,5 @@ mod tests {
         assert!(TxidInclusionProof::generate(txs, txs.len() as u32).is_none());
         assert!(TxidInclusionProof::generate(txs, u32::MAX).is_none());
         assert!(TxidInclusionProof::generate(&[], 0).is_none());
-    }
-
-    #[test]
-    fn test_merkle_tree_depth() {
-        // ceil(log2(n)); 0 for a single leaf.
-        assert_eq!(merkle_tree_depth(1), 0);
-        assert_eq!(merkle_tree_depth(2), 1);
-        assert_eq!(merkle_tree_depth(3), 2);
-        assert_eq!(merkle_tree_depth(4), 2);
-        assert_eq!(merkle_tree_depth(5), 3);
-        assert_eq!(merkle_tree_depth(8), 3);
-        assert_eq!(merkle_tree_depth(9), 4);
     }
 }

@@ -17,6 +17,7 @@ mod body_verification;
 mod errors;
 mod header_verification;
 mod inclusion_proof;
+mod merkle;
 #[cfg(feature = "ssz")]
 mod ssz_delegate;
 mod timestamp_store;
@@ -29,6 +30,7 @@ pub use header_verification::{
     HeaderVerificationState, L1Anchor, get_relative_difficulty_adjustment_height,
 };
 pub use inclusion_proof::TxidInclusionProof;
+pub use merkle::{merkle_path, merkle_root, merkle_root_from_path};
 #[cfg(feature = "ssz")]
 pub use ssz_delegate::HeaderVerificationStateRef;
 pub use timestamp_store::{TIMESTAMPS_FOR_MEDIAN, TimestampStore};
