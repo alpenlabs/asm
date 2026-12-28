@@ -1,4 +1,5 @@
 use arbitrary::Arbitrary;
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_admin_threshold_sig::ThresholdConfigUpdate;
 use strata_asm_admin_types::{AdminTxType, UpdateTxType};
@@ -6,7 +7,7 @@ use strata_asm_admin_types::{AdminTxType, UpdateTxType};
 use crate::actions::{IndentedDetails, RenderSigningMessage, ValidateUpdate};
 
 /// An update to the Strata administrator multisig configuration.
-#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 pub struct StrataAdminMultisigUpdate(ThresholdConfigUpdate);
 
 impl StrataAdminMultisigUpdate {

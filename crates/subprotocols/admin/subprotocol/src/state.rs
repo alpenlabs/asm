@@ -1,5 +1,6 @@
 use std::{mem::take, num::NonZero};
 
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_admin_threshold_sig::{ThresholdConfig, ThresholdConfigUpdate, non_zero_u8};
 use strata_asm_admin_types::{AdministrationInitConfig, ConfirmationDepths, Role, UpdateTxType};
@@ -12,7 +13,7 @@ use crate::{
 
 /// Holds the state for the Administration Subprotocol, including the various
 /// multisignature authorities and any actions still pending execution.
-#[derive(Clone, Debug, Eq, PartialEq, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Encode, Decode)]
 pub struct AdministrationSubprotoState {
     /// List of configurations for multisignature authorities.
     /// Each entry specifies who the signers are and how many signatures
@@ -169,9 +170,14 @@ mod tests {
     use std::num::NonZero;
 
     use bitcoin::secp256k1::{PublicKey, Secp256k1};
+    use serde_json::{from_str, to_string};
+    use ssz::Encode;
     use strata_asm_admin_threshold_sig::{P2wpkhAddress, ThresholdConfigUpdate};
     use strata_asm_admin_types::{AdministrationInitConfig, Role};
-    use strata_asm_proto_admin_txs::actions::UpdateAction;
+    use strata_asm_proto_admin_txs::actions::{
+        UpdateAction,
+        updates::{Defcon1Update, Defcon3Update},
+    };
     use strata_identifiers::L1Height;
     use strata_test_utils_arb::ArbitraryGenerator;
 
@@ -199,6 +205,36 @@ mod tests {
 
         assert_eq!(state.next_update_id(), 0);
         assert_eq!(state.queued().len(), 0);
+    }
+
+    /// The state must survive JSON without any change to its consensus encoding.
+    #[test]
+    fn test_state_json_roundtrip_keeps_ssz_bytes() {
+        let mut arb = ArbitraryGenerator::new();
+        let mut state = AdministrationSubprotoState::new(&create_test_config());
+        let actions = [
+            UpdateAction::StrataAdminMultisig(arb.generate()),
+            UpdateAction::StrataSeqManagerMultisig(arb.generate()),
+            UpdateAction::AlpenAdminMultisig(arb.generate()),
+            UpdateAction::StrataSecurityCouncilMultisig(arb.generate()),
+            UpdateAction::OperatorSet(arb.generate()),
+            UpdateAction::Sequencer(arb.generate()),
+            UpdateAction::OlStfVk(arb.generate()),
+            UpdateAction::AsmStfVk(arb.generate()),
+            UpdateAction::EeStfVk(arb.generate()),
+            UpdateAction::Defcon1(Defcon1Update),
+            UpdateAction::Defcon3(Defcon3Update),
+            UpdateAction::SafeHarborAddress(arb.generate()),
+        ];
+        for action in actions {
+            let id = state.next_update_id();
+            state.enqueue(QueuedUpdate::new(id, action, 5000));
+            state.increment_next_update_id();
+        }
+
+        let decoded: AdministrationSubprotoState = from_str(&to_string(&state).unwrap()).unwrap();
+        assert_eq!(decoded, state);
+        assert_eq!(decoded.as_ssz_bytes(), state.as_ssz_bytes());
     }
 
     #[test]

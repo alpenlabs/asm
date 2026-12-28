@@ -1,4 +1,5 @@
 use arbitrary::Arbitrary;
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_admin_threshold_sig::ThresholdConfigUpdate;
 use strata_asm_admin_types::{AdminTxType, UpdateTxType};
@@ -10,7 +11,7 @@ use crate::actions::{IndentedDetails, RenderSigningMessage, ValidateUpdate};
 /// Rotating the security council's own membership is authorized by the
 /// [`Role::StrataAdministrator`](strata_asm_admin_types::Role::StrataAdministrator), not the
 /// council itself, so the council cannot lock itself out via self-rotation.
-#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 pub struct StrataSecurityCouncilMultisigUpdate(ThresholdConfigUpdate);
 
 impl StrataSecurityCouncilMultisigUpdate {

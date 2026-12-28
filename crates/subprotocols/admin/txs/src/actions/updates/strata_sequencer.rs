@@ -1,4 +1,5 @@
 use arbitrary::Arbitrary;
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_admin_types::{AdminTxType, UpdateTxType};
 use strata_crypto::EvenPublicKey;
@@ -10,7 +11,7 @@ use crate::actions::{IndentedDetails, RenderSigningMessage, ValidateUpdate};
 ///
 /// SSZ decoding rejects keys that are not BIP340 x-only points before the update can be
 /// authorized or queued. The encoded key remains 32 bytes.
-#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 pub struct SequencerUpdate {
     pub_key: EvenPublicKey,
 }
@@ -64,6 +65,12 @@ mod tests {
         let update = SequencerUpdate::from_ssz_bytes(&bytes).expect("valid x-only key");
         assert_eq!(update.as_ssz_bytes(), bytes);
         assert_eq!(Buf32::from(*update.pub_key()), Buf32::from(bytes));
+    }
+
+    #[test]
+    fn sequencer_update_rejects_key_off_the_curve() {
+        // Larger than the field modulus, so it is not an x-coordinate.
+        assert!(SequencerUpdate::from_ssz_bytes(&[0xff; 32]).is_err());
     }
 
     #[test]

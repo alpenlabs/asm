@@ -1,4 +1,5 @@
 use arbitrary::Arbitrary;
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_admin_types::{AdminTxType, UpdateTxType};
 
@@ -13,7 +14,7 @@ use crate::actions::{IndentedDetails, RenderSigningMessage, ValidateUpdate};
 /// lever bypasses the confirmation queue, so it has no entry in
 /// [`ConfirmationDepths`](strata_asm_admin_types::ConfirmationDepths) and cannot be
 /// cancelled.
-#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 pub struct Defcon1Update;
 
 impl ValidateUpdate for Defcon1Update {}

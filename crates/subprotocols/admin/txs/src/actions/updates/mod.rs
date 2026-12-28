@@ -22,6 +22,7 @@ pub use ee_stf_vk::EeStfVkUpdate;
 pub use ol_stf_vk::OlStfVkUpdate;
 pub use operator_set::OperatorSetUpdate;
 pub use safe_harbor_address::SafeHarborAddressUpdate;
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 pub use strata_admin_multisig::StrataAdminMultisigUpdate;
 use strata_asm_admin_types::{AdminTxType, Role, UpdateTxType};
@@ -39,7 +40,7 @@ use crate::{
 /// One variant per [`UpdateTxType`]: the wire-format tx type, the variant identity,
 /// and the per-variant `RenderSigningMessage` impl are all in lockstep, so adding a new
 /// admin update kind forces matching arms across all dispatch sites.
-#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 #[ssz(enum_behaviour = "union")]
 pub enum UpdateAction {
     StrataAdminMultisig(StrataAdminMultisigUpdate),
@@ -215,5 +216,44 @@ impl From<Defcon3Update> for UpdateAction {
 impl From<SafeHarborAddressUpdate> for UpdateAction {
     fn from(update: SafeHarborAddressUpdate) -> Self {
         UpdateAction::SafeHarborAddress(update)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ssz::Decode;
+
+    use super::*;
+
+    #[test]
+    fn decode_rejects_missing_payload() {
+        // The Defcon signals are the only updates without a payload.
+        assert_eq!(
+            UpdateAction::from_ssz_bytes(&[9]),
+            Ok(UpdateAction::Defcon1(Defcon1Update))
+        );
+        assert_eq!(
+            UpdateAction::from_ssz_bytes(&[10]),
+            Ok(UpdateAction::Defcon3(Defcon3Update))
+        );
+
+        for selector in (0..=8).chain([11]) {
+            assert!(
+                UpdateAction::from_ssz_bytes(&[selector]).is_err(),
+                "selector {selector} decoded without a payload"
+            );
+        }
+    }
+
+    #[test]
+    fn decode_rejects_defcon_with_payload() {
+        assert!(UpdateAction::from_ssz_bytes(&[9, 0]).is_err());
+        assert!(UpdateAction::from_ssz_bytes(&[10, 0]).is_err());
+    }
+
+    #[test]
+    fn decode_rejects_missing_or_unknown_selector() {
+        assert!(UpdateAction::from_ssz_bytes(&[]).is_err());
+        assert!(UpdateAction::from_ssz_bytes(&[12]).is_err());
     }
 }
