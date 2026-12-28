@@ -152,8 +152,8 @@ pub fn check_block_integrity(
 
 /// Computes the transaction merkle root.
 ///
-/// Equivalent to [`compute_merkle_root`](Block::compute_merkle_root), except for the lists that
-/// [`merkle_root`] rejects.
+/// Equivalent to [`compute_merkle_root`](Block::compute_merkle_root), except that it rejects
+/// ambiguous transaction lists, which `bitcoin` 0.32 does not. See [`merkle_root`].
 pub(crate) fn compute_merkle_root(block: &Block) -> Result<TxMerkleNode, MerkleRootError> {
     let txids = block
         .txdata
@@ -165,8 +165,8 @@ pub(crate) fn compute_merkle_root(block: &Block) -> Result<TxMerkleNode, MerkleR
 
 /// Computes the witness root of a block from the wtxids of its transactions, in block order.
 ///
-/// Equivalent to [`witness_root`](Block::witness_root), except for the lists that [`merkle_root`]
-/// rejects.
+/// Equivalent to [`witness_root`](Block::witness_root), except that it rejects ambiguous
+/// transaction lists, which `bitcoin` 0.32 does not. See [`merkle_root`].
 ///
 /// Two transactions that share a txid but not a wtxid are different leaves here, so they are not
 /// rejected as repeats. The differing wtxid moves the witness root, so the commitment check rejects

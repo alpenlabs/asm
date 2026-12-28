@@ -32,6 +32,11 @@ fn hash_pair(h1: &Buf32, h2: &Buf32) -> Buf32 {
 /// though not always at the leaves. Bitcoin Core's `ComputeMerkleRoot` detects the mutation the
 /// same way.
 ///
+/// The [`bitcoin`] crate does not check for this in 0.32, the version we use. Its later versions
+/// do, with the same rule. See [rust-bitcoin#5116].
+///
+/// [rust-bitcoin#5116]: https://github.com/rust-bitcoin/rust-bitcoin/pull/5116
+///
 /// # Errors
 ///
 /// Returns [`MerkleRootError::NoLeaves`] if `leaves` is empty, or
