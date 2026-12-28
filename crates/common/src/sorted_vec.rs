@@ -1,5 +1,6 @@
 use std::{cmp::Ordering, mem};
 
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -14,7 +15,10 @@ pub enum Error {
 /// A vector wrapper that ensures the elements are sorted.
 ///
 /// This *CAN* have duplicate entries.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Serializes as a plain list. Deserialization rejects an unsorted one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
 pub struct SortedVec<T> {
     // Since it can have duplicate entries, we can't make it a wrapper around
     // `FlatTable`.
@@ -179,6 +183,14 @@ impl<T: Ord> TryFrom<Vec<T>> for SortedVec<T> {
         } else {
             Err(Error::Unsorted)
         }
+    }
+}
+
+impl<'de, T: Deserialize<'de> + Ord> Deserialize<'de> for SortedVec<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::deserialize(deserializer)?
+            .try_into()
+            .map_err(D::Error::custom)
     }
 }
 
@@ -416,7 +428,22 @@ impl<T: TableEntry> TryFrom<Vec<T>> for FlatTable<T> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{from_value, json, to_value};
+
     use super::*;
+
+    #[test]
+    fn test_sorted_vec_json() {
+        let sorted = SortedVec::from_unsorted(vec![3u32, 1, 2]);
+        assert_eq!(to_value(&sorted).unwrap(), json!([1, 2, 3]));
+        assert_eq!(
+            from_value::<SortedVec<u32>>(json!([1, 2, 3])).unwrap(),
+            sorted
+        );
+
+        let err = from_value::<SortedVec<u32>>(json!([2, 1])).unwrap_err();
+        assert_eq!(err.to_string(), "provided vec was unsorted");
+    }
 
     #[test]
     fn test_sv_insert_and_sorted_order() {
