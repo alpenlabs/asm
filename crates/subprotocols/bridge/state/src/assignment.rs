@@ -25,7 +25,7 @@ use strata_identifiers::{Buf32, L1BlockCommitment, L1BlockId, L1Height};
 use crate::{
     deposit::DepositEntry,
     errors::WithdrawalAssignmentError,
-    operator::{NnScriptHistory, NnScriptIdx},
+    operator::{CovenantHistory, CovenantIdx},
 };
 
 /// Links a deposit UTXO to the operator responsible for fulfilling its withdrawal.
@@ -132,8 +132,8 @@ impl AssignmentEntry {
         self.deposit_entry.idx()
     }
 
-    /// Returns the N/N script history index identifying this deposit's notary set.
-    pub fn notary_set(&self) -> NnScriptIdx {
+    /// Returns the index of the covenant that controls this deposit.
+    pub fn notary_set(&self) -> CovenantIdx {
         self.deposit_entry.notary_set()
     }
 
@@ -382,7 +382,7 @@ impl AssignmentTable {
     /// back.
     pub fn reassign_expired_assignments(
         &mut self,
-        nn_history: &NnScriptHistory,
+        covenant_history: &CovenantHistory,
         current_active_operators: &OperatorBitmap,
         l1_block: &L1BlockCommitment,
     ) -> Result<Vec<&AssignmentEntry>, WithdrawalAssignmentError> {
@@ -398,7 +398,7 @@ impl AssignmentTable {
             .iter_mut()
             .filter(|e| e.fulfillment_deadline <= current_height)
         {
-            let notary_operators = nn_history
+            let notary_operators = covenant_history
                 .get(assignment.notary_set())
                 .expect("assignment references a known N/N configuration")
                 .operators();
@@ -778,7 +778,7 @@ mod tests {
 
         // Single N/N configuration shared by both deposits (notary set index 0).
         let current_active_operators = OperatorBitmap::new_with_size(5, true);
-        let nn_history = NnScriptHistory::single_for_test(current_active_operators.clone());
+        let covenant_history = CovenantHistory::single_for_test(current_active_operators.clone());
 
         // Create expired assignment (deadline < current_height)
         let arb_entry1: DepositEntry = arb.generate();
@@ -827,8 +827,11 @@ mod tests {
         table.insert(future_assignment);
 
         // Reassign expired assignments
-        let result =
-            table.reassign_expired_assignments(&nn_history, &current_active_operators, &l1_block);
+        let result = table.reassign_expired_assignments(
+            &covenant_history,
+            &current_active_operators,
+            &l1_block,
+        );
 
         assert!(result.is_ok(), "Reassignment should succeed");
 
@@ -872,7 +875,7 @@ mod tests {
         let l1_block = L1BlockCommitment::new(current_height as u32, seed);
 
         let current_active_operators = OperatorBitmap::new_with_size(5, true);
-        let nn_history = NnScriptHistory::single_for_test(current_active_operators.clone());
+        let covenant_history = CovenantHistory::single_for_test(current_active_operators.clone());
 
         // Deadline exactly at the current height.
         let arb_entry: DepositEntry = arb.generate();
@@ -896,7 +899,7 @@ mod tests {
         table.insert(assignment);
 
         let reassigned = table
-            .reassign_expired_assignments(&nn_history, &current_active_operators, &l1_block)
+            .reassign_expired_assignments(&covenant_history, &current_active_operators, &l1_block)
             .expect("reassignment should succeed");
         assert_eq!(reassigned.len(), 1);
 
@@ -931,7 +934,7 @@ mod tests {
         // the probability of all draws colliding on a single operator is ~10^-9 — well
         // below any practical flakiness threshold while keeping the test seed-agnostic.
         let current_active_operators = OperatorBitmap::new_with_size(10, true);
-        let nn_history = NnScriptHistory::single_for_test(current_active_operators.clone());
+        let covenant_history = CovenantHistory::single_for_test(current_active_operators.clone());
 
         let expired_deadline: L1Height = 100;
         let num_assignments = 10u32;
@@ -959,7 +962,7 @@ mod tests {
         }
 
         let reassigned = table
-            .reassign_expired_assignments(&nn_history, &current_active_operators, &l1_block)
+            .reassign_expired_assignments(&covenant_history, &current_active_operators, &l1_block)
             .unwrap();
         assert_eq!(reassigned.len(), num_assignments as usize);
 

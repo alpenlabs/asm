@@ -14,7 +14,7 @@ use ssz_derive::{Decode, Encode};
 use strata_asm_common::sorted_vec::SortedVec;
 use strata_btc_types::BitcoinAmount;
 
-use crate::{errors::DepositValidationError, operator::NnScriptIdx};
+use crate::{errors::DepositValidationError, operator::CovenantIdx};
 
 /// Bitcoin deposit entry containing UTXO reference and historical multisig operators.
 ///
@@ -41,15 +41,15 @@ use crate::{errors::DepositValidationError, operator::NnScriptIdx};
 /// this deposit when it was locked, since the active operator set may change over time. Any one
 /// honest operator from that set can process user withdrawals. Rather than copying the operator
 /// bitmap into every deposit, we store the index of the configuration in the operator table's
-/// `NnScriptHistory`, which holds the bitmap once.
+/// `CovenantHistory`, which holds the bitmap once.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Encode, Decode)]
 pub struct DepositEntry {
     /// Unique deposit identifier assigned by the bridge and provided in the deposit transaction.
     deposit_idx: u32,
 
-    /// Index into the operator table's N/N script history identifying the multisig configuration
+    /// Index into the operator table's covenant history identifying the multisig configuration
     /// that controlled this deposit when it was locked.
-    notary_set: NnScriptIdx,
+    notary_set: CovenantIdx,
 
     /// Amount of Bitcoin locked in this deposit (in satoshis).
     amt: BitcoinAmount,
@@ -75,7 +75,7 @@ impl DepositEntry {
     /// - `idx` - Unique deposit identifier
     /// - `notary_set` - Index of the N/N multisig configuration controlling this deposit
     /// - `amt` - Amount of Bitcoin locked in the deposit
-    pub fn new(idx: u32, notary_set: NnScriptIdx, amt: BitcoinAmount) -> Self {
+    pub fn new(idx: u32, notary_set: CovenantIdx, amt: BitcoinAmount) -> Self {
         Self {
             deposit_idx: idx,
             notary_set,
@@ -91,8 +91,8 @@ impl DepositEntry {
     /// Returns the index of the N/N multisig configuration that controls this deposit.
     ///
     /// Resolve it against the operator table's
-    /// `NnScriptHistory` to recover the notary operator bitmap.
-    pub fn notary_set(&self) -> NnScriptIdx {
+    /// `CovenantHistory` to recover the notary operator bitmap.
+    pub fn notary_set(&self) -> CovenantIdx {
         self.notary_set
     }
 
@@ -105,7 +105,7 @@ impl DepositEntry {
 impl<'a> Arbitrary<'a> for DepositEntry {
     fn arbitrary(u: &mut arbitrary::Unstructured<'a>) -> arbitrary::Result<Self> {
         let deposit_idx: u32 = u.arbitrary()?;
-        let notary_set: NnScriptIdx = u.arbitrary()?;
+        let notary_set: CovenantIdx = u.arbitrary()?;
         let amount: BitcoinAmount = u.arbitrary()?;
 
         Ok(Self::new(deposit_idx, notary_set, amount))

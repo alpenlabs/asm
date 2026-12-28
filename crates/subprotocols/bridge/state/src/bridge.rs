@@ -152,7 +152,7 @@ impl BridgeStateV1 {
             return Err(DepositValidationError::DepositIdxAssigned(deposit_idx));
         }
 
-        let notary_set = self.operators.current_nn_script_index();
+        let notary_set = self.operators.current_covenant_idx();
         let entry = DepositEntry::new(deposit_idx, notary_set, info.amt());
         self.deposits.insert_deposit(entry)?;
 
@@ -198,7 +198,7 @@ impl BridgeStateV1 {
 
         let notary_operators = self
             .operators
-            .nn_script(deposit.notary_set())
+            .covenant(deposit.notary_set())
             .expect("deposit references a known N/N configuration")
             .operators();
 
@@ -236,7 +236,7 @@ impl BridgeStateV1 {
         current_block: &L1BlockCommitment,
     ) -> Result<Vec<&AssignmentEntry>, WithdrawalAssignmentError> {
         self.assignments.reassign_expired_assignments(
-            self.operators.nn_history(),
+            self.operators.covenant_history(),
             self.operators.current_multisig(),
             current_block,
         )

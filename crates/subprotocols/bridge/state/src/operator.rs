@@ -81,14 +81,17 @@ pub fn build_nn_script(agg_key: XOnlyPublicKey) -> ScriptBuf {
     ScriptBuf::new_p2tr(SECP256K1, agg_key, None)
 }
 
-/// Position of a `HistoricalNnScript` within `NnScriptHistory`.
+/// Position of a `Covenant` within `CovenantHistory`.
 ///
-/// Because the history is append-only (see `NnScriptHistory`), an entry's position is a stable
+/// Because the history is append-only (see `CovenantHistory`), an entry's position is a stable
 /// handle for its lifetime. Deposits store such an index to bind their notary set to a recognized
 /// historical N/N configuration instead of duplicating the operator bitmap.
-pub type NnScriptIdx = u32;
+///
+/// This is not the bridge node's `CovenantId`, which identifies a covenant by its aggregated key
+/// and activation height.
+pub type CovenantIdx = u32;
 
-/// A historical N/N multisig configuration of the bridge.
+/// A covenant of the bridge: one N/N multisig configuration, current or past.
 ///
 /// Pairs the P2TR script that represented the bridge for a given operator set with the bitmap of
 /// operators that were active in that set. Storing the membership alongside the script lets
@@ -103,10 +106,10 @@ pub type NnScriptIdx = u32;
 ///
 /// Construction does **not** verify this — the constructor cannot, since it does not hold the
 /// operator public keys needed to recompute the aggregation. In-crate, coherence is guaranteed
-/// because the only production path that builds an entry is `OperatorTable::record_nn_script`,
+/// because the only production path that builds an entry is `OperatorTable::record_covenant`,
 /// which derives the script from the freshly aggregated key over the same bitmap it stores.
 #[derive(Clone, Debug, Eq, PartialEq, Encode, Decode)]
-pub struct HistoricalNnScript {
+pub struct Covenant {
     /// Key-path-only P2TR script (merkle root = `None`) built from the aggregated public key of
     /// the operator set at this point in history.
     script: BitcoinScriptBuf,
@@ -115,12 +118,12 @@ pub struct HistoricalNnScript {
     operators: OperatorBitmap,
 }
 
-impl HistoricalNnScript {
+impl Covenant {
     /// Creates a configuration pairing a key-path-only P2TR `script` with its active `operators`.
     ///
-    /// The caller **MUST** uphold the coherence invariant documented on [`HistoricalNnScript`]:
+    /// The caller **MUST** uphold the coherence invariant documented on [`Covenant`]:
     /// `script` has to be the P2TR derived from the MuSig2 aggregation of exactly `operators`. This
-    /// constructor performs no validation. Prefer `OperatorTable::record_nn_script`, which
+    /// constructor performs no validation. Prefer `OperatorTable::record_covenant`, which
     /// upholds the invariant by construction.
     pub(crate) fn new(script: BitcoinScriptBuf, operators: OperatorBitmap) -> Self {
         Self { script, operators }
@@ -141,32 +144,32 @@ impl HistoricalNnScript {
 ///
 /// A new entry is appended on every operator membership change, so the last entry always describes
 /// the current operator set. Entries are **never removed or reordered**: this keeps each entry's
-/// position (a [`NnScriptIdx`]) stable so deposits can reference the configuration they were locked
+/// position (a [`CovenantIdx`]) stable so deposits can reference the configuration they were locked
 /// under without copying its bitmap. Validation also walks the history to recognize stake
 /// connectors from previous operator sets.
 #[derive(Clone, Debug, Eq, PartialEq, Encode, Decode)]
-pub struct NnScriptHistory {
+pub struct CovenantHistory {
     /// Configurations in chronological order. Append-only; the last entry is the current set.
-    scripts: Vec<HistoricalNnScript>,
+    covenants: Vec<Covenant>,
 }
 
-impl NnScriptHistory {
+impl CovenantHistory {
     /// Creates an empty history. Only used during bootstrap, before the first set is recorded.
     pub(crate) fn new_empty() -> Self {
         Self {
-            scripts: Vec::new(),
+            covenants: Vec::new(),
         }
     }
 
     /// Appends a configuration and returns its stable index.
-    pub(crate) fn push(&mut self, entry: HistoricalNnScript) -> NnScriptIdx {
-        self.scripts.push(entry);
-        (self.scripts.len() - 1) as NnScriptIdx
+    pub(crate) fn push(&mut self, entry: Covenant) -> CovenantIdx {
+        self.covenants.push(entry);
+        (self.covenants.len() - 1) as CovenantIdx
     }
 
     /// Returns the configuration at `idx`, or `None` if it is out of range.
-    pub fn get(&self, idx: NnScriptIdx) -> Option<&HistoricalNnScript> {
-        self.scripts.get(idx as usize)
+    pub fn get(&self, idx: CovenantIdx) -> Option<&Covenant> {
+        self.covenants.get(idx as usize)
     }
 
     /// Returns the index of the current (most recent) configuration.
@@ -174,12 +177,12 @@ impl NnScriptHistory {
     /// # Panics
     ///
     /// Panics if the history is empty, which can only happen before bootstrap completes.
-    pub fn current_index(&self) -> NnScriptIdx {
+    pub fn current_idx(&self) -> CovenantIdx {
         assert!(
-            !self.scripts.is_empty(),
-            "N/N script history should never be empty"
+            !self.covenants.is_empty(),
+            "covenant history should never be empty"
         );
-        (self.scripts.len() - 1) as NnScriptIdx
+        (self.covenants.len() - 1) as CovenantIdx
     }
 
     /// Returns the current (most recent) configuration.
@@ -187,20 +190,20 @@ impl NnScriptHistory {
     /// # Panics
     ///
     /// Panics if the history is empty, which can only happen before bootstrap completes.
-    pub fn current(&self) -> &HistoricalNnScript {
-        self.scripts
+    pub fn current(&self) -> &Covenant {
+        self.covenants
             .last()
-            .expect("N/N script history should never be empty")
+            .expect("covenant history should never be empty")
     }
 
     /// Returns an iterator over all configurations in chronological order.
-    pub fn iter(&self) -> impl Iterator<Item = &HistoricalNnScript> {
-        self.scripts.iter()
+    pub fn iter(&self) -> impl Iterator<Item = &Covenant> {
+        self.covenants.iter()
     }
 }
 
 #[cfg(test)]
-impl NnScriptHistory {
+impl CovenantHistory {
     /// Builds a history with a single configuration holding `operators` (index 0).
     ///
     /// The script is derived from a placeholder key, since tests resolving a notary set only care
@@ -208,7 +211,7 @@ impl NnScriptHistory {
     pub(crate) fn single_for_test(operators: OperatorBitmap) -> Self {
         let placeholder_agg_key = BitcoinXOnlyPublicKey::new([1u8; 32].into()).unwrap();
         let mut history = Self::new_empty();
-        history.push(HistoricalNnScript::new(
+        history.push(Covenant::new(
             BitcoinScriptBuf::try_from(build_nn_script(placeholder_agg_key.to_xonly_public_key()))
                 .unwrap(),
             operators,
@@ -254,7 +257,7 @@ pub struct OperatorTable {
     /// N/N multisig.
     ///
     /// This key is computed by aggregating the MuSig2 public keys of only those operators active
-    /// in the current N/N multisig (the bitmap stored in the last `historical_nn_scripts` entry),
+    /// in the current N/N multisig (the bitmap stored in the last `covenant_history` entry),
     /// using the MuSig2 key aggregation protocol. It serves as the collective public key for
     /// multi-signature operations and is used for:
     ///
@@ -271,8 +274,8 @@ pub struct OperatorTable {
     /// Each entry stores the key-path-only P2TR script (merkle root = None) built from the
     /// aggregated public key of the operator set at that time, alongside the bitmap of operators
     /// active then. Storing the script avoids recomputing P2TR scripts during validation, and the
-    /// stable per-entry index lets deposits reference their notary set (see [`NnScriptHistory`]).
-    historical_nn_scripts: NnScriptHistory,
+    /// stable per-entry index lets deposits reference their notary set (see [`CovenantHistory`]).
+    covenant_history: CovenantHistory,
 }
 
 #[derive(Debug, Encode, Decode)]
@@ -280,7 +283,7 @@ struct OperatorTableSsz {
     next_idx: OperatorIdx,
     operators: Vec<OperatorEntry>,
     agg_key: BitcoinXOnlyPublicKey,
-    historical_nn_scripts: NnScriptHistory,
+    covenant_history: CovenantHistory,
 }
 
 impl From<&OperatorTable> for OperatorTableSsz {
@@ -289,7 +292,7 @@ impl From<&OperatorTable> for OperatorTableSsz {
             next_idx: value.next_idx,
             operators: value.operators.to_vec(),
             agg_key: value.agg_key,
-            historical_nn_scripts: value.historical_nn_scripts.clone(),
+            covenant_history: value.covenant_history.clone(),
         }
     }
 }
@@ -322,7 +325,7 @@ impl SszDecode for OperatorTable {
             next_idx: payload.next_idx,
             operators,
             agg_key: payload.agg_key,
-            historical_nn_scripts: payload.historical_nn_scripts,
+            covenant_history: payload.covenant_history,
         })
     }
 }
@@ -357,7 +360,7 @@ impl OperatorTable {
             next_idx: 0,
             operators: SortedVec::new_empty(),
             agg_key: placeholder_agg_key,
-            historical_nn_scripts: NnScriptHistory::new_empty(),
+            covenant_history: CovenantHistory::new_empty(),
         };
 
         // Reuse membership change flow to handle deduplication and seed script history.
@@ -388,39 +391,34 @@ impl OperatorTable {
         &self.agg_key
     }
 
-    /// Returns an iterator over all stored N/N multisig configurations in chronological order.
+    /// Returns the full N/N multisig configuration history, in chronological order.
     ///
-    /// Each [`HistoricalNnScript`] pairs a past N/N multisig script with the operator set that was
-    /// active when it was current (the last entry always corresponds to the current operator set).
-    /// These are used to validate slash transactions that reference stake connectors from those
+    /// Each [`Covenant`] pairs an N/N multisig script with the operator set that was active when it
+    /// was current (the last entry always corresponds to the current operator set). These are used
+    /// to validate slash and unstake transactions that reference stake connectors from those
     /// historical operator sets.
-    pub fn historical_nn_scripts(&self) -> impl Iterator<Item = &HistoricalNnScript> {
-        self.historical_nn_scripts.iter()
-    }
-
-    /// Returns the full N/N multisig configuration history.
-    pub fn nn_history(&self) -> &NnScriptHistory {
-        &self.historical_nn_scripts
+    pub fn covenant_history(&self) -> &CovenantHistory {
+        &self.covenant_history
     }
 
     /// Returns the configuration at `idx`, or `None` if it is out of range.
-    pub fn nn_script(&self, idx: NnScriptIdx) -> Option<&HistoricalNnScript> {
-        self.historical_nn_scripts.get(idx)
+    pub fn covenant(&self, idx: CovenantIdx) -> Option<&Covenant> {
+        self.covenant_history.get(idx)
     }
 
     /// Returns the index of the current N/N multisig configuration.
     ///
     /// New deposits record this index to bind their notary set to the active configuration.
-    pub fn current_nn_script_index(&self) -> NnScriptIdx {
-        self.historical_nn_scripts.current_index()
+    pub fn current_covenant_idx(&self) -> CovenantIdx {
+        self.covenant_history.current_idx()
     }
 
     /// Returns the current N/N multisig configuration for the active operator set.
     ///
     /// The latest configuration is the last entry in the history and is reused for validating new
     /// slash transactions and stake connectors without recomputing.
-    pub fn current_nn_script(&self) -> &HistoricalNnScript {
-        self.historical_nn_scripts.current()
+    pub fn current_covenant(&self) -> &Covenant {
+        self.covenant_history.current()
     }
 
     /// Retrieves an operator entry by its unique index.
@@ -459,16 +457,16 @@ impl OperatorTable {
     /// Returns a reference to the bitmap of currently active operators.
     ///
     /// The bitmap tracks which operators are currently active in the N/N multisig configuration.
-    /// It is the membership recorded in the latest `historical_nn_scripts` entry and is used for
+    /// It is the membership recorded in the latest `covenant_history` entry and is used for
     /// assignment creation and deposit processing.
     pub fn current_multisig(&self) -> &OperatorBitmap {
-        self.current_nn_script().operators()
+        self.current_covenant().operators()
     }
 
     /// Atomically applies membership changes by adding new operators and removing existing ones,
     /// then recalculates the aggregated key.
     ///
-    /// After recalculating, the new N/N script is appended to `historical_nn_scripts` so the latest
+    /// After recalculating, the new N/N script is appended to `covenant_history` so the latest
     /// script remains accessible while older entries continue to support validation for previous
     /// operator configurations.
     ///
@@ -491,9 +489,9 @@ impl OperatorTable {
         remove_members: &[OperatorIdx],
     ) {
         // Start from the current active set and mutate a copy. The set is empty only while
-        // bootstrapping, before the first script is pushed.
+        // bootstrapping, before the first covenant is recorded.
         let initial_active = self
-            .historical_nn_scripts
+            .covenant_history
             .iter()
             .last()
             .map(|h| h.operators().clone())
@@ -505,7 +503,7 @@ impl OperatorTable {
 
         // Record a new configuration only if the resolved set actually changed.
         if active != initial_active {
-            self.record_nn_script(active);
+            self.record_covenant(active);
         }
     }
 
@@ -514,7 +512,7 @@ impl OperatorTable {
     /// # Panics
     ///
     /// Panics if `active` has no active operators.
-    fn record_nn_script(&mut self, active: OperatorBitmap) {
+    fn record_covenant(&mut self, active: OperatorBitmap) {
         let agg_key = self.calculate_aggregated_key(&active);
         self.agg_key = agg_key.into();
         // The recomputed aggregated key changes the N/N deposit lock script, so surface it.
@@ -526,8 +524,7 @@ impl OperatorTable {
         // A key-path-only P2TR script is a fixed 34 bytes, always within `MAX_SCRIPT_SIZE`.
         let script = BitcoinScriptBuf::try_from(build_nn_script(agg_key))
             .expect("p2tr script within size bound");
-        self.historical_nn_scripts
-            .push(HistoricalNnScript::new(script, active));
+        self.covenant_history.push(Covenant::new(script, active));
     }
 
     /// Adds new operators to the table and marks them as active.
@@ -600,7 +597,7 @@ impl OperatorTable {
     /// Computes the aggregated MuSig2 key for the given active operator set.
     ///
     /// This is a pure calculation: it does not mutate the table. The sole writer of `self.agg_key`
-    /// is `Self::record_nn_script`, which pairs the key with the configuration it records.
+    /// is `Self::record_covenant`, which pairs the key with the configuration it records.
     ///
     /// # Panics
     ///
@@ -782,35 +779,35 @@ mod tests {
     }
 
     #[test]
-    fn test_historical_nn_scripts_tracking() {
+    fn test_covenant_history_tracking() {
         let operators = create_test_operator_pubkeys(3);
         let mut table = OperatorTable::from_operator_list(&operators);
 
-        let historical_scripts: Vec<_> = table.historical_nn_scripts().collect();
-        assert_eq!(historical_scripts.len(), 1);
-        let initial_script = table.current_nn_script().script().clone();
-        assert_eq!(historical_scripts[0].script(), &initial_script);
+        let history: Vec<_> = table.covenant_history().iter().collect();
+        assert_eq!(history.len(), 1);
+        let initial_script = table.current_covenant().script().clone();
+        assert_eq!(history[0].script(), &initial_script);
 
         table.apply_membership_changes(&[], &[0]);
 
-        let second_script = table.current_nn_script().script().clone();
+        let second_script = table.current_covenant().script().clone();
         assert_ne!(second_script, initial_script);
 
-        let historical_scripts: Vec<_> = table.historical_nn_scripts().collect();
-        assert_eq!(historical_scripts.len(), 2);
-        assert_eq!(historical_scripts[0].script(), &initial_script);
-        assert_eq!(historical_scripts[1].script(), &second_script);
+        let history: Vec<_> = table.covenant_history().iter().collect();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].script(), &initial_script);
+        assert_eq!(history[1].script(), &second_script);
 
         table.apply_membership_changes(&[], &[1]);
 
-        let third_script = table.current_nn_script().script().clone();
+        let third_script = table.current_covenant().script().clone();
         assert_ne!(third_script, second_script);
 
-        let historical_scripts: Vec<_> = table.historical_nn_scripts().collect();
-        assert_eq!(historical_scripts.len(), 3);
-        assert_eq!(historical_scripts[0].script(), &initial_script);
-        assert_eq!(historical_scripts[1].script(), &second_script);
-        assert_eq!(historical_scripts[2].script(), &third_script);
+        let history: Vec<_> = table.covenant_history().iter().collect();
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0].script(), &initial_script);
+        assert_eq!(history[1].script(), &second_script);
+        assert_eq!(history[2].script(), &third_script);
 
         assert_ne!(initial_script, second_script);
         assert_ne!(second_script, third_script);
@@ -821,41 +818,41 @@ mod tests {
     fn test_no_op_membership_change_does_not_grow_history() {
         let operators = create_test_operator_pubkeys(3);
         let mut table = OperatorTable::from_operator_list(&operators);
-        assert_eq!(table.historical_nn_scripts().count(), 1);
+        assert_eq!(table.covenant_history().iter().count(), 1);
 
         // Removing an operator that isn't registered resolves to the same active set.
         table.apply_membership_changes(&[], &[99]);
-        assert_eq!(table.historical_nn_scripts().count(), 1);
+        assert_eq!(table.covenant_history().iter().count(), 1);
 
         // Re-adding an operator that is already active is deduplicated away.
         table.apply_membership_changes(&[operators[0]], &[]);
-        assert_eq!(table.historical_nn_scripts().count(), 1);
+        assert_eq!(table.covenant_history().iter().count(), 1);
 
         // Removing an operator that is already inactive is also a no-op.
         table.apply_membership_changes(&[], &[0]);
-        assert_eq!(table.historical_nn_scripts().count(), 2);
+        assert_eq!(table.covenant_history().iter().count(), 2);
         table.apply_membership_changes(&[], &[0]);
-        assert_eq!(table.historical_nn_scripts().count(), 2);
+        assert_eq!(table.covenant_history().iter().count(), 2);
     }
 
     #[test]
-    fn test_historical_scripts_on_additions() {
+    fn test_covenant_history_on_additions() {
         let operators = create_test_operator_pubkeys(3);
         let mut table = OperatorTable::from_operator_list(&operators);
 
-        let historical_scripts: Vec<_> = table.historical_nn_scripts().collect();
-        assert_eq!(historical_scripts.len(), 1);
-        let initial_script = table.current_nn_script().script().clone();
+        let history: Vec<_> = table.covenant_history().iter().collect();
+        assert_eq!(history.len(), 1);
+        let initial_script = table.current_covenant().script().clone();
 
         let new_operators = create_test_operator_pubkeys(2);
         table.apply_membership_changes(&new_operators, &[]);
 
-        let new_script = table.current_nn_script().script().clone();
+        let new_script = table.current_covenant().script().clone();
         assert_ne!(new_script, initial_script);
 
-        let historical_scripts: Vec<_> = table.historical_nn_scripts().collect();
-        assert_eq!(historical_scripts.len(), 2);
-        assert_eq!(historical_scripts[0].script(), &initial_script);
-        assert_eq!(historical_scripts[1].script(), &new_script);
+        let history: Vec<_> = table.covenant_history().iter().collect();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].script(), &initial_script);
+        assert_eq!(history[1].script(), &new_script);
     }
 }

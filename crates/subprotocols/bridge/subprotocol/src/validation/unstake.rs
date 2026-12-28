@@ -32,7 +32,8 @@ pub(crate) fn validate_unstake_info(
     let nn_keypath_script = build_nn_script(*info.witness_pushed_pubkey());
     let config = state
         .operators()
-        .historical_nn_scripts()
+        .covenant_history()
+        .iter()
         .find(|config| config.script() == &nn_keypath_script)
         .ok_or(UnstakeValidationError::UnknownNnKey)?;
 

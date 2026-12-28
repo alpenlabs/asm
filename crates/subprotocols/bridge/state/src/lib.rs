@@ -26,6 +26,6 @@ pub use assignment::AssignmentEntry;
 pub use bridge::BridgeStateV1;
 pub use deposit::DepositEntry;
 pub use errors::*;
-pub use operator::NnScriptIdx;
+pub use operator::CovenantIdx;
 // Defined in `strata-asm-bridge-types`; re-exported so downstream users keep finding it here.
 pub use strata_asm_bridge_types::{OperatorClaimUnlockV0, OperatorClaimUnlockV1};
