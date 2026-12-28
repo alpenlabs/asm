@@ -11,7 +11,8 @@
 //! closed, and all of it is enforced here:
 //!
 //! - No repeated transactions that leave the merkle root unchanged, since the root would then not
-//!   identify one transaction list (CVE-2012-2459). See [`calculate_unambiguous_root`].
+//!   identify one transaction list (CVE-2012-2459). [`merkle_root`] rejects them. Other repeats
+//!   leave the root unambiguous, so the header still binds the body.
 //! - No witness data unless the coinbase commits to it, since the txid merkle root does not cover
 //!   witness data (BIP141). See [`L1BodyError::UncommittedWitnessData`].
 //! - No fake coinbase proven through a real 64-byte transaction, which hashes like an inner merkle
@@ -149,66 +150,41 @@ pub fn check_block_integrity(
     }
 }
 
-/// Computes a merkle root over `hashes`, rejecting lists whose root another list could share.
-///
-/// Bitcoin's merkle tree duplicates the last node of any odd-sized level, so a transaction list
-/// that repeats its trailing entries produces the same root as the list without them
-/// (CVE-2012-2459). A merkle root therefore does not identify one transaction list, and a header
-/// does not bind a body, until such lists are excluded.
-///
-/// Like Bitcoin Core, this rejects a tree with two equal sibling nodes at any level. See
-/// [`merkle_root`] for why that is enough. An honest block never has them, because equal nodes
-/// mean repeated transactions beneath them.
-///
-/// Other repeats are not rejected. They leave the root unambiguous, so the header still binds the
-/// body, and a block that has one is invalid under Bitcoin's own rules.
-///
-/// Callers pass different leaves: txids on the legacy path, wtxids on the segwit path. Either
-/// identifies a repeated transaction. A pair sharing a txid but not a wtxid is invisible to the
-/// wtxid leaves; the differing wtxid moves the witness root, so the commitment check rejects it
-/// instead.
-///
-/// # Returns
-///
-/// The merkle root over `hashes`, in the order given.
-///
-/// # Errors
-///
-/// Returns [`L1BodyError::DuplicateTransaction`] if two sibling nodes are equal, or
-/// [`L1BodyError::EmptyBlock`] if `hashes` is empty.
-fn calculate_unambiguous_root(hashes: impl Iterator<Item = Buf32>) -> Result<Buf32, L1BodyError> {
-    merkle_root(hashes.collect()).map_err(|err| match err {
-        MerkleRootError::NoLeaves => L1BodyError::EmptyBlock,
-        MerkleRootError::EqualSiblings => L1BodyError::DuplicateTransaction,
-    })
-}
-
 /// Computes the transaction merkle root.
 ///
-/// Equivalent to [`compute_merkle_root`](Block::compute_merkle_root), except that a list
-/// whose root is ambiguous is rejected. See [`calculate_unambiguous_root`].
-pub(crate) fn compute_merkle_root(block: &Block) -> Result<TxMerkleNode, L1BodyError> {
-    let hashes = block
+/// Equivalent to [`compute_merkle_root`](Block::compute_merkle_root), except for the lists that
+/// [`merkle_root`] rejects.
+pub(crate) fn compute_merkle_root(block: &Block) -> Result<TxMerkleNode, MerkleRootError> {
+    let txids = block
         .txdata
         .iter()
-        .map(|tx| Buf32::from(compute_txid(tx).to_byte_array()));
-    calculate_unambiguous_root(hashes).map(|root| TxMerkleNode::from_byte_array(root.0))
+        .map(|tx| Buf32::from(compute_txid(tx).to_byte_array()))
+        .collect();
+    merkle_root(txids).map(|root| TxMerkleNode::from_byte_array(root.0))
 }
 
 /// Computes the witness root of a block from the wtxids of its transactions, in block order.
 ///
-/// Equivalent to [`witness_root`](Block::witness_root), except that a list whose root is
-/// ambiguous is rejected. See [`calculate_unambiguous_root`].
-pub(crate) fn compute_witness_root(wtxids: &[Wtxid]) -> Result<WitnessMerkleNode, L1BodyError> {
-    let hashes = wtxids.iter().enumerate().map(|(i, wtxid)| {
-        if i == 0 {
-            // Replace the first hash with zeroes.
-            Buf32::zero()
-        } else {
-            Buf32::from(wtxid.to_byte_array())
-        }
-    });
-    calculate_unambiguous_root(hashes).map(|root| WitnessMerkleNode::from_byte_array(root.0))
+/// Equivalent to [`witness_root`](Block::witness_root), except for the lists that [`merkle_root`]
+/// rejects.
+///
+/// Two transactions that share a txid but not a wtxid are different leaves here, so they are not
+/// rejected as repeats. The differing wtxid moves the witness root, so the commitment check rejects
+/// them instead.
+pub(crate) fn compute_witness_root(wtxids: &[Wtxid]) -> Result<WitnessMerkleNode, MerkleRootError> {
+    let leaves = wtxids
+        .iter()
+        .enumerate()
+        .map(|(i, wtxid)| {
+            if i == 0 {
+                // Replace the first hash with zeroes.
+                Buf32::zero()
+            } else {
+                Buf32::from(wtxid.to_byte_array())
+            }
+        })
+        .collect();
+    merkle_root(leaves).map(|root| WitnessMerkleNode::from_byte_array(root.0))
 }
 
 /// Scans the given coinbase transaction for a witness commitment and returns it if found.
@@ -444,7 +420,11 @@ mod tests {
 
             // Which leaves the duplicate check as the only thing that can reject it.
             let err = check_block_integrity(&mutated.into(), None).unwrap_err();
-            prop_assert!(matches!(err, L1BodyError::DuplicateTransaction), "{}", err);
+            prop_assert!(
+                matches!(err, L1BodyError::MerkleRoot(MerkleRootError::EqualSiblings)),
+                "{}",
+                err
+            );
         }
 
         /// BIP141 lets a coinbase omit the witness commitment only if the block has no witness
@@ -498,7 +478,10 @@ mod tests {
         );
 
         let err = check_block_integrity(&mutated.into(), Some(&proof)).unwrap_err();
-        assert!(matches!(err, L1BodyError::DuplicateTransaction), "{err}");
+        assert!(
+            matches!(err, L1BodyError::MerkleRoot(MerkleRootError::EqualSiblings)),
+            "{err}"
+        );
     }
 
     /// A coinbase proof for any leaf but 0 is rejected, even when it verifies against the header.
