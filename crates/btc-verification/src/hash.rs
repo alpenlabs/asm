@@ -51,10 +51,17 @@ impl Write for Sha256dWriter {
 }
 
 /// Returns `SHA256(SHA256(buf))`.
+///
+/// The guest runs this for every Merkle node, so the code around the hash adds up. Inlining it,
+/// and keeping one local hasher instead of going through [`Sha256dWriter`], saves over a million
+/// cycles on a full block. Check the `prover-perf` report before changing either.
+#[inline(always)]
 pub(crate) fn sha256d(buf: &[u8]) -> Buf32 {
-    let mut writer = Sha256dWriter::new();
-    writer.0.update(buf);
-    writer.finalize_double()
+    let mut hasher = Sha256::new();
+    hasher.update(buf);
+    let first = hasher.finalize_reset();
+    hasher.update(first);
+    Buf32::from(<[u8; 32]>::from(hasher.finalize()))
 }
 
 /// Computes the [`BlockHash`] of `header`.

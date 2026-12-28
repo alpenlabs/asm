@@ -12,6 +12,9 @@ use strata_identifiers::Buf32;
 use crate::hash::sha256d;
 
 /// Hashes two 32-byte nodes together (SHA-256d of their concatenation).
+///
+/// Inlined to save guest cycles, for the reason given on [`sha256d`].
+#[inline(always)]
 fn hash_pair(h1: &Buf32, h2: &Buf32) -> Buf32 {
     let mut buf = [0u8; 64];
     buf[..32].copy_from_slice(h1.as_ref());
