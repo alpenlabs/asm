@@ -93,7 +93,7 @@ pub fn compute_wtxid(tx: &Transaction) -> Wtxid {
 }
 
 /// Hashes two 32-byte nodes together (SHA-256d of their concatenation).
-fn hash_pair(h1: &Buf32, h2: &Buf32) -> Buf32 {
+pub(crate) fn hash_pair(h1: &Buf32, h2: &Buf32) -> Buf32 {
     let mut buf = [0u8; 64];
     buf[..32].copy_from_slice(h1.as_ref());
     buf[32..].copy_from_slice(h2.as_ref());

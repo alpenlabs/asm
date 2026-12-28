@@ -7,10 +7,9 @@ use bitcoin::Transaction;
 use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_btc_types::TxidExt;
-use strata_crypto::hash::sha256d;
 use strata_identifiers::Buf32;
 
-use crate::compute_txid;
+use crate::{compute_txid, utils_btc::hash_pair};
 
 /// A Merkle inclusion proof for a Bitcoin transaction, consisting of the transaction's position
 /// in the block and the sibling hashes at each tree level needed to reconstruct the Merkle root.
@@ -90,10 +89,7 @@ impl TxidInclusionProof {
                     let [a, b] = pair else {
                         panic!("chunk should be a pair");
                     };
-                    let mut arr = [0u8; 64];
-                    arr[..32].copy_from_slice(a.as_bytes());
-                    arr[32..].copy_from_slice(b.as_bytes());
-                    sha256d(&arr)
+                    hash_pair(a, b)
                 })
                 .collect::<Vec<_>>();
             curr_index >>= 1;
@@ -110,15 +106,11 @@ impl TxidInclusionProof {
 
         let mut pos = self.position();
         for sibling in self.siblings() {
-            let mut buf = [0u8; 64];
-            if pos & 1 == 0 {
-                buf[..32].copy_from_slice(cur_hash.as_bytes());
-                buf[32..].copy_from_slice(sibling.as_bytes());
+            cur_hash = if pos & 1 == 0 {
+                hash_pair(&cur_hash, sibling)
             } else {
-                buf[..32].copy_from_slice(sibling.as_bytes());
-                buf[32..].copy_from_slice(cur_hash.as_bytes());
-            }
-            cur_hash = sha256d(&buf);
+                hash_pair(sibling, &cur_hash)
+            };
             pos >>= 1;
         }
         cur_hash
