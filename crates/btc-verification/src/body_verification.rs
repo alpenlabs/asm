@@ -10,8 +10,8 @@
 //! commitment to one body, plus the rules that make transaction identity well defined. That set is
 //! closed, and all of it is enforced here:
 //!
-//! - No duplicate transactions, without which a merkle root does not identify one transaction list
-//!   (CVE-2012-2459). See [`calculate_root_no_dups`].
+//! - No repeated transactions that leave the merkle root unchanged, since the root would then not
+//!   identify one transaction list (CVE-2012-2459). See [`calculate_unambiguous_root`].
 //! - No witness data unless the coinbase commits to it, since the txid merkle root does not cover
 //!   witness data (BIP141). See [`L1BodyError::UncommittedWitnessData`].
 //! - No fake coinbase proven through a real 64-byte transaction, which hashes like an inner merkle
@@ -32,7 +32,7 @@ use strata_identifiers::Buf32;
 
 use crate::{
     BlockWithWtxids, compute_txid, errors::L1BodyError, hash::Sha256dWriter,
-    inclusion_proof::TxidInclusionProof, merkle::merkle_root,
+    inclusion_proof::TxidInclusionProof, merkle::merkle_root_distinct_siblings,
 };
 
 /// Checks the integrity of a block using the provided coinbase inclusion proof.
@@ -146,20 +146,19 @@ pub fn check_block_integrity(
     }
 }
 
-/// Computes a merkle root over `hashes`, rejecting duplicate leaves.
+/// Computes a merkle root over `hashes`, rejecting lists whose root another list could share.
 ///
 /// Bitcoin's merkle tree duplicates the last node of any odd-sized level, so a transaction list
 /// that repeats its trailing entries produces the same root as the list without them
 /// (CVE-2012-2459). A merkle root therefore does not identify one transaction list, and a header
-/// does not bind a body, until duplicates are excluded.
+/// does not bind a body, until such lists are excluded.
 ///
-/// Duplicates are detected at the leaves. Two equal nodes higher up mean two equal subtrees, hence
-/// duplicate leaves beneath them, so a leaf scan covers every level. Bitcoin Core instead flags
-/// equal sibling pairs as it walks the tree. Checking here rather than in [`merkle_root`] keeps
-/// that function a faithful port of its rust-bitcoin counterpart, which has no such check.
+/// Like Bitcoin Core, this rejects a tree with two equal sibling nodes at any level. See
+/// [`merkle_root_distinct_siblings`] for why that is enough. An honest block never has them,
+/// because equal nodes mean repeated transactions beneath them.
 ///
-/// The leaves are sorted before the scan. A repeated subtree of width `w` places its copies `w`
-/// apart, so neighbours in block order reveal only the `w == 1` case.
+/// Other repeats are not rejected. They leave the root unambiguous, so the header still binds the
+/// body, and a block that has one is invalid under Bitcoin's own rules.
 ///
 /// Callers pass different leaves: txids on the legacy path, wtxids on the segwit path. Either
 /// identifies a repeated transaction. A pair sharing a txid but not a wtxid is invisible to the
@@ -172,41 +171,32 @@ pub fn check_block_integrity(
 ///
 /// # Errors
 ///
-/// Returns [`L1BodyError::DuplicateTransaction`] if any leaf repeats, or
+/// Returns [`L1BodyError::DuplicateTransaction`] if two sibling nodes are equal, or
 /// [`L1BodyError::EmptyBlock`] if `hashes` is empty.
-fn calculate_root_no_dups<I>(hashes: I) -> Result<Buf32, L1BodyError>
-where
-    I: ExactSizeIterator<Item = Buf32>,
-{
-    let mut leaves: Vec<Buf32> = hashes.collect();
-
-    // Take the root before sorting; the merkle root depends on the block's own ordering.
-    let root = merkle_root(leaves.iter().copied()).ok_or(L1BodyError::EmptyBlock)?;
-
-    leaves.sort_unstable();
-    if leaves.windows(2).any(|w| w[0] == w[1]) {
-        return Err(L1BodyError::DuplicateTransaction);
+fn calculate_unambiguous_root(hashes: impl Iterator<Item = Buf32>) -> Result<Buf32, L1BodyError> {
+    let leaves: Vec<Buf32> = hashes.collect();
+    if leaves.is_empty() {
+        return Err(L1BodyError::EmptyBlock);
     }
-
-    Ok(root)
+    merkle_root_distinct_siblings(leaves).ok_or(L1BodyError::DuplicateTransaction)
 }
 
 /// Computes the transaction merkle root.
 ///
-/// Equivalent to [`compute_merkle_root`](Block::compute_merkle_root), except that duplicate
-/// transactions are rejected. See [`calculate_root_no_dups`].
+/// Equivalent to [`compute_merkle_root`](Block::compute_merkle_root), except that a list
+/// whose root is ambiguous is rejected. See [`calculate_unambiguous_root`].
 pub(crate) fn compute_merkle_root(block: &Block) -> Result<TxMerkleNode, L1BodyError> {
     let hashes = block
         .txdata
         .iter()
         .map(|tx| Buf32::from(compute_txid(tx).to_byte_array()));
-    calculate_root_no_dups(hashes).map(|root| TxMerkleNode::from_byte_array(root.0))
+    calculate_unambiguous_root(hashes).map(|root| TxMerkleNode::from_byte_array(root.0))
 }
 
 /// Computes the witness root of a block from the wtxids of its transactions, in block order.
 ///
-/// Equivalent to [`witness_root`](Block::witness_root), except that duplicate transactions are
-/// rejected. See [`calculate_root_no_dups`].
+/// Equivalent to [`witness_root`](Block::witness_root), except that a list whose root is
+/// ambiguous is rejected. See [`calculate_unambiguous_root`].
 pub(crate) fn compute_witness_root(wtxids: &[Wtxid]) -> Result<WitnessMerkleNode, L1BodyError> {
     let hashes = wtxids.iter().enumerate().map(|(i, wtxid)| {
         if i == 0 {
@@ -216,7 +206,7 @@ pub(crate) fn compute_witness_root(wtxids: &[Wtxid]) -> Result<WitnessMerkleNode
             Buf32::from(wtxid.to_byte_array())
         }
     });
-    calculate_root_no_dups(hashes).map(|root| WitnessMerkleNode::from_byte_array(root.0))
+    calculate_unambiguous_root(hashes).map(|root| WitnessMerkleNode::from_byte_array(root.0))
 }
 
 /// Scans the given coinbase transaction for a witness commitment and returns it if found.
@@ -255,7 +245,10 @@ mod tests {
     use strata_test_utils_btc::BtcMainnetSegment;
 
     use super::*;
-    use crate::test_utils::{arb_bytes, arb_distinct_txs};
+    use crate::{
+        merkle::merkle_root,
+        test_utils::{arb_bytes, arb_distinct_txs},
+    };
 
     #[test]
     fn test_block_with_valid_witness() {

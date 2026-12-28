@@ -60,6 +60,32 @@ fn merkle_root_r(hashes: &mut [Buf32]) -> Buf32 {
     merkle_root_r(&mut hashes[..parent_count])
 }
 
+/// Computes the same root as [`merkle_root`], but returns `None` if any two sibling nodes are
+/// equal.
+///
+/// No two leaf lists accepted here share a root through repeated nodes (CVE-2012-2459). A list can
+/// only copy another list's root by spelling out the duplicate that Bitcoin adds to an odd-sized
+/// level. That puts two equal nodes side by side at some level, though not always at the leaves.
+/// Bitcoin Core's `ComputeMerkleRoot` detects the mutation the same way.
+///
+/// Also returns `None` if `leaves` is empty.
+pub(crate) fn merkle_root_distinct_siblings(mut leaves: Vec<Buf32>) -> Option<Buf32> {
+    while leaves.len() > 1 {
+        // An odd last node is paired with itself, which is normal. `as_chunks` leaves it out.
+        if leaves
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|pair| pair[0] == pair[1])
+        {
+            return None;
+        }
+        let parent_count = hash_level(&mut leaves);
+        leaves.truncate(parent_count);
+    }
+    leaves.first().copied()
+}
+
 /// Overwrites the front of `level` with its parent nodes and returns how many there are.
 fn hash_level(level: &mut [Buf32]) -> usize {
     let parent_count = level.len().div_ceil(2);
@@ -132,6 +158,8 @@ pub(crate) fn merkle_tree_depth(leaf_count: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use bitcoin::{TxMerkleNode, hashes::Hash, merkle_tree};
     use proptest::{collection::vec, prelude::*, sample::Index};
 
@@ -154,6 +182,10 @@ mod tests {
             let leaves = leaves(count);
             let expected = bitcoin_root(&leaves);
             assert_eq!(merkle_root(leaves.iter().copied()), Some(expected));
+            assert_eq!(
+                merkle_root_distinct_siblings(leaves.clone()),
+                Some(expected)
+            );
 
             for (idx, leaf) in leaves.iter().enumerate() {
                 let idx = idx as u32;
@@ -184,9 +216,49 @@ mod tests {
         }
     }
 
+    /// CVE-2012-2459: every root belongs to at most one accepted list. Checked over all lists of up
+    /// to 8 leaves drawn from 3 values.
+    #[test]
+    fn test_accepted_lists_have_distinct_roots() {
+        let values = leaves(3);
+        let mut lists: Vec<Vec<Buf32>> = vec![vec![]];
+        let mut accepted = HashMap::new();
+
+        for _ in 0..8 {
+            lists = lists
+                .iter()
+                .flat_map(|list| values.iter().map(|v| [list.as_slice(), &[*v]].concat()))
+                .collect();
+            for list in &lists {
+                if let Some(root) = merkle_root_distinct_siblings(list.clone()) {
+                    assert_eq!(root, bitcoin_root(list));
+                    if let Some(other) = accepted.insert(root, list.clone()) {
+                        panic!("{other:?} and {list:?} share a root");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_only_equal_siblings_are_rejected() {
+        let pick = |idxs: &[usize]| idxs.iter().map(|i| leaves(6)[*i]).collect::<Vec<_>>();
+
+        // Same root as [0, 1, 2]. The copies are siblings at the leaves.
+        assert_eq!(merkle_root_distinct_siblings(pick(&[0, 1, 2, 2])), None);
+        // Same root as the first six. The copies are siblings one level up.
+        assert_eq!(
+            merkle_root_distinct_siblings(pick(&[0, 1, 2, 3, 4, 5, 4, 5])),
+            None
+        );
+        // A repeat that is not a sibling gives a root no other accepted list has.
+        assert!(merkle_root_distinct_siblings(pick(&[0, 1, 0, 2])).is_some());
+    }
+
     #[test]
     fn test_empty_and_out_of_range() {
         assert_eq!(merkle_root([].into_iter()), None);
+        assert_eq!(merkle_root_distinct_siblings(vec![]), None);
         assert_eq!(merkle_path(vec![], 0), None);
         assert_eq!(merkle_path(leaves(3), 3), None);
         assert_eq!(merkle_path(leaves(3), u32::MAX), None);
