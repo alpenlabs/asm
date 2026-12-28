@@ -60,8 +60,8 @@ class ProverEnv(BasicEnv):
 
     def _asm_artifacts(self) -> list[AsmArtifact]:
         """Return the ASM programs the prover loads."""
-        asm_source, _ = _asm_v0_artifact()
-        return [AsmArtifact(spec_id=0, source=asm_source)]
+        source, predicate = _asm_v0_artifact()
+        return [AsmArtifact(predicate=predicate, source=source)]
 
     def _asm_predicate(self) -> str:
         _, asm_predicate = _asm_v0_artifact()

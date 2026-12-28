@@ -37,8 +37,8 @@ class BatchEnv(ProverEnv):
         return config
 
     def _asm_artifacts(self) -> list[AsmArtifact]:
-        source, _ = _asm_batch_artifact()
-        return [AsmArtifact(spec_id=ASM_BATCH_SPEC_ID, source=source)]
+        source, predicate = _asm_batch_artifact()
+        return [AsmArtifact(predicate=predicate, source=source)]
 
     def _execution_targets(self) -> list[ExecutionTargetConfig]:
         _, predicate = _asm_batch_artifact()

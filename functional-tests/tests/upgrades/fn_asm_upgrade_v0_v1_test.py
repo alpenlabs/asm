@@ -10,6 +10,7 @@ from envs.upgrade_env import (
 )
 from utils.admin_cli import submit_asm_stf_update
 from utils.utils import (
+    anchor_spec_id,
     wait_until_asm_proof_exists,
     wait_until_asm_reaches_height,
     wait_until_asm_ready,
@@ -18,17 +19,6 @@ from utils.utils import (
 )
 
 GENESIS_SPEC_ID = 0
-
-
-def anchor_spec_id(asm_rpc, block_hash: str) -> int:
-    """Read the producing spec ID from a block's SSZ-encoded anchor state.
-
-    `spec_id` is the container's first field, a fixed-size little-endian u16, so it
-    always occupies the first two bytes.
-    """
-    anchor = asm_rpc.strata_asm_getAnchorState(block_hash)
-    assert anchor is not None, f"no anchor state for {block_hash}"
-    return int.from_bytes(bytes(anchor[:2]), "little")
 
 
 @flexitest.register

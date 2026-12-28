@@ -54,9 +54,6 @@ pub enum WorkerError {
     /// A predicate cannot name two registry entries.
     #[error("duplicate execution predicate")]
     DuplicateExecutionPredicate,
-    /// Recovery requires one immutable predicate per spec ID.
-    #[error("duplicate execution spec: {0}")]
-    DuplicateExecutionSpec(SpecId),
     /// No predicate is registered for a persisted state's producing spec.
     #[error("unsupported execution spec: {0}")]
     UnsupportedExecutionSpec(SpecId),

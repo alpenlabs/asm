@@ -8,8 +8,8 @@ use super::StrataAsmSpecV2;
 /// Strata ASM specification, revision 3.
 ///
 /// Runs the same rules as [`StrataAsmSpecV2`]. It exists because its guest reads a batch of
-/// consecutive blocks per step instead of one, which gives it a new predicate. Each predicate
-/// needs its own spec ID, so the new guest needs a new spec even though the rules don't change.
+/// consecutive blocks per step instead of one. The runner picks the step format from the spec, so
+/// a guest that reads a new format needs a new spec even though the rules don't change.
 ///
 /// It reads the same [`SpecV2Params`](strata_asm_params::SpecV2Params) section as spec 2, so its
 /// guest bakes in that section, or its absence, the same way. When it takes over from spec 2, the

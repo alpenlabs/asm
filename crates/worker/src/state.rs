@@ -14,11 +14,12 @@ use tracing::field::Empty;
 use crate::{
     AnchorMismatch, ExecutionRegistry, L1DataProvider, ManifestMmrStore, Subscribers,
     WorkerContext, WorkerError, WorkerResult, aux_resolver::AuxDataResolver, constants,
+    registry::recover_upgrade,
 };
 
 /// Service state for the ASM worker.
 ///
-/// Resolves the parent's execution predicate before preprocessing and execution.
+/// Resolves the spec the parent authorizes before preprocessing and execution.
 #[derive(Debug)]
 pub struct AsmWorkerServiceState<W> {
     /// Context for the state to interact with outer world.
@@ -26,8 +27,10 @@ pub struct AsmWorkerServiceState<W> {
 
     registry: ExecutionRegistry,
     genesis_block: L1BlockCommitment,
-    genesis_predicate: PredicateKey,
-    next_predicate: PredicateKey,
+
+    /// Predicate that the current anchor's block switched to, or `None` if it enacted no
+    /// upgrade and the anchor's spec continues.
+    upgrade: Option<PredicateKey>,
 
     /// Current ASM anchor state.
     pub anchor: AnchorState,
@@ -129,19 +132,12 @@ where
         };
         let blkid = anchor.last_processed_block();
 
-        let next_predicate = recover_from_context(
-            &context,
-            &registry,
-            genesis_block,
-            &genesis_predicate,
-            &anchor,
-        )?;
+        let upgrade = recover_from_context(&context, genesis_block, &anchor)?;
         Ok(Self {
             context,
             registry,
             genesis_block,
-            genesis_predicate,
-            next_predicate,
+            upgrade,
             anchor,
             blkid,
             genesis_height,
@@ -159,7 +155,9 @@ where
     /// A caller is responsible for ensuring the current anchor is a parent of a passed block.
     pub fn transition(&self, block: &Block) -> WorkerResult<(AsmStfOutput, AuxData)> {
         let cur_state = &self.anchor;
-        let target = self.registry.resolve(&self.next_predicate)?;
+        let target = self
+            .registry
+            .resolve_next(cur_state.spec_id, self.upgrade.as_ref())?;
 
         // Pre process transition next block against current anchor state.
         let pre_process = {
@@ -207,22 +205,15 @@ where
             .map_err(WorkerError::AsmError)
     }
 
-    /// Restores the predicate for the next block to be executed from the selected
-    /// anchor and its own committed manifest.
+    /// Moves to the selected anchor and restores the upgrade its block enacted, if any, from
+    /// that block's own committed manifest.
     pub(crate) fn restore_anchor(
         &mut self,
         anchor: AnchorState,
         block: L1BlockCommitment,
     ) -> WorkerResult<()> {
         if block != self.blkid {
-            let predicate = recover_from_context(
-                &self.context,
-                &self.registry,
-                self.genesis_block,
-                &self.genesis_predicate,
-                &anchor,
-            )?;
-            self.next_predicate = predicate;
+            self.upgrade = recover_from_context(&self.context, self.genesis_block, &anchor)?;
         }
         self.update_anchor_state(anchor, block);
         Ok(())
@@ -230,9 +221,7 @@ where
 
     /// Advances execution authority only after all block writes have succeeded.
     pub(crate) fn accept_output(&mut self, output: AsmStfOutput, block: L1BlockCommitment) {
-        if let Some(predicate) = extract_next_predicate_from_logs(output.manifest.logs()) {
-            self.next_predicate = predicate;
-        }
+        self.upgrade = extract_next_predicate_from_logs(output.manifest.logs());
         self.update_anchor_state(output.state, block);
     }
 
@@ -254,21 +243,19 @@ where
 
 fn recover_from_context<C: ManifestMmrStore>(
     context: &C,
-    registry: &ExecutionRegistry,
     genesis: L1BlockCommitment,
-    genesis_predicate: &PredicateKey,
     anchor: &AnchorState,
-) -> WorkerResult<PredicateKey> {
+) -> WorkerResult<Option<PredicateKey>> {
     let block = anchor.last_processed_block();
-    // Genesis has no STF manifest; its authority is validated during worker initialization.
+    // Genesis has no STF manifest and enacts no upgrade.
     if block == genesis {
-        return Ok(genesis_predicate.clone());
+        return Ok(None);
     }
     if block.height() <= genesis.height() {
         return Err(WorkerError::InvalidRecoveryAnchor(block));
     }
     let manifest = context.get_manifest(&block)?;
-    registry.recover_predicate(anchor, &manifest)
+    recover_upgrade(anchor, &manifest)
 }
 
 /// Validates that the configured anchor matches the actual L1 chain.
@@ -403,12 +390,9 @@ mod tests {
             },
             magic: (*b"test").into(),
         });
-        let initial = PredicateKey::always_accept();
-        let mut registry = ExecutionRegistry::default();
-        registry.register(initial.clone(), TestAsmSpec).unwrap();
         assert_eq!(
-            recover_from_context(&context, &registry, genesis, &initial, &anchor).unwrap(),
-            initial
+            recover_from_context(&context, genesis, &anchor).unwrap(),
+            None
         );
         let mut selected = anchor.clone();
         selected.chain_view.pow_state.last_verified_block = L1BlockCommitment::new(
@@ -417,7 +401,7 @@ mod tests {
         );
         let tip = selected.last_processed_block();
         assert!(matches!(
-            recover_from_context(&context, &registry, genesis, &initial, &selected),
+            recover_from_context(&context, genesis, &selected),
             Err(WorkerError::MissingManifest(block)) if block == tip
         ));
         context
@@ -433,8 +417,8 @@ mod tests {
             .unwrap();
         // No earlier manifests exist, so a backward scan would fail.
         assert_eq!(
-            recover_from_context(&context, &registry, genesis, &initial, &selected).unwrap(),
-            initial
+            recover_from_context(&context, genesis, &selected).unwrap(),
+            None
         );
         let update =
             AsmLogEntry::from_log(&AsmStfUpdate::new(PredicateKey::never_accept())).unwrap();
@@ -450,13 +434,13 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            recover_from_context(&context, &registry, genesis, &initial, &selected).unwrap(),
-            PredicateKey::never_accept()
+            recover_from_context(&context, genesis, &selected).unwrap(),
+            Some(PredicateKey::never_accept())
         );
         selected.chain_view.pow_state.last_verified_block =
             L1BlockCommitment::new(genesis.height(), *tip.blkid());
         assert!(matches!(
-            recover_from_context(&context, &registry, genesis, &initial, &selected),
+            recover_from_context(&context, genesis, &selected),
             Err(WorkerError::InvalidRecoveryAnchor(_))
         ));
     }

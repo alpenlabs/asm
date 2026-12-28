@@ -11,7 +11,8 @@ use crate::{ProverError, ProverResult};
 
 /// ASM hosts loaded at startup, looked up by the predicate a parent state authorizes.
 ///
-/// Each spec and each predicate appears at most once, matching native execution.
+/// Each predicate appears at most once. Several hosts may prove the same spec, matching native
+/// execution.
 #[derive(Debug)]
 pub struct AsmHostRegistry<H> {
     hosts: Vec<AsmProofHost<H>>,
@@ -23,17 +24,17 @@ impl<H> AsmHostRegistry<H> {
     /// # Errors
     ///
     /// - [`ProverError::NoAsmArtifacts`] if `hosts` is empty.
-    /// - [`ProverError::DuplicateArtifact`] if two hosts share a spec or a predicate.
+    /// - [`ProverError::DuplicateArtifact`] if two hosts share a predicate.
     pub fn new(hosts: Vec<AsmProofHost<H>>) -> ProverResult<Self> {
         if hosts.is_empty() {
             return Err(ProverError::NoAsmArtifacts);
         }
         for (index, host) in hosts.iter().enumerate() {
-            let descriptor = host.descriptor();
-            if hosts[..index].iter().any(|earlier| {
-                earlier.descriptor().spec_id() == descriptor.spec_id()
-                    || earlier.descriptor().predicate() == descriptor.predicate()
-            }) {
+            let predicate = host.descriptor().predicate();
+            if hosts[..index]
+                .iter()
+                .any(|earlier| earlier.descriptor().predicate() == predicate)
+            {
                 return Err(ProverError::DuplicateArtifact);
             }
         }
@@ -112,13 +113,21 @@ mod tests {
         ));
     }
 
+    /// Two builds of one spec's guest have different predicates, so both can be loaded.
     #[test]
-    fn duplicate_spec_is_rejected() {
-        let hosts = vec![host::<StrataAsmSpec>(1), host::<StrataAsmSpec>(2)];
-        assert!(matches!(
-            AsmHostRegistry::new(hosts),
-            Err(ProverError::DuplicateArtifact)
-        ));
+    fn two_hosts_can_prove_the_same_spec() {
+        let old_build = host::<StrataAsmSpec>(1);
+        let new_build = host::<StrataAsmSpec>(2);
+        let old_predicate = old_build.descriptor().predicate().clone();
+        let new_predicate = new_build.descriptor().predicate().clone();
+        assert_ne!(old_predicate, new_predicate);
+
+        let registry = AsmHostRegistry::new(vec![old_build, new_build]).unwrap();
+
+        let found_old = registry.get(&old_predicate).unwrap();
+        assert_eq!(found_old.descriptor().predicate(), &old_predicate);
+        let found_new = registry.get(&new_predicate).unwrap();
+        assert_eq!(found_new.descriptor().predicate(), &new_predicate);
     }
 
     #[test]

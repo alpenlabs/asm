@@ -42,11 +42,12 @@ pub(crate) async fn bootstrap(
             .map(|entry| (entry.predicate.clone(), entry.spec_id)),
         &params.runtime,
     )?;
-    let genesis_predicate = registry
-        .predicate(config.execution.genesis_spec_id)
-        .context("execution.genesis_spec_id is not listed in [[execution.targets]]")?
-        .clone();
-    let genesis_spec = CompiledSpec::resolve(config.execution.genesis_spec_id)?;
+    let genesis_predicate = config.execution.genesis_predicate;
+    let genesis_spec_id = registry
+        .resolve(&genesis_predicate)
+        .context("execution.genesis_predicate is not listed in [[execution.targets]]")?
+        .spec_id();
+    let genesis_spec = CompiledSpec::resolve(genesis_spec_id)?;
     let genesis_state = genesis_spec.construct_genesis_state(&params)?;
 
     // 1. Create storage. The ASM and Moho stores live in two separate sled DBs; the proof DB is
@@ -73,15 +74,30 @@ pub(crate) async fn bootstrap(
     let runtime_handle = Handle::current();
     let orch_prep = if let Some(orch_config) = config.orchestrator {
         let proof_db = create_proof_storage(&orch_config.proof_db_path)?;
-        // The execution registry is the single record of which predicate each spec runs under.
+        // The execution registry is the single record of which spec each predicate runs.
         let mut asm_hosts = Vec::with_capacity(orch_config.asm_artifacts.len());
-        for artifact in &orch_config.asm_artifacts {
-            let predicate = registry.predicate(artifact.spec_id).context(
-                "orchestrator.asm_artifacts spec_id is not listed in [[execution.targets]]",
-            )?;
-            let spec = CompiledSpec::resolve(artifact.spec_id)?;
-            asm_hosts
-                .push(load_asm_host(spec, &artifact.source, predicate, &params.runtime).await?);
+        for (index, artifact) in orch_config.asm_artifacts.iter().enumerate() {
+            let predicate = &artifact.predicate;
+            let spec_id = registry
+                .resolve(predicate)
+                .with_context(|| {
+                    format!(
+                        "orchestrator.asm_artifacts[{index}] predicate is not listed in \
+                         [[execution.targets]]"
+                    )
+                })?
+                .spec_id();
+            let spec = CompiledSpec::resolve(spec_id)?;
+            // Several artifacts can share a spec, so the spec ID in the error doesn't identify one.
+            let host = load_asm_host(spec, &artifact.source, predicate, &params.runtime)
+                .await
+                .with_context(|| {
+                    format!(
+                        "failed to load orchestrator.asm_artifacts[{index}] from {:?}",
+                        artifact.source
+                    )
+                })?;
+            asm_hosts.push(host);
         }
         let backend = ProofBackend::new(&orch_config.moho, asm_hosts).await?;
         Some((orch_config, proof_db, backend))
@@ -252,7 +268,7 @@ async fn connect_bitcoin(config: &BitcoinConfig) -> Result<Client> {
 }
 
 /// Loads the proof host from `source` under its compiled spec, checked against the
-/// predicate the execution registry lists for that spec.
+/// predicate its artifact entry names.
 ///
 /// Kept beside the runner rather than in `strata_asm_spec::host`, so native callers of that
 /// catalog take no prover dependency.

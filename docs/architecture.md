@@ -103,17 +103,19 @@ An `AsmSpec` ([`crates/common/src/spec.rs`](../crates/common/src/spec.rs)) lists
 subprotocols and the order they run in. The concrete specs live in
 [`crates/spec/src/specs`](../crates/spec/src/specs).
 
-Each spec is bound to its own predicate. The worker tracks the predicate for the next block.
-An `AsmStfUpdate` log, emitted by the admin subprotocol, changes it. The `ExecutionRegistry`
-([`crates/worker/src/registry.rs`](../crates/worker/src/registry.rs)) maps a predicate to the
-compiled spec that runs the block.
+A spec names a set of rules, and a predicate names one guest build that proves them. Several
+predicates can run the same spec. An `AsmStfUpdate` log, emitted by the admin subprotocol, changes
+the predicate for the next block. The `ExecutionRegistry`
+([`crates/worker/src/registry.rs`](../crates/worker/src/registry.rs)) maps that predicate to the
+compiled spec that runs the block. If a block emits no such log, the next block runs under the same
+spec.
 
 The parent's Moho state authorizes the predicate for the next block. The runner's config only
 lists the predicates it supports. As a result:
 
 - The block that enacts an upgrade still runs under its parent's predicate, so the old spec
   executes it. Its manifest carries the `AsmStfUpdate` log, and the next block runs under the
-  new predicate.
+  new predicate. The spec stays the same if both predicates run it.
 - An unknown predicate stops native execution with `UnsupportedExecutionPredicate` before the
   block is processed. A known predicate with no loaded proof artifact stops proving, but keeps
   the queued work.

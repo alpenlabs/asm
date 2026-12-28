@@ -37,8 +37,8 @@ pub enum ProverError {
     #[error("no ASM artifacts configured")]
     NoAsmArtifacts,
 
-    /// A configured artifact repeats an existing spec or predicate.
-    #[error("duplicate ASM artifact spec or predicate")]
+    /// A configured artifact repeats an existing predicate.
+    #[error("duplicate ASM artifact predicate")]
     DuplicateArtifact,
 
     /// The parent requires a program absent from this node's artifact registry.
