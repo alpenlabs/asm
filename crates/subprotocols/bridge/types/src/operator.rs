@@ -80,6 +80,10 @@ pub enum OperatorBitmapError {
         max_valid_index: OperatorIdx,
     },
 
+    /// A deserialized active index does not fit in the stated bitmap length.
+    #[error("active operator index {index} does not fit in a bitmap of length {len}")]
+    ActiveIndexOutOfRange { index: OperatorIdx, len: u32 },
+
     /// Notary operators and previous assignees bitmaps have mismatched lengths.
     #[error(
         "Notary operators length ({notary_len}) does not match previous assignees length ({previous_len})"
@@ -112,11 +116,56 @@ pub enum OperatorBitmapError {
 /// - **Operator Table**: Track which operators are in the current N/N multisig
 /// - **Deposit Entries**: Store historical notary operators for each deposit
 /// - **Assignment Creation**: Efficiently select operators for new tasks
+///
+/// # Serde
+///
+/// Serializes as the bitmap length and the active operator indices, for example
+/// `{"len": 5, "active": [0, 2]}`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(into = "OperatorBitmapSerde", try_from = "OperatorBitmapSerde")]
 pub struct OperatorBitmap {
     /// Bitmap where bit `i` is set if operator index `i` is active.
     /// Uses `BitVec<u8>` for dynamic sizing and memory efficiency.
     bits: BitVec<u8>,
+}
+
+/// Serde form of [`OperatorBitmap`], which keeps the `bitvec` memory layout out of the RPC.
+///
+/// `len` is needed because the indices alone don't show trailing inactive operators, and
+/// [`filter_eligible_operators`] compares bitmap lengths.
+#[derive(Serialize, Deserialize)]
+struct OperatorBitmapSerde {
+    len: u32,
+    active: Vec<OperatorIdx>,
+}
+
+impl From<OperatorBitmap> for OperatorBitmapSerde {
+    fn from(value: OperatorBitmap) -> Self {
+        Self {
+            len: value.len() as u32,
+            active: value.active_indices().collect(),
+        }
+    }
+}
+
+impl TryFrom<OperatorBitmapSerde> for OperatorBitmap {
+    type Error = OperatorBitmapError;
+
+    fn try_from(value: OperatorBitmapSerde) -> Result<Self, Self::Error> {
+        // `try_set` would accept `index == len` and grow the bitmap past the stated length.
+        if let Some(&index) = value.active.iter().find(|&&index| index >= value.len) {
+            return Err(OperatorBitmapError::ActiveIndexOutOfRange {
+                index,
+                len: value.len,
+            });
+        }
+
+        let mut bitmap = Self::new_with_size(value.len as usize, false);
+        for index in value.active {
+            bitmap.try_set(index, true)?;
+        }
+        Ok(bitmap)
+    }
 }
 
 #[derive(Debug, Encode, Decode)]
@@ -357,6 +406,7 @@ pub fn filter_eligible_operators(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{from_value, json, to_value};
     use ssz::{Decode, Encode};
     use strata_test_utils_arb::ArbitraryGenerator;
 
@@ -471,6 +521,36 @@ mod tests {
         let serialized_bytes = bitmap.as_ssz_bytes();
         let deserialized_bitmap = OperatorBitmap::from_ssz_bytes(&serialized_bytes).unwrap();
         assert_eq!(bitmap, deserialized_bitmap);
+    }
+
+    #[test]
+    fn test_operator_bitmap_json() {
+        let cases = [
+            (vec![], json!({"len": 0, "active": []})),
+            (vec![false; 5], json!({"len": 5, "active": []})),
+            (
+                vec![true, false, true, false, false],
+                json!({"len": 5, "active": [0, 2]}),
+            ),
+        ];
+
+        for (bits, expected) in cases {
+            let bitmap = bitmap_from_bools(&bits);
+            assert_eq!(to_value(&bitmap).unwrap(), expected);
+
+            let decoded: OperatorBitmap = from_value(expected).unwrap();
+            assert_eq!(decoded, bitmap);
+            assert_eq!(decoded.as_ssz_bytes(), bitmap.as_ssz_bytes());
+        }
+    }
+
+    #[test]
+    fn test_operator_bitmap_json_rejects_index_past_len() {
+        let err = from_value::<OperatorBitmap>(json!({"len": 2, "active": [0, 2]})).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "active operator index 2 does not fit in a bitmap of length 2"
+        );
     }
 
     /// Helper to create an OperatorBitmap from a slice of bools.
