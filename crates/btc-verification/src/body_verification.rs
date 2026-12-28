@@ -31,8 +31,11 @@ use bitcoin::{
 use strata_identifiers::Buf32;
 
 use crate::{
-    BlockWithWtxids, compute_txid, errors::L1BodyError, hash::Sha256dWriter,
-    inclusion_proof::TxidInclusionProof, merkle::merkle_root_distinct_siblings,
+    BlockWithWtxids, compute_txid,
+    errors::{L1BodyError, MerkleRootError},
+    hash::Sha256dWriter,
+    inclusion_proof::TxidInclusionProof,
+    merkle::merkle_root,
 };
 
 /// Checks the integrity of a block using the provided coinbase inclusion proof.
@@ -154,8 +157,8 @@ pub fn check_block_integrity(
 /// does not bind a body, until such lists are excluded.
 ///
 /// Like Bitcoin Core, this rejects a tree with two equal sibling nodes at any level. See
-/// [`merkle_root_distinct_siblings`] for why that is enough. An honest block never has them,
-/// because equal nodes mean repeated transactions beneath them.
+/// [`merkle_root`] for why that is enough. An honest block never has them, because equal nodes
+/// mean repeated transactions beneath them.
 ///
 /// Other repeats are not rejected. They leave the root unambiguous, so the header still binds the
 /// body, and a block that has one is invalid under Bitcoin's own rules.
@@ -174,11 +177,10 @@ pub fn check_block_integrity(
 /// Returns [`L1BodyError::DuplicateTransaction`] if two sibling nodes are equal, or
 /// [`L1BodyError::EmptyBlock`] if `hashes` is empty.
 fn calculate_unambiguous_root(hashes: impl Iterator<Item = Buf32>) -> Result<Buf32, L1BodyError> {
-    let leaves: Vec<Buf32> = hashes.collect();
-    if leaves.is_empty() {
-        return Err(L1BodyError::EmptyBlock);
-    }
-    merkle_root_distinct_siblings(leaves).ok_or(L1BodyError::DuplicateTransaction)
+    merkle_root(hashes.collect()).map_err(|err| match err {
+        MerkleRootError::NoLeaves => L1BodyError::EmptyBlock,
+        MerkleRootError::EqualSiblings => L1BodyError::DuplicateTransaction,
+    })
 }
 
 /// Computes the transaction merkle root.
@@ -245,10 +247,7 @@ mod tests {
     use strata_test_utils_btc::BtcMainnetSegment;
 
     use super::*;
-    use crate::{
-        merkle::merkle_root,
-        test_utils::{arb_bytes, arb_distinct_txs},
-    };
+    use crate::test_utils::{arb_bytes, arb_distinct_txs};
 
     #[test]
     fn test_block_with_valid_witness() {
@@ -388,7 +387,7 @@ mod tests {
             let hashes = txdata
                 .iter()
                 .map(|tx| Buf32::from(compute_txid(tx).to_byte_array()));
-            TxMerkleNode::from_byte_array(merkle_root(hashes).unwrap().0)
+            TxMerkleNode::from_byte_array(merkle_root(hashes.collect()).unwrap().0)
         };
 
         Block {
@@ -516,7 +515,7 @@ mod tests {
             let hashes = reordered
                 .iter()
                 .map(|tx| Buf32::from(compute_txid(tx).to_byte_array()));
-            merkle_root(hashes).unwrap()
+            merkle_root(hashes.collect()).unwrap()
         };
         block.header.merkle_root = TxMerkleNode::from_byte_array(reordered_root.0);
 

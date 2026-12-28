@@ -9,7 +9,7 @@ use std::cmp;
 
 use strata_identifiers::Buf32;
 
-use crate::hash::sha256d;
+use crate::{errors::MerkleRootError, hash::sha256d};
 
 /// Hashes two 32-byte nodes together (SHA-256d of their concatenation).
 #[inline(always)]
@@ -20,56 +20,23 @@ fn hash_pair(h1: &Buf32, h2: &Buf32) -> Buf32 {
     sha256d(&buf)
 }
 
-/// Computes the Merkle root of `leaves`, or `None` if there are none.
+/// Computes the Merkle root of `leaves`.
 ///
 /// A single leaf is its own root. Equivalent to
-/// [`calculate_root`](bitcoin::merkle_tree::calculate_root).
+/// [`calculate_root`](bitcoin::merkle_tree::calculate_root), except that a tree with two equal
+/// sibling nodes is rejected.
 ///
-/// Different leaf lists can share a root, because repeating the trailing leaves can give the same
-/// tree (CVE-2012-2459). A caller that treats the root as a commitment to one list must reject
-/// duplicate leaves itself.
-pub fn merkle_root(mut leaves: impl ExactSizeIterator<Item = Buf32>) -> Option<Buf32> {
-    let alloc_capacity = match leaves.len() {
-        0 => return None,
-        1 => return leaves.next(),
-        n => n.div_ceil(2),
-    };
-
-    // We need a local copy to pass to `merkle_root_r`. It's more efficient to do the first loop of
-    // processing as we make the copy instead of copying the whole iterator.
-    let mut alloc = Vec::with_capacity(alloc_capacity);
-
-    while let Some(hash1) = leaves.next() {
-        // If the size is odd, use the last element twice.
-        let hash2 = leaves.next().unwrap_or(hash1);
-        alloc.push(hash_pair(&hash1, &hash2));
-    }
-
-    Some(merkle_root_r(&mut alloc))
-}
-
-/// Recursively computes the Merkle root from a list of hashes.
+/// Rejecting equal siblings means that no two accepted leaf lists share a root through repeated
+/// nodes (CVE-2012-2459). A list can only copy another list's root by spelling out the duplicate
+/// that Bitcoin adds to an odd-sized level. That puts two equal nodes side by side at some level,
+/// though not always at the leaves. Bitcoin Core's `ComputeMerkleRoot` detects the mutation the
+/// same way.
 ///
-/// `hashes` must contain at least one hash.
-fn merkle_root_r(hashes: &mut [Buf32]) -> Buf32 {
-    if hashes.len() == 1 {
-        return hashes[0];
-    }
-
-    let parent_count = hash_level(hashes);
-    merkle_root_r(&mut hashes[..parent_count])
-}
-
-/// Computes the same root as [`merkle_root`], but returns `None` if any two sibling nodes are
-/// equal.
+/// # Errors
 ///
-/// No two leaf lists accepted here share a root through repeated nodes (CVE-2012-2459). A list can
-/// only copy another list's root by spelling out the duplicate that Bitcoin adds to an odd-sized
-/// level. That puts two equal nodes side by side at some level, though not always at the leaves.
-/// Bitcoin Core's `ComputeMerkleRoot` detects the mutation the same way.
-///
-/// Also returns `None` if `leaves` is empty.
-pub(crate) fn merkle_root_distinct_siblings(mut leaves: Vec<Buf32>) -> Option<Buf32> {
+/// Returns [`MerkleRootError::NoLeaves`] if `leaves` is empty, or
+/// [`MerkleRootError::EqualSiblings`] if two sibling nodes are equal at any level.
+pub fn merkle_root(mut leaves: Vec<Buf32>) -> Result<Buf32, MerkleRootError> {
     while leaves.len() > 1 {
         // An odd last node is paired with itself, which is normal. `as_chunks` leaves it out.
         if leaves
@@ -78,12 +45,12 @@ pub(crate) fn merkle_root_distinct_siblings(mut leaves: Vec<Buf32>) -> Option<Bu
             .iter()
             .any(|pair| pair[0] == pair[1])
         {
-            return None;
+            return Err(MerkleRootError::EqualSiblings);
         }
         let parent_count = hash_level(&mut leaves);
         leaves.truncate(parent_count);
     }
-    leaves.first().copied()
+    leaves.first().copied().ok_or(MerkleRootError::NoLeaves)
 }
 
 /// Overwrites the front of `level` with its parent nodes and returns how many there are.
@@ -181,11 +148,7 @@ mod tests {
         for count in 1..=33 {
             let leaves = leaves(count);
             let expected = bitcoin_root(&leaves);
-            assert_eq!(merkle_root(leaves.iter().copied()), Some(expected));
-            assert_eq!(
-                merkle_root_distinct_siblings(leaves.clone()),
-                Some(expected)
-            );
+            assert_eq!(merkle_root(leaves.clone()), Ok(expected));
 
             for (idx, leaf) in leaves.iter().enumerate() {
                 let idx = idx as u32;
@@ -208,7 +171,7 @@ mod tests {
             idx in any::<Index>(),
         ) {
             let expected = bitcoin_root(&leaves);
-            prop_assert_eq!(merkle_root(leaves.iter().copied()), Some(expected));
+            prop_assert_eq!(merkle_root(leaves.clone()), Ok(expected));
 
             let idx = idx.index(leaves.len());
             let path = merkle_path(leaves.clone(), idx as u32).expect("valid index");
@@ -230,7 +193,7 @@ mod tests {
                 .flat_map(|list| values.iter().map(|v| [list.as_slice(), &[*v]].concat()))
                 .collect();
             for list in &lists {
-                if let Some(root) = merkle_root_distinct_siblings(list.clone()) {
+                if let Ok(root) = merkle_root(list.clone()) {
                     assert_eq!(root, bitcoin_root(list));
                     if let Some(other) = accepted.insert(root, list.clone()) {
                         panic!("{other:?} and {list:?} share a root");
@@ -245,20 +208,22 @@ mod tests {
         let pick = |idxs: &[usize]| idxs.iter().map(|i| leaves(6)[*i]).collect::<Vec<_>>();
 
         // Same root as [0, 1, 2]. The copies are siblings at the leaves.
-        assert_eq!(merkle_root_distinct_siblings(pick(&[0, 1, 2, 2])), None);
+        assert_eq!(
+            merkle_root(pick(&[0, 1, 2, 2])),
+            Err(MerkleRootError::EqualSiblings)
+        );
         // Same root as the first six. The copies are siblings one level up.
         assert_eq!(
-            merkle_root_distinct_siblings(pick(&[0, 1, 2, 3, 4, 5, 4, 5])),
-            None
+            merkle_root(pick(&[0, 1, 2, 3, 4, 5, 4, 5])),
+            Err(MerkleRootError::EqualSiblings)
         );
         // A repeat that is not a sibling gives a root no other accepted list has.
-        assert!(merkle_root_distinct_siblings(pick(&[0, 1, 0, 2])).is_some());
+        assert!(merkle_root(pick(&[0, 1, 0, 2])).is_ok());
     }
 
     #[test]
     fn test_empty_and_out_of_range() {
-        assert_eq!(merkle_root([].into_iter()), None);
-        assert_eq!(merkle_root_distinct_siblings(vec![]), None);
+        assert_eq!(merkle_root(vec![]), Err(MerkleRootError::NoLeaves));
         assert_eq!(merkle_path(vec![], 0), None);
         assert_eq!(merkle_path(leaves(3), 3), None);
         assert_eq!(merkle_path(leaves(3), u32::MAX), None);

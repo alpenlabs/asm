@@ -68,3 +68,15 @@ pub enum L1BodyError {
     #[error("block carries witness data but the coinbase has no witness commitment")]
     UncommittedWitnessData,
 }
+
+/// Errors that can occur when computing a Merkle root.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum MerkleRootError {
+    /// There are no leaves, so there is no root.
+    #[error("merkle tree has no leaves")]
+    NoLeaves,
+
+    /// Two sibling nodes are equal, so another leaf list could have the same root (CVE-2012-2459).
+    #[error("merkle tree has two equal sibling nodes")]
+    EqualSiblings,
+}
