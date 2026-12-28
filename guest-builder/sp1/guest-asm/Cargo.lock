@@ -1932,6 +1932,7 @@ dependencies = [
  "arbitrary",
  "bitcoin",
  "secp256k1",
+ "serde",
  "ssz",
  "ssz_derive",
  "ssz_types",

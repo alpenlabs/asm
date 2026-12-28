@@ -2,6 +2,7 @@
 
 use std::{collections::HashSet, num::NonZero};
 
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use ssz_types::VariableList;
 
@@ -20,10 +21,12 @@ pub const MAX_SIGNERS: usize = 256;
 ///
 /// [`Self::try_new`] and [`Self::apply_update`] enforce the invariants that span both
 /// fields: no repeated signer, no more than [`MAX_SIGNERS`] of them, and a threshold the
-/// signer set can actually meet. Decoding does not re-check them. The only encoded
+/// signer set can actually meet. SSZ decoding does not re-check them. The only SSZ-encoded
 /// configurations are the ones this crate wrote into administration subprotocol state, and
-/// the ASM proof binds that state.
-#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+/// the ASM proof binds that state. Nothing binds the serde form, so deserializing it goes
+/// through [`Self::try_new`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Encode, Decode)]
+#[serde(try_from = "RawThresholdConfig")]
 pub struct ThresholdConfig {
     /// Addresses of all authorized signers.
     signers: Vec<P2wpkhAddress>,
@@ -146,6 +149,21 @@ impl ThresholdConfig {
     }
 }
 
+/// Serde form of a [`ThresholdConfig`] before its invariants are checked.
+#[derive(Deserialize)]
+struct RawThresholdConfig {
+    signers: Vec<P2wpkhAddress>,
+    threshold: NonZero<u8>,
+}
+
+impl TryFrom<RawThresholdConfig> for ThresholdConfig {
+    type Error = ThresholdSignatureError;
+
+    fn try_from(raw: RawThresholdConfig) -> Result<Self, Self::Error> {
+        Self::try_new(raw.signers, raw.threshold)
+    }
+}
+
 /// A change to a [`ThresholdConfig`]: members to add, members to drop, and the threshold
 /// that applies once both have been taken into account.
 ///
@@ -155,7 +173,7 @@ impl ThresholdConfig {
 /// on the byte length alone, before a member is read. The bound cannot wait for
 /// [`ThresholdConfig::validate_update`], which runs against the configuration as it stands
 /// when the update is enacted, blocks after the transaction carrying it was admitted.
-#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Encode, Decode)]
 pub struct ThresholdConfigUpdate {
     /// Signer addresses to add.
     add_members: MemberList,
@@ -275,6 +293,7 @@ mod arbitrary_impls {
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
+    use serde_json::{from_value, json, to_value};
     use ssz::{Decode, Encode};
 
     use super::*;
@@ -293,6 +312,30 @@ mod tests {
 
     fn nonzero(value: u8) -> NonZero<u8> {
         NonZero::new(value).expect("test threshold is non-zero")
+    }
+
+    #[test]
+    fn config_json() {
+        let config = ThresholdConfig::try_new(vec![signer(1), signer(2)], nonzero(2)).unwrap();
+        let expected = json!({
+            "signers": [
+                "0000000000000000000000000000000000000002",
+                "0000000000000000000000000000000000000003",
+            ],
+            "threshold": 2,
+        });
+
+        assert_eq!(to_value(&config).unwrap(), expected);
+        assert_eq!(from_value::<ThresholdConfig>(expected).unwrap(), config);
+    }
+
+    #[test]
+    fn config_json_rejects_broken_invariants() {
+        let duplicate_signer = json!({ "signers": [signer(1), signer(1)], "threshold": 1 });
+        let unreachable_threshold = json!({ "signers": [signer(1)], "threshold": 2 });
+
+        assert!(from_value::<ThresholdConfig>(duplicate_signer).is_err());
+        assert!(from_value::<ThresholdConfig>(unreachable_threshold).is_err());
     }
 
     #[test]

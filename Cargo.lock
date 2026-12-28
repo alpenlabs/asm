@@ -8128,6 +8128,8 @@ dependencies = [
  "hex",
  "proptest",
  "secp256k1 0.29.1",
+ "serde",
+ "serde_json",
  "ssz",
  "ssz_derive",
  "ssz_types",

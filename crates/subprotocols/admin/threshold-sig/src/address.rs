@@ -5,6 +5,7 @@ use bitcoin::{
     address::NetworkUnchecked, hashes::Hash as _,
 };
 use secp256k1::PublicKey;
+use serde::{Deserialize, Serialize};
 use ssz::{Decode, DecodeError, Encode};
 use thiserror::Error;
 
@@ -25,7 +26,7 @@ const WITNESS_PROGRAM_LEN: usize = 20;
 /// Unlike a public key, every 20-byte value is a well-formed program, so decoding cannot
 /// reject a nonsense signer the way a curve-point check could. A program nobody holds the
 /// preimage of is simply a signer that can never sign.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct P2wpkhAddress(WPubkeyHash);
 
 impl P2wpkhAddress {
