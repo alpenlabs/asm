@@ -76,17 +76,28 @@ pub(crate) async fn bootstrap(
         let proof_db = create_proof_storage(&orch_config.proof_db_path)?;
         // The execution registry is the single record of which spec each predicate runs.
         let mut asm_hosts = Vec::with_capacity(orch_config.asm_artifacts.len());
-        for artifact in &orch_config.asm_artifacts {
+        for (index, artifact) in orch_config.asm_artifacts.iter().enumerate() {
             let predicate = &artifact.predicate;
             let spec_id = registry
                 .resolve(predicate)
-                .context(
-                    "orchestrator.asm_artifacts predicate is not listed in [[execution.targets]]",
-                )?
+                .with_context(|| {
+                    format!(
+                        "orchestrator.asm_artifacts[{index}] predicate is not listed in \
+                         [[execution.targets]]"
+                    )
+                })?
                 .spec_id();
             let spec = CompiledSpec::resolve(spec_id)?;
-            asm_hosts
-                .push(load_asm_host(spec, &artifact.source, predicate, &params.runtime).await?);
+            // Several artifacts can share a spec, so the spec ID in the error doesn't identify one.
+            let host = load_asm_host(spec, &artifact.source, predicate, &params.runtime)
+                .await
+                .with_context(|| {
+                    format!(
+                        "failed to load orchestrator.asm_artifacts[{index}] from {:?}",
+                        artifact.source
+                    )
+                })?;
+            asm_hosts.push(host);
         }
         let backend = ProofBackend::new(&orch_config.moho, asm_hosts).await?;
         Some((orch_config, proof_db, backend))
