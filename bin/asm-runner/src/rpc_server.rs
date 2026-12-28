@@ -156,16 +156,12 @@ where
     iter::from_fn(move || task::block_in_place(|| walk.next()))
 }
 
-/// Returns the first of `ranges` that ends on `chain`, if it reaches `height`.
+/// Returns the first of `ranges` that ends on `chain`.
 ///
-/// `ranges` start at or below `height`, highest start first. A range that ends
-/// on the canonical chain lies wholly on it, so if it reaches `height` it holds
-/// the canonical block there. The prover never proves two overlapping ranges on
-/// one chain, so if the first such range falls short of `height`, no later range
-/// holds that block.
-async fn find_range_holding<E>(
+/// A range that ends on the canonical chain lies wholly on it. So if `ranges`
+/// all span one height, the range returned holds the canonical block there.
+async fn find_range_on_chain<E>(
     ranges: impl Iterator<Item = Result<L1Range, E>>,
-    height: u32,
     chain: &impl CanonicalChain,
 ) -> Result<Option<L1Range>>
 where
@@ -174,7 +170,7 @@ where
     for range in ranges {
         let range = range?;
         if chain.contains(range.end()).await? {
-            return Ok((range.end().height() >= height).then_some(range));
+            return Ok(Some(range));
         }
     }
     Ok(None)
@@ -437,8 +433,8 @@ impl AsmProofApiServer for AsmProofRpcServer {
             .await
             .map_err(to_rpc_error)?;
 
-        let ranges = step_in_place(self.proof_db.iter_asm_ranges_down_from(block.height()));
-        let range = find_range_holding(ranges, block.height(), &chain)
+        let ranges = step_in_place(self.proof_db.iter_asm_ranges_spanning(block.height()));
+        let range = find_range_on_chain(ranges, &chain)
             .await
             .map_err(to_rpc_error)?;
         ensure_on_chain(&chain, block).await.map_err(to_rpc_error)?;
@@ -709,50 +705,35 @@ mod tests {
         items.into_iter().map(Ok)
     }
 
-    #[tokio::test]
-    async fn range_holding_finds_the_range_that_spans_the_block() {
-        let spanning = range(block(95, 1), block(105, 1));
-        let earlier = range(block(90, 1), block(94, 1));
-
-        let found = find_range_holding(stored([spanning, earlier]), 100, &chain()).await;
-
-        assert_eq!(found.unwrap(), Some(spanning));
-    }
-
     /// L1 forked at 102, inside a range that was already proven. The proof
     /// over the abandoned branch sorts first and is passed over.
     #[tokio::test]
-    async fn range_holding_skips_a_range_that_ends_off_the_chain() {
+    async fn range_on_chain_skips_a_range_that_ends_off_the_chain() {
         let abandoned = range(block(95, 1), block(105, 2));
         let canonical = range(block(95, 1), block(104, 1));
 
-        let found = find_range_holding(stored([abandoned, canonical]), 100, &chain()).await;
+        let found = find_range_on_chain(stored([abandoned, canonical]), &chain()).await;
 
         assert_eq!(found.unwrap(), Some(canonical));
     }
 
-    /// The highest canonical range stops below the block, so no proof holds it
-    /// yet.
     #[tokio::test]
-    async fn range_holding_is_none_when_the_block_is_not_proven() {
-        let below = range(block(95, 1), block(99, 1));
-        let earlier = range(block(90, 1), block(94, 1));
+    async fn range_on_chain_is_none_when_every_range_ends_off_the_chain() {
+        let abandoned = range(block(95, 1), block(105, 2));
 
-        let found = find_range_holding(stored([below, earlier]), 100, &chain()).await;
+        let found = find_range_on_chain(stored([abandoned]), &chain()).await;
 
         assert_eq!(found.unwrap(), None);
     }
 
-    /// Proofs written by v0.6.x cover one block each. The walk skips the
-    /// orphaned sibling that sorts before the block's own range, and serves
-    /// that range.
+    /// Proofs written by v0.6.x cover one block each. The orphaned sibling that
+    /// sorts before the block's own range is skipped.
     #[tokio::test]
-    async fn range_holding_finds_a_one_block_range() {
+    async fn range_on_chain_finds_a_one_block_range() {
         let orphan = L1Range::single(block(100, 2));
         let exact = L1Range::single(block(100, 1));
-        let earlier = L1Range::single(block(99, 1));
 
-        let found = find_range_holding(stored([orphan, exact, earlier]), 100, &chain()).await;
+        let found = find_range_on_chain(stored([orphan, exact]), &chain()).await;
 
         assert_eq!(found.unwrap(), Some(exact));
     }

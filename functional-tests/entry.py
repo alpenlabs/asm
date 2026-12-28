@@ -6,6 +6,7 @@ import flexitest
 from constants import TEST_DIR
 from envs import (
     BasicEnv,
+    BatchEnv,
     FollowerEnv,
     ProverEnv,
     UpgradeEnv,
@@ -28,6 +29,7 @@ def main(argv: list[str]) -> int:
     modules = flexitest.runtime.scan_dir_for_modules(test_dir)
     tests = flexitest.runtime.load_candidate_modules(modules)
 
+    # Ports are never handed out twice in a run. Every env starts its own bitcoind, which takes 7.
     bfac = BitcoinFactory([12300 + i for i in range(200)])
     asmfac = AsmRpcFactory([12500 + i for i in range(100)])
     factories = {"bitcoin": bfac, "asm_rpc": asmfac}
@@ -35,6 +37,7 @@ def main(argv: list[str]) -> int:
     env_configs: dict[str, flexitest.EnvConfig] = {
         "basic": BasicEnv(),
         "prover": ProverEnv(),
+        "batch": BatchEnv(),
         "follower": FollowerEnv(),
         "upgrade": UpgradeEnv(),
         "upgrade_v2": UpgradeV2Env(),

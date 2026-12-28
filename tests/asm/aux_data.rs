@@ -98,7 +98,7 @@ async fn test_forged_manifest_hash_is_rejected() {
         AsmStepFormat::Single,
         create_moho_state(&pre_state, PredicateKey::always_accept()),
         pre_state,
-        step_input,
+        vec![step_input],
     );
     assert!(
         catch_unwind(AssertUnwindSafe(|| {

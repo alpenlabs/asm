@@ -26,6 +26,12 @@ pub trait ProofDb {
         range: L1Range,
     ) -> impl Future<Output = Result<Option<AsmProof>, Self::Error>> + Send;
 
+    /// Returns the ranges of the stored ASM step proofs that start at `start`.
+    fn get_asm_ranges_starting_at(
+        &self,
+        start: L1BlockCommitment,
+    ) -> impl Future<Output = Result<Vec<L1Range>, Self::Error>> + Send;
+
     /// Stores a Moho recursive proof anchored at the given L1 block commitment.
     fn store_moho_proof(
         &self,
