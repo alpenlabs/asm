@@ -119,28 +119,25 @@ impl BridgeStateV1 {
         self.safe_harbor.update_address(new_address)
     }
 
-    /// Processes a deposit transaction by validating and adding it to the deposits table.
+    /// Adds an already validated deposit to the deposits table.
     ///
-    /// This function takes already parsed deposit transaction information, validates it against the
-    /// current state, and creates a new deposit entry in the deposits table if
-    /// validation passes. Only operators that are currently active in the N/N multisig set
-    /// are included as notary operators for the deposit.
+    /// This function takes parsed deposit transaction information and creates a new deposit entry
+    /// if the deposit index is free. The caller must already have validated the amount and the
+    /// locking scripts. Only operators that are currently active in the N/N multisig set are
+    /// included as notary operators for the deposit.
     ///
     /// # Parameters
     ///
-    /// - `tx` - The deposit transaction
     /// - `info` - Parsed deposit information containing amount, destination, and outpoint
     ///
     /// # Returns
     ///
-    /// - `Ok(())` - If the deposit is validated and inserted successfully
-    /// - `Err(DepositValidationError)` - If validation fails for any reason
+    /// - `Ok(())` - If the deposit is inserted successfully
+    /// - `Err(DepositValidationError)` - If the deposit index is not free
     ///
     /// # Errors
     ///
     /// Returns error if:
-    /// - The deposit amount is zero or negative
-    /// - The internal key doesn't match the current aggregated operator key
     /// - The deposit index already exists in the deposits table
     /// - The deposit index already backs a live withdrawal assignment
     pub fn add_deposit(&mut self, info: &DepositInfo) -> Result<(), DepositValidationError> {
@@ -233,7 +230,7 @@ impl BridgeStateV1 {
     ///
     /// Returns references to the reassigned entries. See
     /// `AssignmentTable::reassign_expired_assignments` for the reassignment semantics and the
-    /// all-or-nothing error behaviour.
+    /// error behaviour. Entries reassigned before an error are not rolled back.
     pub fn reassign_expired_assignments(
         &mut self,
         current_block: &L1BlockCommitment,

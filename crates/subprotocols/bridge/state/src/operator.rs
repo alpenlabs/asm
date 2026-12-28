@@ -662,7 +662,6 @@ mod tests {
         assert_eq!(table.next_idx, 3);
 
         // Verify all operators are present in the table
-        // Note: Indices may not match input order due to HashSet deduplication
         for op_pk in &operators {
             let found = table
                 .operators()
@@ -671,7 +670,7 @@ mod tests {
             assert!(found, "Operator {:?} not found in table", op_pk);
         }
 
-        // precise index check is no longer valid as order is not guaranteed
+        // Verify all operators start active
         for entry in table.operators() {
             assert!(table.is_in_current_multisig(entry.idx()));
         }
