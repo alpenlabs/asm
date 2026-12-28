@@ -106,32 +106,53 @@ pub fn compute_wtxid(tx: &Transaction) -> Wtxid {
 
 #[cfg(test)]
 mod tests {
-    use strata_test_utils_btc::BtcMainnetSegment;
+    use bitcoin::{
+        CompactTarget, TxMerkleNode, block::Version, hashes::sha256d::Hash as BitcoinSha256d,
+    };
+    use proptest::prelude::*;
 
     use super::*;
+    use crate::test_utils::{arb_bytes, arb_tx};
 
-    #[test]
-    fn test_compute_block_hash() {
-        let btc_block = BtcMainnetSegment::load_full_block();
-        assert_eq!(
-            compute_block_hash(&btc_block.header),
-            btc_block.block_hash()
-        );
-    }
-
-    #[test]
-    fn test_txid() {
-        let block = BtcMainnetSegment::load_full_block();
-        for tx in &block.txdata {
-            assert_eq!(tx.compute_txid(), compute_txid(tx))
+    prop_compose! {
+        fn arb_header()(
+            version in any::<i32>(),
+            prev_blockhash in any::<[u8; 32]>(),
+            merkle_root in any::<[u8; 32]>(),
+            time in any::<u32>(),
+            bits in any::<u32>(),
+            nonce in any::<u32>(),
+        ) -> Header {
+            Header {
+                version: Version::from_consensus(version),
+                prev_blockhash: BlockHash::from_byte_array(prev_blockhash),
+                merkle_root: TxMerkleNode::from_byte_array(merkle_root),
+                time,
+                bits: CompactTarget::from_consensus(bits),
+                nonce,
+            }
         }
     }
 
-    #[test]
-    fn test_wtxid() {
-        let block = BtcMainnetSegment::load_full_block();
-        for tx in &block.txdata {
-            assert_eq!(tx.compute_wtxid(), compute_wtxid(tx))
+    proptest! {
+        #[test]
+        fn sha256d_matches_bitcoin(bytes in arb_bytes()) {
+            prop_assert_eq!(sha256d(&bytes).0, BitcoinSha256d::hash(&bytes).to_byte_array());
+        }
+
+        #[test]
+        fn block_hash_matches_bitcoin(header in arb_header()) {
+            prop_assert_eq!(compute_block_hash(&header), header.block_hash());
+        }
+
+        #[test]
+        fn txid_matches_bitcoin(tx in arb_tx()) {
+            prop_assert_eq!(compute_txid(&tx), tx.compute_txid());
+        }
+
+        #[test]
+        fn wtxid_matches_bitcoin(tx in arb_tx()) {
+            prop_assert_eq!(compute_wtxid(&tx), tx.compute_wtxid());
         }
     }
 }

@@ -21,6 +21,8 @@ mod inclusion_proof;
 mod merkle;
 #[cfg(feature = "ssz")]
 mod ssz_delegate;
+#[cfg(test)]
+mod test_utils;
 mod timestamp_store;
 mod work;
 
