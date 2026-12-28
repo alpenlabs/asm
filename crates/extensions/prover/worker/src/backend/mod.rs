@@ -57,7 +57,7 @@ impl ProofBackend {
     /// - Returns an error if the Moho source does not match the binary's build features (e.g. `Sp1`
     ///   without the `sp1` feature), its host cannot be constructed, or its verifying key cannot be
     ///   turned into a [`PredicateKey`].
-    /// - Returns an error if `asm_hosts` is empty or repeats a spec or predicate.
+    /// - Returns an error if `asm_hosts` is empty or repeats a predicate.
     pub async fn new(
         moho: &ArtifactSource,
         asm_hosts: Vec<AsmProofHost<ProofHost>>,
