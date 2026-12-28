@@ -205,3 +205,35 @@ impl CheckpointState {
         Ok(withdrawal_intents)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{from_str, to_string};
+    use ssz::Encode;
+    use strata_asm_checkpoint_types::{CheckpointTip, PendingPredicateTransition};
+    use strata_btc_types::BitcoinAmount;
+    use strata_identifiers::{Buf32, L2BlockCommitment, OLBlockId};
+    use strata_predicate::{PredicateKey, PredicateTypeId};
+
+    use crate::CheckpointState;
+
+    /// The state must survive JSON without any change to its consensus encoding.
+    #[test]
+    fn state_json_roundtrip_keeps_ssz_bytes() {
+        let predicate =
+            |byte| PredicateKey::try_new(PredicateTypeId::Sp1Groth16, vec![byte; 64]).unwrap();
+        let tip = CheckpointTip::new(
+            3,
+            100,
+            L2BlockCommitment::new(50, OLBlockId::from(Buf32::from([2; 32]))),
+        );
+        let mut state = CheckpointState::new(Buf32::from([1; 32]), predicate(3), tip);
+        state.record_deposit(BitcoinAmount::try_from(500_000_000).unwrap());
+        state.queue_predicate_transition(PendingPredicateTransition::new(predicate(4), 120));
+        state.queue_predicate_transition(PendingPredicateTransition::new(predicate(5), 130));
+
+        let decoded: CheckpointState = from_str(&to_string(&state).unwrap()).unwrap();
+        assert_eq!(decoded, state);
+        assert_eq!(decoded.as_ssz_bytes(), state.as_ssz_bytes());
+    }
+}
