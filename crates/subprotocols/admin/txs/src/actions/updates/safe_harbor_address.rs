@@ -56,12 +56,30 @@ impl RenderSigningMessage for SafeHarborAddressUpdate {
 mod tests {
     use bitcoin::Network;
     use bitcoin_bosd::Descriptor;
+    use ssz::{Decode, Encode};
 
     use super::*;
     use crate::{
         actions::{MultisigAction, UpdateAction},
         signing_message::SigningMessage,
     };
+
+    #[test]
+    fn decode_rejects_non_p2tr_address() {
+        /// Encodes like [`SafeHarborAddressUpdate`] but accepts any descriptor.
+        #[derive(Encode)]
+        struct UncheckedUpdate {
+            address: Descriptor,
+        }
+
+        let decode = |address| {
+            SafeHarborAddressUpdate::from_ssz_bytes(&UncheckedUpdate { address }.as_ssz_bytes())
+        };
+
+        let p2tr = Descriptor::new_p2tr(&[7; 32]).expect("valid x-only public key");
+        assert!(decode(p2tr).is_ok());
+        assert!(decode(Descriptor::new_p2wpkh(&[7; 20])).is_err());
+    }
 
     #[test]
     fn renders_signing_message() {

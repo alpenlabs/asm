@@ -118,6 +118,7 @@ mod tests {
 
     use bitcoin::secp256k1::{PublicKey, Secp256k1, SecretKey};
     use rand::rngs::OsRng;
+    use ssz::{Decode, Encode};
     use strata_asm_admin_threshold_sig::{P2wpkhAddress, ThresholdConfig};
     use strata_asm_admin_types::Role;
     use strata_asm_proto_admin_txs::{
@@ -143,6 +144,24 @@ mod tests {
     fn sample_action() -> MultisigAction {
         let key = EvenPublicKey::try_from(Buf32::from([7u8; 32])).expect("valid x-only key");
         MultisigAction::Update(UpdateAction::Sequencer(SequencerUpdate::new(key)))
+    }
+
+    #[test]
+    fn authority_ssz_byte_layout() {
+        let (mut authority, _) = create_test_authority(Role::StrataSequencerManager);
+        authority.last_seqno = 7;
+
+        let mut expected = vec![1]; // role
+        expected.extend_from_slice(&13u32.to_le_bytes()); // offset to config
+        expected.extend_from_slice(&7u64.to_le_bytes()); // last_seqno
+        expected.extend_from_slice(&authority.config.as_ssz_bytes());
+
+        assert_eq!(authority.as_ssz_bytes(), expected);
+        assert_eq!(MultisigAuthority::from_ssz_bytes(&expected), Ok(authority));
+
+        let mut unknown_role = expected;
+        unknown_role[0] = u8::MAX;
+        assert!(MultisigAuthority::from_ssz_bytes(&unknown_role).is_err());
     }
 
     #[test]

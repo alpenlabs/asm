@@ -72,6 +72,7 @@ impl RenderSigningMessage for OperatorSetUpdate {
 #[cfg(test)]
 mod tests {
     use bitcoin::Network;
+    use ssz::{Decode, Encode};
 
     use super::*;
     use crate::{
@@ -85,6 +86,22 @@ mod tests {
         0x07, 0x02, 0x9b, 0xfc, 0xdb, 0x2d, 0xce, 0x28, 0xd9, 0x59, 0xf2, 0x81, 0x5b, 0x16, 0xf8,
         0x17, 0x98,
     ];
+
+    #[test]
+    fn decode_rejects_malformed_members() {
+        let pk = EvenPublicKey::try_from(Buf32(GENERATOR_X)).expect("valid x-only key");
+        let update = OperatorSetUpdate::new(vec![pk], vec![5]);
+        let bytes = update.as_ssz_bytes();
+        assert_eq!(OperatorSetUpdate::from_ssz_bytes(&bytes), Ok(update));
+
+        // The key follows the two 4-byte offsets. This value is not an x-coordinate.
+        let mut off_curve_key = bytes.clone();
+        off_curve_key[8..40].fill(0xff);
+        assert!(OperatorSetUpdate::from_ssz_bytes(&off_curve_key).is_err());
+
+        let partial_index = &bytes[..bytes.len() - 1];
+        assert!(OperatorSetUpdate::from_ssz_bytes(partial_index).is_err());
+    }
 
     #[test]
     fn renders_signing_message() {

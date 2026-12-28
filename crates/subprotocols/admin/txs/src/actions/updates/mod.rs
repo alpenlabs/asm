@@ -218,3 +218,42 @@ impl From<SafeHarborAddressUpdate> for UpdateAction {
         UpdateAction::SafeHarborAddress(update)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use ssz::Decode;
+
+    use super::*;
+
+    #[test]
+    fn decode_rejects_missing_payload() {
+        // The Defcon signals are the only updates without a payload.
+        assert_eq!(
+            UpdateAction::from_ssz_bytes(&[9]),
+            Ok(UpdateAction::Defcon1(Defcon1Update))
+        );
+        assert_eq!(
+            UpdateAction::from_ssz_bytes(&[10]),
+            Ok(UpdateAction::Defcon3(Defcon3Update))
+        );
+
+        for selector in (0..=8).chain([11]) {
+            assert!(
+                UpdateAction::from_ssz_bytes(&[selector]).is_err(),
+                "selector {selector} decoded without a payload"
+            );
+        }
+    }
+
+    #[test]
+    fn decode_rejects_defcon_with_payload() {
+        assert!(UpdateAction::from_ssz_bytes(&[9, 0]).is_err());
+        assert!(UpdateAction::from_ssz_bytes(&[10, 0]).is_err());
+    }
+
+    #[test]
+    fn decode_rejects_missing_or_unknown_selector() {
+        assert!(UpdateAction::from_ssz_bytes(&[]).is_err());
+        assert!(UpdateAction::from_ssz_bytes(&[12]).is_err());
+    }
+}

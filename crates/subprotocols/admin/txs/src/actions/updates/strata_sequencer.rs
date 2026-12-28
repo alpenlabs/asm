@@ -68,6 +68,12 @@ mod tests {
     }
 
     #[test]
+    fn sequencer_update_rejects_key_off_the_curve() {
+        // Larger than the field modulus, so it is not an x-coordinate.
+        assert!(SequencerUpdate::from_ssz_bytes(&[0xff; 32]).is_err());
+    }
+
+    #[test]
     fn sequencer_update_renders_signing_message() {
         let key = EvenPublicKey::try_from(Buf32::from([7u8; 32])).expect("valid x-only key");
         let update = SequencerUpdate::new(key);
