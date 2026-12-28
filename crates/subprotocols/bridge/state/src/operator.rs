@@ -1,6 +1,4 @@
-//! Bridge Operator Management
-//!
-//! This module contains types and tables for managing bridge operators
+//! Bridge operators and the history of their covenants.
 
 use std::cmp;
 
@@ -20,24 +18,12 @@ use strata_asm_common::{
 use strata_btc_types::{BitcoinScriptBuf, BitcoinXOnlyPublicKey};
 use strata_crypto::EvenPublicKey;
 
-/// Bridge operator entry containing identification and cryptographic keys.
-///
-/// Each operator registered in the bridge has:
-///
-/// - **`idx`** - Unique identifier used to reference the operator globally
-/// - **`musig2_pk`** - Public key for Bitcoin transaction signatures (MuSig2 compatible)
-///
-/// # Bitcoin Compatibility
-///
-/// The `musig2_pk` follows [BIP 340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki#design)
-/// standard, corresponding to a [`PublicKey`] with even parity
-/// for compatibility with Bitcoin's Taproot and MuSig2 implementations.
+/// A registered bridge operator.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize, Encode, Decode)]
 pub struct OperatorEntry {
-    /// Global operator index.
     idx: OperatorIdx,
 
-    /// Public key used to compute MuSig2 public key from a set of operators.
+    /// Key this operator contributes to the MuSig2 aggregated key.
     musig2_pk: EvenPublicKey,
 }
 
@@ -55,22 +41,11 @@ impl Ord for OperatorEntry {
 
 impl OperatorEntry {
     /// Returns the unique operator index.
-    ///
-    /// # Returns
-    ///
-    /// The [`OperatorIdx`] that uniquely identifies this operator.
     pub fn idx(&self) -> OperatorIdx {
         self.idx
     }
 
-    /// Returns the MuSig2 public key for Bitcoin transactions.
-    ///
-    /// This key is used in MuSig2 aggregation for Bitcoin transaction signatures
-    /// and follows BIP 340 standard for Taproot compatibility.
-    ///
-    /// # Returns
-    ///
-    /// Reference to the MuSig2 public key as [`EvenPublicKey`].
+    /// Returns the key this operator contributes to the MuSig2 aggregated key.
     pub fn musig2_pk(&self) -> &EvenPublicKey {
         &self.musig2_pk
     }
@@ -81,11 +56,10 @@ pub fn build_nn_script(agg_key: XOnlyPublicKey) -> ScriptBuf {
     ScriptBuf::new_p2tr(SECP256K1, agg_key, None)
 }
 
-/// Position of a `Covenant` within `CovenantHistory`.
+/// Position of a [`Covenant`] within [`CovenantHistory`].
 ///
-/// Because the history is append-only (see `CovenantHistory`), an entry's position is a stable
-/// handle for its lifetime. Deposits store such an index to bind their notary set to a recognized
-/// historical N/N configuration instead of duplicating the operator bitmap.
+/// The history is append-only, so the position never changes. Deposits store it to identify
+/// their covenant without copying the operator bitmap.
 ///
 /// This is not the bridge node's `CovenantId`, which identifies a covenant by its aggregated key
 /// and activation height.
@@ -93,38 +67,27 @@ pub type CovenantIdx = u32;
 
 /// A covenant of the bridge: one N/N multisig configuration, current or past.
 ///
-/// Pairs the P2TR script that represented the bridge for a given operator set with the bitmap of
-/// operators that were active in that set. Storing the membership alongside the script lets
-/// validation recover which operators backed a historical configuration without recomputing it.
-///
 /// # Coherence Invariant
 ///
 /// `script` **MUST** be the key-path-only P2TR derived from the MuSig2 aggregation of exactly the
-/// operators set in `operators`. The two fields are not independent: validation trusts that
-/// resolving the notary set from `operators` and matching stake connectors against `script` refer
-/// to the same operator set, so a mismatch silently breaks the binding this type exists to record.
+/// operators set in `operators`. Validation relies on both fields describing the same operator set.
 ///
-/// Construction does **not** verify this — the constructor cannot, since it does not hold the
-/// operator public keys needed to recompute the aggregation. In-crate, coherence is guaranteed
-/// because the only production path that builds an entry is `OperatorTable::record_covenant`,
-/// which derives the script from the freshly aggregated key over the same bitmap it stores.
+/// The constructor cannot check this, since it does not have the operator public keys.
+/// `OperatorTable::record_covenant`, the only production caller, derives the script from the same
+/// bitmap it stores.
 #[derive(Clone, Debug, Eq, PartialEq, Encode, Decode)]
 pub struct Covenant {
-    /// Key-path-only P2TR script (merkle root = `None`) built from the aggregated public key of
-    /// the operator set at this point in history.
+    /// Key-path-only P2TR script (no merkle root) for the aggregated key of `operators`.
     script: BitcoinScriptBuf,
 
-    /// Bitmap of operators that were active in the N/N multisig when `script` was current.
+    /// Operators that were active when `script` was current.
     operators: OperatorBitmap,
 }
 
 impl Covenant {
-    /// Creates a configuration pairing a key-path-only P2TR `script` with its active `operators`.
+    /// Pairs a `script` with its active `operators`, without validation.
     ///
-    /// The caller **MUST** uphold the coherence invariant documented on [`Covenant`]:
-    /// `script` has to be the P2TR derived from the MuSig2 aggregation of exactly `operators`. This
-    /// constructor performs no validation. Prefer `OperatorTable::record_covenant`, which
-    /// upholds the invariant by construction.
+    /// The caller **MUST** uphold the coherence invariant documented on [`Covenant`].
     pub(crate) fn new(script: BitcoinScriptBuf, operators: OperatorBitmap) -> Self {
         Self { script, operators }
     }
@@ -140,16 +103,12 @@ impl Covenant {
     }
 }
 
-/// Append-only history of the bridge's N/N multisig configurations, oldest first.
+/// Append-only history of the bridge's covenants, oldest first.
 ///
-/// A new entry is appended on every operator membership change, so the last entry always describes
-/// the current operator set. Entries are **never removed or reordered**: this keeps each entry's
-/// position (a [`CovenantIdx`]) stable so deposits can reference the configuration they were locked
-/// under without copying its bitmap. Validation also walks the history to recognize stake
-/// connectors from previous operator sets.
+/// The last entry is the current operator set. Entries are **never removed or reordered**, because
+/// deposits refer to them by position (see [`CovenantIdx`]).
 #[derive(Clone, Debug, Eq, PartialEq, Encode, Decode)]
 pub struct CovenantHistory {
-    /// Configurations in chronological order. Append-only; the last entry is the current set.
     covenants: Vec<Covenant>,
 }
 
@@ -220,61 +179,24 @@ impl CovenantHistory {
     }
 }
 
-/// Table for managing registered bridge operators.
+/// Registered bridge operators, sorted by index.
 ///
-/// This table maintains all registered operators with efficient lookup and insertion
-/// operations. The table automatically assigns unique indices and maintains sorted
-/// order for binary search efficiency.
-///
-/// # Ordering Invariant
-///
-/// The operators vector **MUST** remain sorted by operator index at all times.
-/// This invariant enables O(log n) lookup operations via binary search.
-///
-/// # Index Management
-///
-/// The table uses `next_idx` to track and assign operator indices:
-///
-/// - Indices are assigned sequentially starting from 0
-/// - Each new registration increments `next_idx`
-/// - Indices are never reused, even after operator exits
-///
-/// **WARNING**: Since indices are never reused and `OperatorIdx` is `u32`, the table
-/// can support at most `u32::MAX - 1` unique operator registrations over its entire
-/// lifetime. Index `u32::MAX` is reserved as a sentinel for "no selected operator"
-/// in the withdrawal assignment protocol.
+/// Indices are assigned sequentially from 0 and never reused, even after an operator is removed.
+/// Index `u32::MAX` is never assigned: withdrawals use it to mean "no selected operator".
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OperatorTable {
-    /// Next unassigned operator index for new registrations.
+    /// Index the next new operator will get.
     next_idx: OperatorIdx,
 
-    /// Vector of registered operators, sorted by operator index.
-    ///
-    /// **Invariant**: MUST be sorted by `OperatorEntry::idx` field.
+    /// Every operator ever registered, active or not.
     operators: SortedVec<OperatorEntry>,
 
-    /// Aggregated public key derived from operator MuSig2 keys that are currently active in the
-    /// N/N multisig.
+    /// MuSig2 aggregated key of the active operators.
     ///
-    /// This key is computed by aggregating the MuSig2 public keys of only those operators active
-    /// in the current N/N multisig (the bitmap stored in the last `covenant_history` entry),
-    /// using the MuSig2 key aggregation protocol. It serves as the collective public key for
-    /// multi-signature operations and is used for:
-    ///
-    /// - Generating deposit addresses for the bridge
-    /// - Verifying multi-signatures from the current operator set
-    /// - Representing the current N/N multisig set as a single cryptographic entity
-    ///
-    /// The key is automatically computed when the operator table is created or
-    /// updated, ensuring it always reflects the current active multisig participants.
+    /// Always matches the last entry of `covenant_history`.
     agg_key: BitcoinXOnlyPublicKey,
 
-    /// Append-only history of N/N multisig configurations across membership changes.
-    ///
-    /// Each entry stores the key-path-only P2TR script (merkle root = None) built from the
-    /// aggregated public key of the operator set at that time, alongside the bitmap of operators
-    /// active then. Storing the script avoids recomputing P2TR scripts during validation, and the
-    /// stable per-entry index lets deposits reference their notary set (see [`CovenantHistory`]).
+    /// Covenants across membership changes. The last entry holds the active operator set.
     covenant_history: CovenantHistory,
 }
 
@@ -331,21 +253,11 @@ impl SszDecode for OperatorTable {
 }
 
 impl OperatorTable {
-    /// Bootstraps an operator table with an initial active operator set.
-    ///
-    /// Every provided key is added and marked active, skipping any duplicates. The aggregated
-    /// MuSig2 key and the first N/N script are computed via the normal membership change flow so
-    /// script history starts with this initial configuration.
-    ///
-    /// Indices are assigned sequentially starting from 0.
-    ///
-    /// # Parameters
-    ///
-    /// - `operators` - Initial set of [`EvenPublicKey`] MuSig2 keys. Duplicate keys are ignored.
+    /// Creates a table with `operators` as the initial active set, skipping duplicate keys.
     ///
     /// # Panics
     ///
-    /// Panics if `operators` is empty. At least one operator is required.
+    /// Panics if `operators` is empty.
     pub fn from_operator_list(operators: &[EvenPublicKey]) -> Self {
         if operators.is_empty() {
             panic!(
@@ -369,7 +281,7 @@ impl OperatorTable {
         table
     }
 
-    /// Returns the number of registered operators.
+    /// Returns the number of registered operators, including inactive ones.
     pub fn len(&self) -> u32 {
         self.operators.len() as u32
     }
@@ -379,24 +291,20 @@ impl OperatorTable {
         self.operators.is_empty()
     }
 
-    /// Returns a slice of all registered operator entries.
+    /// Returns all registered operators, including inactive ones.
     pub fn operators(&self) -> &[OperatorEntry] {
         self.operators.as_slice()
     }
 
-    /// Returns the aggregated public key of the current active operators.
-    ///
-    /// This key is computed by aggregating the MuSig2 public keys of all active operators.
+    /// Returns the MuSig2 aggregated key of the active operators.
     pub fn agg_key(&self) -> &BitcoinXOnlyPublicKey {
         &self.agg_key
     }
 
-    /// Returns the full N/N multisig configuration history, in chronological order.
+    /// Returns the covenant history, oldest first.
     ///
-    /// Each [`Covenant`] pairs an N/N multisig script with the operator set that was active when it
-    /// was current (the last entry always corresponds to the current operator set). These are used
-    /// to validate slash and unstake transactions that reference stake connectors from those
-    /// historical operator sets.
+    /// Slash and unstake validation uses these, since a stake connector may belong to an earlier
+    /// operator set.
     pub fn covenant_history(&self) -> &CovenantHistory {
         &self.covenant_history
     }
@@ -406,33 +314,17 @@ impl OperatorTable {
         self.covenant_history.get(idx)
     }
 
-    /// Returns the index of the current N/N multisig configuration.
-    ///
-    /// New deposits record this index to bind their notary set to the active configuration.
+    /// Returns the index of the current covenant.
     pub fn current_covenant_idx(&self) -> CovenantIdx {
         self.covenant_history.current_idx()
     }
 
-    /// Returns the current N/N multisig configuration for the active operator set.
-    ///
-    /// The latest configuration is the last entry in the history and is reused for validating new
-    /// slash transactions and stake connectors without recomputing.
+    /// Returns the current covenant.
     pub fn current_covenant(&self) -> &Covenant {
         self.covenant_history.current()
     }
 
-    /// Retrieves an operator entry by its unique index.
-    ///
-    /// Uses binary search for O(log n) lookup performance.
-    ///
-    /// # Parameters
-    ///
-    /// - `idx` - The unique operator index to search for
-    ///
-    /// # Returns
-    ///
-    /// - `Some(&OperatorEntry)` if the operator exists
-    /// - `None` if no operator with the given index is found
+    /// Returns the operator with the given index, or `None` if there is none.
     pub fn get(&self, idx: OperatorIdx) -> Option<&OperatorEntry> {
         self.operators
             .as_slice()
@@ -441,48 +333,32 @@ impl OperatorTable {
             .map(|i| &self.operators.as_slice()[i])
     }
 
-    /// Returns whether this operator is currently active in the N/N multisig set.
+    /// Returns whether the operator is active in the current N/N multisig.
     ///
-    /// Active operators are eligible for new task assignments, while inactive operators
-    /// are preserved in the table but not assigned new tasks.
-    ///
-    /// # Returns
-    ///
-    /// `true` if the operator is active, `false` otherwise (even if the index is
-    /// out-of-bounds).
+    /// Returns `false` for an unknown index.
     pub fn is_active(&self, idx: OperatorIdx) -> bool {
         self.active_operators().is_active(idx)
     }
 
-    /// Returns a reference to the bitmap of currently active operators.
-    ///
-    /// The bitmap tracks which operators are currently active in the N/N multisig configuration.
-    /// It is the membership recorded in the latest `covenant_history` entry and is used for
-    /// assignment creation and deposit processing.
+    /// Returns the bitmap of currently active operators.
     pub fn active_operators(&self) -> &OperatorBitmap {
         self.current_covenant().operators()
     }
 
-    /// Atomically applies membership changes by adding new operators and removing existing ones,
-    /// then recalculates the aggregated key.
+    /// Adds and removes operators. If the active set changed, also updates the aggregated key and
+    /// records the new covenant.
     ///
-    /// After recalculating, the new N/N script is appended to `covenant_history` so the latest
-    /// script remains accessible while older entries continue to support validation for previous
-    /// operator configurations.
+    /// A key that is already registered is skipped, even if its operator is inactive. A removed
+    /// operator therefore cannot rejoin with the same key.
     ///
-    /// # Processing Order
-    ///
-    /// Additions are processed before removals. If an operator index appears in both parameters,
-    /// the removal will override the addition's `is_active` value.
+    /// Additions are processed before removals, so a removal wins if it names an index that was
+    /// just added.
     ///
     /// # Panics
     ///
     /// Panics if:
-    /// - The changes would result in no active operators
-    /// - Sequential operator insertion fails (bitmap index management error)
-    /// - `next_idx` reaches `u32::MAX` when inserting new operators (since operator indices are
-    ///   never reused, this limits the total number of unique operators that can ever be registered
-    ///   to `u32::MAX - 1` over the bridge's lifetime; `u32::MAX` is reserved as a sentinel)
+    /// - The changes would leave no active operators
+    /// - `next_idx` reaches `u32::MAX`, which is reserved
     pub fn apply_membership_changes(
         &mut self,
         add_members: &[EvenPublicKey],
@@ -527,18 +403,11 @@ impl OperatorTable {
         self.covenant_history.push(Covenant::new(script, active));
     }
 
-    /// Adds new operators to the table and marks them as active.
-    ///
-    /// # Duplicate Keys
-    ///
-    /// Duplicate public keys are **NOT** allowed. If an operator already exists in the table,
-    /// the duplicate addition is ignored, and the existing operator remains unaffected.
+    /// Registers new operators and marks them active in `active`, skipping known keys.
     ///
     /// # Panics
     ///
-    /// Panics if:
-    /// - Sequential operator insertion fails (bitmap index management error)
-    /// - `next_idx` reaches `u32::MAX` (reserved as the "no selected operator" sentinel)
+    /// Panics if `next_idx` reaches `u32::MAX`.
     fn add_operators(&mut self, active: &mut OperatorBitmap, operators: &[EvenPublicKey]) {
         for musig2_pk in operators {
             // Check if it already exists in the table (which handles both existing operators
@@ -571,7 +440,7 @@ impl OperatorTable {
         }
     }
 
-    /// Deactivates existing operators by their indices.
+    /// Marks operators inactive in `active`, skipping unknown indices.
     fn remove_operators(&mut self, active: &mut OperatorBitmap, indices: &[OperatorIdx]) {
         for &idx in indices {
             // Only update if the operator exists

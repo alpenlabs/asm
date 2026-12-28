@@ -1,17 +1,7 @@
-//! Bridge V1 Subprotocol State
+//! Persistent state of the bridge subprotocol.
 //!
-//! This crate holds the persistent state for the Strata bridge subprotocol,
-//! separate from the state transition logic in `strata-asm-proto-bridge`.
-//!
-//! The state consists of several key components:
-//!
-//! - **Operators**: Entities that process withdrawals and maintain bridge security
-//! - **Deposits**: Bitcoin UTXOs locked to N/N multisig operator addresses
-//! - **Assignments**: Task assignments linking deposits to specific operators
-//! - **Withdrawals**: Commands for operators to release funds from the multisig.
-//!
-//! The main entry point is [`BridgeStateV1`], the state container the
-//! subprotocol crate operates on.
+//! The state transition logic lives in `strata-asm-proto-bridge`. The main entry point is
+//! [`BridgeStateV1`].
 
 pub mod assignment;
 pub mod bridge;

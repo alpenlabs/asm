@@ -1,8 +1,4 @@
-//! Operator Assignment Management
-//!
-//! This module contains types and tables for managing operator assignments to deposits.
-//! Assignments link specific deposit UTXOs to operators who are responsible for processing
-//! the corresponding withdrawal requests within specified deadlines.
+//! Assignments of withdrawals to operators, and the table that tracks them.
 
 use std::cmp::Ordering;
 
@@ -31,38 +27,30 @@ use crate::{
 /// Links a deposit UTXO to the operator responsible for fulfilling its withdrawal.
 #[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 pub struct AssignmentEntry {
-    /// Deposit entry that has been assigned
+    /// Deposit that backs the withdrawal.
     deposit_entry: DepositEntry,
 
-    /// The Bitcoin output this assignment must pay out: destination and amount.
+    /// Destination and amount, before the operator fee is deducted.
     withdrawal_output: WithdrawalOutput,
 
-    /// Amount the operator can take as fees for processing the withdrawal.
-    ///
-    /// Deducted from the withdrawal amount: the user receives the net amount
-    /// (see [`net_amount`](Self::net_amount)) and the operator keeps this fee.
+    /// Fee the operator keeps, deducted from the withdrawal amount.
     operator_fee: BitcoinAmount,
 
-    /// Index of the operator currently assigned to execute this withdrawal.
+    /// Operator currently assigned to this withdrawal.
     ///
-    /// If they successfully front the withdrawal based on `withdrawal_output` by the
-    /// [`fulfillment_deadline`](Self::fulfillment_deadline), they are able to unlock their claim.
+    /// They can unlock their claim if they fulfill it by the
+    /// [`fulfillment_deadline`](Self::fulfillment_deadline).
     current_assignee: OperatorIdx,
 
-    /// Bitmap of operators who were previously assigned to this withdrawal.
+    /// Operators who were assigned this withdrawal and missed the deadline.
     ///
-    /// When a withdrawal is reassigned, the current assignee is marked in this
-    /// bitmap before a new operator is selected. This prevents reassigning to
-    /// operators who have already failed to execute the withdrawal.
+    /// They are skipped on reassignment until every eligible operator has been tried.
     previous_assignees: OperatorBitmap,
 
-    /// Bitcoin block height deadline for withdrawal execution.
+    /// Last Bitcoin block height at which the fulfillment transaction counts.
     ///
-    /// The deadline is inclusive: the withdrawal fulfillment transaction must land in a block at
-    /// or before this height for the operator to be eligible for
-    /// [`ClaimUnlock`](strata_asm_bridge_types::OperatorClaimUnlockV0). An assignment made at
-    /// height `H` with an assignment duration of `D` is therefore fulfillable in blocks
-    /// `H+1..=H+D`.
+    /// The deadline is inclusive: an assignment made at height `H` with a duration of `D` can be
+    /// fulfilled in blocks `H+1..=H+D`.
     fulfillment_deadline: L1Height,
 }
 
@@ -81,14 +69,16 @@ impl Ord for AssignmentEntry {
 impl AssignmentEntry {
     /// Creates a new assignment, selecting the assignee from the deposit's eligible operators.
     ///
-    /// Honors the withdrawal intent's preferred operator when it is still eligible; otherwise
-    /// picks one deterministically at random.
-    ///
-    /// Returns [`WithdrawalAssignmentError::NoEligibleOperators`] if no operator from the
-    /// deposit's notary set is currently active.
+    /// Honors the withdrawal intent's preferred operator when it is eligible; otherwise picks one
+    /// deterministically at random.
     ///
     /// `notary_operators` is the bitmap of the deposit's notary set, resolved by the caller from
     /// the deposit's [`covenant_idx`](DepositEntry::covenant_idx).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WithdrawalAssignmentError::NoEligibleOperators`] if no operator from the
+    /// deposit's notary set is currently active.
     pub fn create(
         deposit_entry: DepositEntry,
         withdrawal_intent: WithdrawalIntent,
@@ -127,7 +117,7 @@ impl AssignmentEntry {
         })
     }
 
-    /// Returns the deposit index associated with this assignment.
+    /// Returns the index of the deposit backing this assignment.
     pub fn deposit_idx(&self) -> u32 {
         self.deposit_entry.idx()
     }
@@ -137,7 +127,7 @@ impl AssignmentEntry {
         self.deposit_entry.covenant_idx()
     }
 
-    /// Returns a reference to the withdrawal output.
+    /// Returns the withdrawal destination and amount, before the operator fee is deducted.
     pub fn withdrawal_output(&self) -> &WithdrawalOutput {
         &self.withdrawal_output
     }
@@ -237,20 +227,12 @@ fn select_random_operator(
         .ok_or(WithdrawalAssignmentError::NoEligibleOperators { deposit_idx })
 }
 
-/// A table of operator assignments, kept sorted by deposit index.
-///
-/// # Ordering Invariant
-///
-/// The entries **MUST** stay sorted by deposit index; this is what makes
-/// [`get`](Self::get) an O(log n) binary search.
+/// Live assignments, sorted by deposit index.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AssignmentTable {
-    /// Assignment entries, sorted by deposit index.
     assignments: SortedVec<AssignmentEntry>,
 
-    /// The duration (in blocks) for which the operator is assigned to fulfill the withdrawal.
-    /// If the operator fails to complete the withdrawal within this period, the assignment
-    /// will be reassigned to another operator.
+    /// Number of blocks an operator has to fulfill a withdrawal before it is reassigned.
     assignment_duration: u16,
 }
 
@@ -364,22 +346,16 @@ impl AssignmentTable {
         }
     }
 
-    /// Reassigns every assignment whose deadline has passed as of `l1_block`, returning references
-    /// to the reassigned entries.
+    /// Reassigns every assignment whose deadline is at or before `l1_block`, and returns the
+    /// reassigned entries.
     ///
-    /// Keeps withdrawals from stalling on unresponsive operators.
-    ///
-    /// A `Vec` is returned rather than an iterator because reassignment is an eager, fallible,
-    /// in-place mutation: every expired entry has to be reassigned (or the call aborted) before
-    /// any result is meaningful, so there is nothing to lazily defer.
+    /// A `Vec` is returned rather than an iterator because every expired entry has to be
+    /// reassigned, or the call aborted, before any result is meaningful.
     ///
     /// # Errors
     ///
-    /// Returns [`WithdrawalAssignmentError`] on the first expired assignment with no eligible
-    /// operator to take it, and does not attempt the remaining ones. Since
-    /// [`AssignmentEntry::reassign`] mutates in
-    /// place, entries processed before the failure are already reassigned — this is not rolled
-    /// back.
+    /// Stops at the first expired assignment that cannot be reassigned. Entries reassigned before
+    /// the failure are not rolled back.
     pub fn reassign_expired_assignments(
         &mut self,
         covenant_history: &CovenantHistory,
@@ -414,10 +390,10 @@ impl AssignmentTable {
         Ok(reassigned)
     }
 
-    /// Builds an assignment entry for `deposit_entry` (see [`AssignmentEntry::create`]), deriving
-    /// the fulfillment deadline from this table's assignment duration and the current L1 height.
+    /// Creates an assignment (see [`AssignmentEntry::create`]) with a deadline of
+    /// `assignment_duration` blocks after `l1_block`.
     ///
-    /// The entry is returned, not inserted — call [`insert`](Self::insert) to add it.
+    /// The entry is returned, not inserted. Call [`insert`](Self::insert) to add it.
     pub fn build_assignment(
         &self,
         deposit_entry: DepositEntry,

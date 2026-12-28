@@ -10,17 +10,7 @@ use strata_test_utils_arb::ArbitraryGenerator;
 
 use crate::bridge::BridgeStateV1;
 
-/// Helper function to create a test bridge state and associated operator keys.
-///
-/// This function initializes a `BridgeStateV1` with a randomly generated number of operators
-/// (between 2 and 5), a fixed denomination, and an assignment duration. It returns the
-/// initialized state along with the private keys of the operators, which can be used for
-/// signing test transactions.
-///
-/// # Returns
-///
-/// - `(BridgeStateV1, Vec<EvenSecretKey>)` - A tuple containing the initialized bridge state and a
-///   vector of `EvenSecretKey` for the operators.
+/// Creates a bridge state with 2 to 5 random operators, and returns it with their private keys.
 pub fn create_test_state() -> (BridgeStateV1, Vec<EvenSecretKey>) {
     let mut rng = rand::thread_rng();
     let num_operators = rng.gen_range(2..=5);
@@ -40,16 +30,7 @@ pub fn create_test_state() -> (BridgeStateV1, Vec<EvenSecretKey>) {
     (bridge_state, privkeys)
 }
 
-/// Helper function to add multiple test deposits to the bridge state.
-///
-/// Creates the specified number of deposits with randomly generated deposit info,
-/// but ensures each deposit uses the bridge's expected denomination amount.
-/// Each deposit is processed through the full validation pipeline.
-///
-/// # Parameters
-///
-/// - `state` - Mutable reference to the bridge state to add deposits to
-/// - `count` - Number of deposits to create and add
+/// Adds `count` random deposits of the bridge denomination and returns them.
 pub fn add_deposits(state: &mut BridgeStateV1, count: usize) -> Vec<DepositInfo> {
     let mut arb = ArbitraryGenerator::new();
     let mut infos = Vec::new();
@@ -62,16 +43,7 @@ pub fn add_deposits(state: &mut BridgeStateV1, count: usize) -> Vec<DepositInfo>
     infos
 }
 
-/// Helper function to add deposits and immediately create withdrawal assignments.
-///
-/// This is a convenience function that combines deposit creation with assignment
-/// creation. For each deposit added, it creates a corresponding withdrawal intent
-/// and assignment. This simulates a complete deposit-to-assignment flow for testing.
-///
-/// # Parameters
-///
-/// - `state` - Mutable reference to the bridge state
-/// - `count` - Number of deposit-assignment pairs to create
+/// Adds `count` deposits and assigns a random withdrawal to each.
 pub fn add_deposits_and_assignments(state: &mut BridgeStateV1, count: usize) {
     add_deposits(state, count);
     let mut arb = ArbitraryGenerator::new();
