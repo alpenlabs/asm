@@ -4597,7 +4597,7 @@ dependencies = [
 [[package]]
 name = "moho-recursive-proof"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?tag=v0.6.0#6c2ec2d37bb376a74be914d779b72e67afecf99c"
+source = "git+https://github.com/alpenlabs/moho?rev=8175ec4160758c8f4b4617a2aa81c429960235f0#8175ec4160758c8f4b4617a2aa81c429960235f0"
 dependencies = [
  "k256 0.14.0",
  "moho-types",
@@ -4614,7 +4614,7 @@ dependencies = [
 [[package]]
 name = "moho-runtime-impl"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?tag=v0.6.0#6c2ec2d37bb376a74be914d779b72e67afecf99c"
+source = "git+https://github.com/alpenlabs/moho?rev=8175ec4160758c8f4b4617a2aa81c429960235f0#8175ec4160758c8f4b4617a2aa81c429960235f0"
 dependencies = [
  "moho-runtime-interface",
  "moho-types",
@@ -4625,7 +4625,7 @@ dependencies = [
 [[package]]
 name = "moho-runtime-interface"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?tag=v0.6.0#6c2ec2d37bb376a74be914d779b72e67afecf99c"
+source = "git+https://github.com/alpenlabs/moho?rev=8175ec4160758c8f4b4617a2aa81c429960235f0#8175ec4160758c8f4b4617a2aa81c429960235f0"
 dependencies = [
  "moho-types",
  "ssz",
@@ -4635,7 +4635,7 @@ dependencies = [
 [[package]]
 name = "moho-types"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?tag=v0.6.0#6c2ec2d37bb376a74be914d779b72e67afecf99c"
+source = "git+https://github.com/alpenlabs/moho?rev=8175ec4160758c8f4b4617a2aa81c429960235f0#8175ec4160758c8f4b4617a2aa81c429960235f0"
 dependencies = [
  "const-hex",
  "hex",

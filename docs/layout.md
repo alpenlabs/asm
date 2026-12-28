@@ -81,4 +81,4 @@ Under [`crates/subprotocols`](../crates/subprotocols). See
 
 Shared protocol types come from
 [strata-common](https://github.com/alpenlabs/strata-common) and the proof framework from
-[moho](https://github.com/alpenlabs/moho). Both are pinned by tag in the root `Cargo.toml`.
+[moho](https://github.com/alpenlabs/moho). Both are pinned in the root `Cargo.toml`.
