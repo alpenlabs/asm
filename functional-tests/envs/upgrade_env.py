@@ -35,8 +35,8 @@ class UpgradeEnv(ProverEnv):
         self, ectx: flexitest.EnvContext, service_name: str = "asm_rpc"
     ) -> OrchestratorConfig:
         config = super()._orchestrator_config(ectx, service_name)
-        source, _ = asm_v1_artifact()
-        config.asm_artifacts.append(AsmArtifact(spec_id=ASM_V1_SPEC_ID, source=source))
+        source, predicate = asm_v1_artifact()
+        config.asm_artifacts.append(AsmArtifact(predicate=predicate, source=source))
         return config
 
     def _execution_targets(self) -> list[ExecutionTargetConfig]:

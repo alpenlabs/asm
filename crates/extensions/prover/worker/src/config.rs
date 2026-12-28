@@ -4,7 +4,7 @@ use std::{fmt, num::NonZeroU32, path::PathBuf, time::Duration};
 
 use k256::schnorr::SigningKey;
 use serde::{Deserialize, Serialize};
-use strata_asm_common::SpecId;
+use strata_predicate::PredicateKey;
 
 /// Configuration for the proof orchestrator.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -24,11 +24,10 @@ pub struct OrchestratorConfig {
     /// is unavailable or lagging.
     pub moho: ArtifactSource,
 
-    /// Every ASM release this prover can prove.
+    /// Every ASM program this prover can prove with.
     ///
-    /// Each entry is loaded at startup and checked against the predicate the
-    /// execution registry lists for its spec, so a wrong ELF or key fails
-    /// before the worker runs.
+    /// Each entry is loaded at startup and checked against its predicate, so a
+    /// wrong ELF or key fails before the worker runs.
     pub asm_artifacts: Vec<AsmArtifactConfig>,
 
     /// How the worker obtains proofs. Omit for [`ProverMode::Generator`].
@@ -114,11 +113,12 @@ fn default_max_peer_failures() -> u32 {
     3
 }
 
-/// An ASM release this prover can prove and where to load it from.
+/// An ASM program this prover can prove with and where to load it from.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AsmArtifactConfig {
-    /// Spec the program implements.
-    pub spec_id: SpecId,
+    /// Predicate the loaded program must resolve to. The execution registry
+    /// gives the spec it implements.
+    pub predicate: PredicateKey,
 
     /// Where the program's host is constructed from.
     pub source: ArtifactSource,
@@ -180,10 +180,8 @@ mod tests {
     #[cfg(not(feature = "sp1"))]
     use {
         crate::{ProofBackend, ProverError, load_spec_host},
-        std::str::FromStr,
         strata_asm_proof_impl::program::AsmStepFormat,
         strata_asm_spec::StrataAsmSpec,
-        strata_predicate::PredicateKey,
     };
 
     use super::*;
@@ -198,7 +196,7 @@ mod tests {
         signing_key = "0202020202020202020202020202020202020202020202020202020202020202"
 
         [[asm_artifacts]]
-        spec_id = 0
+        predicate = "Bip340Schnorr:1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f"
 
         [asm_artifacts.source]
         kind = "native"
@@ -209,17 +207,16 @@ mod tests {
     #[tokio::test]
     async fn native_artifact_must_match_the_expected_predicate() {
         let config: OrchestratorConfig = toml::from_str(BASE).unwrap();
-        let source = &config.asm_artifacts[0].source;
-        let expected = PredicateKey::from_str(
-            "Bip340Schnorr:1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
-        )
-        .unwrap();
-        let host = load_spec_host(source, &expected, StrataAsmSpec, AsmStepFormat::Single)
+        let AsmArtifactConfig {
+            predicate: expected,
+            source,
+        } = &config.asm_artifacts[0];
+        let host = load_spec_host(source, expected, StrataAsmSpec, AsmStepFormat::Single)
             .await
             .unwrap();
-        assert_eq!(host.descriptor().predicate(), &expected);
+        assert_eq!(host.descriptor().predicate(), expected);
         let backend = ProofBackend::new(&config.moho, vec![host]).await.unwrap();
-        backend.asm_hosts.get(&expected).unwrap();
+        backend.asm_hosts.get(expected).unwrap();
 
         // Loading must check the derived key, not just trust the expected one.
         assert!(matches!(

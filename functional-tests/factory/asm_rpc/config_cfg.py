@@ -74,13 +74,13 @@ ArtifactSource = Sp1Artifact | NativeArtifact
 
 @dataclass
 class AsmArtifact:
-    """An ASM release the prover can prove, checked at startup against the predicate
-    that `[[execution.targets]]` lists for `spec_id`.
+    """An ASM program the prover can prove with, checked at startup against `predicate`.
+    `[[execution.targets]]` gives the spec it implements.
 
     Mirrors `AsmArtifactConfig` in crates/extensions/prover/worker/src/config.rs.
     """
 
-    spec_id: int
+    predicate: str
     source: ArtifactSource
 
 
@@ -148,7 +148,7 @@ class ExecutionTargetConfig:
 class ExecutionConfig:
     """Execution identity independent of optional proof generation."""
 
-    genesis_spec_id: int
+    genesis_predicate: str
     targets: list[ExecutionTargetConfig]
 
 

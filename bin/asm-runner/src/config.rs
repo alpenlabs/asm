@@ -15,12 +15,12 @@ const DEFAULT_ZMQ_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 /// Local capabilities and the chain's initial execution authority.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct ExecutionConfig {
-    /// Spec the chain starts under. Its predicate comes from the matching entry in `targets`.
-    pub genesis_spec_id: SpecId,
+    /// Predicate the chain starts under. Its entry in `targets` gives the genesis spec.
+    pub genesis_predicate: PredicateKey,
     pub targets: Vec<ExecutionTargetConfig>,
 }
 
-/// An immutable, one-to-one association between program identity and a spec ID.
+/// The spec that a program implements. Several programs may implement the same spec.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct ExecutionTargetConfig {
     pub predicate: PredicateKey,
@@ -146,7 +146,7 @@ mod tests {
     // them without matching field names or other values.
     const BASE: &str = r#"
         [execution]
-        genesis_spec_id = 0
+        genesis_predicate = "AlwaysAccept"
         [[execution.targets]]
         predicate = "AlwaysAccept"
         spec_id = 0

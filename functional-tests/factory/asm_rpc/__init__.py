@@ -142,7 +142,7 @@ def generate_asm_rpc_config(
         ),
         orchestrator=orchestrator,
         execution=ExecutionConfig(
-            genesis_spec_id=execution_targets[0].spec_id,
+            genesis_predicate=execution_targets[0].predicate,
             targets=execution_targets,
         ),
     )
