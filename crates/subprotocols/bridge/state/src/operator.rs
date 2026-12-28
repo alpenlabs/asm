@@ -491,7 +491,10 @@ impl OperatorTable {
 
 #[cfg(test)]
 mod tests {
-    use bitcoin::secp256k1::{SECP256K1, SecretKey};
+    use bitcoin::{
+        hex::DisplayHex,
+        secp256k1::{SECP256K1, SecretKey},
+    };
 
     use super::*;
 
@@ -508,6 +511,42 @@ mod tests {
         }
 
         keys
+    }
+
+    /// Builds a table from fixed keys, with operator 1 of 3 removed.
+    fn create_fixed_operator_table() -> OperatorTable {
+        let keys: Vec<_> = (1..=3u8)
+            .map(|byte| {
+                let sk = SecretKey::from_slice(&[byte; 32]).unwrap();
+                EvenPublicKey::from(sk.public_key(SECP256K1))
+            })
+            .collect();
+        let mut table = OperatorTable::from_operator_list(&keys);
+        table.apply_membership_changes(&[], &[1]);
+        table
+    }
+
+    /// Pins the consensus encoding of a covenant. The script is a variable-length byte list, even
+    /// though it is always 34 bytes long.
+    #[test]
+    fn test_covenant_ssz_layout() {
+        let table = create_fixed_operator_table();
+        let covenant = table.current_covenant();
+        let bytes = covenant.as_ssz_bytes();
+
+        let expected = concat!(
+            // Offsets of the script and the operator bitmap.
+            "08000000",
+            "2a000000",
+            // Script.
+            "5120590820c9e669a3366582c39d4e77da7123479f48ac0bd6e41bfaf2a47aeffdc3",
+            // Bitmap: length, offset of the bytes, bytes.
+            "03000000",
+            "08000000",
+            "05",
+        );
+        assert_eq!(bytes.to_lower_hex_string(), expected);
+        assert_eq!(&Covenant::from_ssz_bytes(&bytes).unwrap(), covenant);
     }
 
     #[test]
