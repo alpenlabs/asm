@@ -4,7 +4,10 @@ use bitcoin::{
     Amount, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Txid, Witness,
     absolute::LockTime, hashes::Hash, transaction::Version,
 };
-use proptest::{collection::vec, prelude::*};
+use proptest::{
+    collection::{SizeRange, vec},
+    prelude::*,
+};
 
 /// Goes past 252 bytes, where the length prefix grows from one byte to three.
 pub(crate) fn arb_bytes() -> impl Strategy<Value = Vec<u8>> {
@@ -53,4 +56,16 @@ prop_compose! {
             output,
         }
     }
+}
+
+/// Transactions that all have different txids, as in a real block.
+pub(crate) fn arb_distinct_txs(
+    count: impl Into<SizeRange>,
+) -> impl Strategy<Value = Vec<Transaction>> {
+    vec(arb_tx(), count).prop_map(|mut txs| {
+        for (idx, tx) in txs.iter_mut().enumerate() {
+            tx.lock_time = LockTime::from_consensus(idx as u32);
+        }
+        txs
+    })
 }

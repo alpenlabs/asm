@@ -36,7 +36,6 @@ ssz = [
 strata-test-utils-btc.workspace = true
 
 proptest.workspace = true
-rand.workspace = true
 
 [lints]
 workspace = true

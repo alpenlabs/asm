@@ -107,10 +107,62 @@ impl TxidInclusionProof {
 
 #[cfg(test)]
 mod tests {
-    use bitcoin::hashes::Hash;
+    use bitcoin::{TxMerkleNode, hashes::Hash, merkle_tree};
+    use proptest::{prelude::*, sample::Index};
     use strata_test_utils_btc::BtcMainnetSegment;
 
     use super::*;
+    use crate::test_utils::arb_distinct_txs;
+
+    fn bitcoin_txid_root(txs: &[Transaction]) -> Buf32 {
+        let txids = txs
+            .iter()
+            .map(|tx| TxMerkleNode::from_raw_hash(tx.compute_txid().to_raw_hash()));
+        let root = merkle_tree::calculate_root(txids).expect("transactions are not empty");
+        Buf32::from(root.to_byte_array())
+    }
+
+    proptest! {
+        #[test]
+        fn proof_verifies_for_every_position(txs in arb_distinct_txs(1..20)) {
+            let root = bitcoin_txid_root(&txs);
+            for (idx, tx) in txs.iter().enumerate() {
+                let proof = TxidInclusionProof::generate(&txs, idx as u32).expect("valid index");
+                prop_assert!(proof.verify(tx, root, txs.len()), "idx={}", idx);
+            }
+        }
+
+        #[test]
+        fn altered_proof_is_rejected(
+            txs in arb_distinct_txs(2..20),
+            idx in any::<Index>(),
+            other_position in prop_oneof![0..32u32, any::<u32>()],
+            level in any::<Index>(),
+            flipped_byte in 0..32usize,
+            flipped_bits in 1..=u8::MAX,
+        ) {
+            let root = bitcoin_txid_root(&txs);
+            let idx = idx.index(txs.len());
+            let tx = &txs[idx];
+            let proof = TxidInclusionProof::generate(&txs, idx as u32).expect("valid index");
+            let siblings = proof.siblings().to_vec();
+
+            if other_position != proof.position() {
+                let moved = TxidInclusionProof::new(other_position, siblings.clone());
+                prop_assert!(!moved.verify(tx, root, txs.len()));
+            }
+
+            let mut corrupted = siblings.clone();
+            corrupted[level.index(siblings.len())].0[flipped_byte] ^= flipped_bits;
+            let corrupted = TxidInclusionProof::new(proof.position(), corrupted);
+            prop_assert!(!corrupted.verify(tx, root, txs.len()));
+
+            let shortened = siblings[..siblings.len() - 1].to_vec();
+            let shortened = TxidInclusionProof::new(proof.position(), shortened);
+            // Checked against the root it does reach, so only the depth check can reject it.
+            prop_assert!(!shortened.verify(tx, shortened.compute_root(tx), txs.len()));
+        }
+    }
 
     #[test]
     fn test_l1_tx_proof() {

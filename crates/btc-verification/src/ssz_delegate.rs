@@ -113,44 +113,98 @@ pub type HeaderVerificationStateRef<'a> = SszDelegateRef<'a, HeaderVerificationS
 
 #[cfg(test)]
 mod tests {
+    use proptest::{prelude::*, sample::select};
     use ssz::{
         Encode,
         view::{DecodeView, SszTypeInfo},
     };
     use ssz_types::view::ToOwnedSsz;
-    use strata_identifiers::L1BlockCommitment;
+    use strata_identifiers::{Buf32, L1BlockCommitment, L1BlockId};
     use tree_hash::TreeHash;
 
     use super::*;
     use crate::L1Anchor;
 
-    fn sample_state_on(network: Network) -> HeaderVerificationState {
-        let anchor = L1Anchor {
+    fn sample_state() -> HeaderVerificationState {
+        HeaderVerificationState::init(L1Anchor {
             block: L1BlockCommitment::default(),
             next_target: 0x1d00ffff,
             epoch_start_timestamp: 1_231_006_505,
-            network,
-        };
-        HeaderVerificationState::init(anchor)
+            network: Network::Bitcoin,
+        })
     }
 
-    fn sample_state() -> HeaderVerificationState {
-        sample_state_on(Network::Bitcoin)
+    prop_compose! {
+        fn arb_state()(
+            network in select(vec![
+                Network::Bitcoin,
+                Network::Testnet,
+                Network::Signet,
+                Network::Regtest,
+            ]),
+            height in any::<u32>(),
+            blkid in any::<[u8; 32]>(),
+            next_block_target in any::<u32>(),
+            epoch_start_timestamp in any::<u32>(),
+            buffer in any::<[u32; TIMESTAMPS_FOR_MEDIAN]>(),
+            head in 0..TIMESTAMPS_FOR_MEDIAN,
+            work in any::<[u8; 32]>(),
+        ) -> HeaderVerificationState {
+            HeaderVerificationState::from_parts(
+                BtcParams::from(Params::from(network)),
+                L1BlockCommitment::new(height, L1BlockId::from(Buf32::from(blkid))),
+                next_block_target,
+                epoch_start_timestamp,
+                TimestampStore::from_parts(buffer, head),
+                BtcWork::from_le_bytes(work),
+            )
+        }
     }
 
-    #[test]
-    fn ssz_roundtrip() {
-        for network in [
-            Network::Bitcoin,
-            Network::Testnet,
-            Network::Signet,
-            Network::Regtest,
-        ] {
-            let state = sample_state_on(network);
+    /// Both ways of decoding must reject `bytes` with the same error.
+    fn assert_both_decoders_reject(bytes: &[u8]) {
+        let error = <HeaderVerificationState as ssz::Decode>::from_ssz_bytes(bytes)
+            .expect_err("invalid state must be rejected");
+        let view =
+            HeaderVerificationStateRef::from_ssz_bytes(bytes).expect("delegate encoding is valid");
+        assert_eq!(
+            ToOwnedSsz::<HeaderVerificationState>::try_to_owned(&view),
+            Err(error)
+        );
+    }
+
+    proptest! {
+        #[test]
+        fn state_and_view_roundtrip(state in arb_state()) {
             let bytes = state.as_ssz_bytes();
-            let decoded =
-                <HeaderVerificationState as ssz::Decode>::from_ssz_bytes(&bytes).expect("decode");
-            assert_eq!(state, decoded);
+            let decoded = <HeaderVerificationState as ssz::Decode>::from_ssz_bytes(&bytes)
+                .expect("decode");
+            prop_assert_eq!(&decoded, &state);
+
+            let view = HeaderVerificationStateRef::from_ssz_bytes(&bytes).expect("view decode");
+            prop_assert_eq!(
+                view.tree_hash_root::<tree_hash::Sha256Hasher>(),
+                state.tree_hash_root::<tree_hash::Sha256Hasher>()
+            );
+            prop_assert_eq!(ToOwnedSsz::try_to_owned(&view).expect("materializes"), state);
+        }
+
+        #[test]
+        fn decode_rejects_unknown_network(state in arb_state(), network_id in 4..=u8::MAX) {
+            let mut bytes = state.as_ssz_bytes();
+            // The network id is the first byte of the fixed-size container.
+            bytes[0] = network_id;
+            assert_both_decoders_reject(&bytes);
+        }
+
+        #[test]
+        fn decode_rejects_out_of_bounds_head(
+            state in arb_state(),
+            head in TIMESTAMPS_FOR_MEDIAN as u8..=u8::MAX,
+        ) {
+            let mut delegate = state.into_delegate();
+            delegate.block_timestamp_history.head = head;
+            assert_both_decoders_reject(&delegate.as_ssz_bytes());
         }
     }
 
@@ -173,52 +227,6 @@ mod tests {
         assert_eq!(
             <HeaderVerificationStateRef<'_> as tree_hash::TreeHash>::tree_hash_type(),
             <HeaderVerificationState as tree_hash::TreeHash>::tree_hash_type(),
-        );
-    }
-
-    #[test]
-    fn view_roundtrip() {
-        let state = sample_state();
-        let bytes = state.as_ssz_bytes();
-        let view = HeaderVerificationStateRef::from_ssz_bytes(&bytes).expect("view decode");
-        assert_eq!(
-            ToOwnedSsz::try_to_owned(&view).expect("materializes"),
-            state
-        );
-        assert_eq!(
-            view.tree_hash_root::<tree_hash::Sha256Hasher>(),
-            state.tree_hash_root::<tree_hash::Sha256Hasher>()
-        );
-    }
-
-    #[test]
-    fn decode_rejects_unknown_network() {
-        let mut bytes = sample_state().as_ssz_bytes();
-        // The network id is the first byte of the fixed-size container.
-        bytes[0] = 42;
-        let error = <HeaderVerificationState as ssz::Decode>::from_ssz_bytes(&bytes)
-            .expect_err("unknown network must be rejected");
-        let view =
-            HeaderVerificationStateRef::from_ssz_bytes(&bytes).expect("delegate encoding is valid");
-        assert_eq!(
-            ToOwnedSsz::<HeaderVerificationState>::try_to_owned(&view),
-            Err(error)
-        );
-    }
-
-    #[test]
-    fn decode_rejects_out_of_bounds_head() {
-        let state = sample_state();
-        let mut delegate = state.into_delegate();
-        delegate.block_timestamp_history.head = TIMESTAMPS_FOR_MEDIAN as u8;
-        let bytes = delegate.as_ssz_bytes();
-        let error = <HeaderVerificationState as ssz::Decode>::from_ssz_bytes(&bytes)
-            .expect_err("out-of-bounds head must be rejected");
-        let view =
-            HeaderVerificationStateRef::from_ssz_bytes(&bytes).expect("delegate encoding is valid");
-        assert_eq!(
-            ToOwnedSsz::<HeaderVerificationState>::try_to_owned(&view),
-            Err(error)
         );
     }
 }

@@ -253,9 +253,11 @@ pub(crate) fn witness_commitment_from_coinbase(
 #[cfg(test)]
 mod tests {
     use bitcoin::Witness;
+    use proptest::{prelude::*, sample::Index};
     use strata_test_utils_btc::BtcMainnetSegment;
 
     use super::*;
+    use crate::test_utils::{arb_bytes, arb_distinct_txs};
 
     #[test]
     fn test_block_with_valid_witness() {
@@ -325,37 +327,6 @@ mod tests {
         let valid_inclusion_proof =
             TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
         check_block_integrity(&block, Some(&valid_inclusion_proof)).unwrap();
-    }
-
-    /// A block whose coinbase omits the witness commitment but that still carries witness data must
-    /// be rejected. This is the combination BIP141 forbids: the commitment may be omitted only for
-    /// fully witness-free blocks. Because txids exclude witness data, attaching witness to a legacy
-    /// block leaves the header's merkle root valid, so the merkle check alone cannot catch it — the
-    /// explicit `UncommittedWitnessData` guard must.
-    #[test]
-    fn test_uncommitted_witness_data_rejected() {
-        let btc_chain = BtcMainnetSegment::load();
-        let mut block = btc_chain.get_block_at(40321).unwrap();
-
-        // This legacy block has no witness commitment and verifies as-is.
-        assert!(witness_commitment_from_coinbase(&block.txdata[0]).is_none());
-        check_block_integrity(&block, None).unwrap();
-
-        // Attach uncommitted witness data to a transaction input.
-        let mut witness = Witness::new();
-        witness.push([0x42u8; 32]);
-        block.txdata[0].input[0].witness = witness;
-
-        // The merkle root still matches (txids are unchanged by witness edits)...
-        assert_eq!(
-            compute_merkle_root(&block).unwrap(),
-            block.header.merkle_root,
-            "witness edits must not change the txid merkle root"
-        );
-
-        // ...yet the block must be rejected because the witness is uncommitted.
-        let err = check_block_integrity(&block, None).unwrap_err();
-        assert!(matches!(err, L1BodyError::UncommittedWitnessData));
     }
 
     /// Number of trailing transactions to repeat so that the merkle root does not change.
@@ -442,48 +413,74 @@ mod tests {
         }
     }
 
-    /// Bitcoin's own tree duplicates the last node of an odd-sized level. That duplication is
-    /// normal and must not be mistaken for a mutated body — if it were, the ASM would halt on
-    /// ordinary mainnet blocks, which is worse than the bug this check exists to catch.
-    #[test]
-    fn test_odd_transaction_counts_accepted() {
-        for tx_count in [1, 3, 5, 7, 9, 11] {
+    proptest! {
+        #[test]
+        fn roots_match_bitcoin(txdata in arb_distinct_txs(1..20)) {
+            let mut block = legacy_block(1);
+            block.txdata = txdata;
+            prop_assert_eq!(compute_merkle_root(&block).ok(), block.compute_merkle_root());
+            prop_assert_eq!(compute_witness_root(&block.txdata).ok(), block.witness_root());
+        }
+
+        /// Bitcoin's own tree duplicates the last node of an odd-sized level. That duplication is
+        /// normal and must not be mistaken for a mutated body. If it were, the ASM would halt on
+        /// ordinary mainnet blocks, which is worse than the bug this check exists to catch.
+        #[test]
+        fn honest_legacy_block_is_accepted(tx_count in 1..100usize) {
             let block = legacy_block(tx_count);
-            check_block_integrity(&block, None)
-                .unwrap_or_else(|e| panic!("{tx_count} transactions must verify, got {e}"));
+            let root = check_block_integrity(&block, None).expect("the honest block verifies");
+            prop_assert_eq!(root.0, block.header.merkle_root.to_byte_array());
+        }
+
+        /// CVE-2012-2459 on the legacy path: repeating the trailing transactions leaves the merkle
+        /// root untouched, so the root check cannot tell the mutated body from the honest one.
+        #[test]
+        fn merkle_mutation_is_rejected_legacy(
+            // Every level of a power-of-two tree is even, so there is nothing to repeat.
+            tx_count in (3..100usize).prop_filter("power of two", |n| !n.is_power_of_two()),
+        ) {
+            let block = legacy_block(tx_count);
+            let mutated = mutate(&block);
+            prop_assert!(mutated.txdata.len() > tx_count, "the body grew");
+
+            // The premise of the attack: the header still commits to the mutated body, so nothing
+            // about the root gives it away.
+            prop_assert_eq!(
+                mutated.compute_merkle_root(),
+                Some(block.header.merkle_root),
+                "the mutation must not change the merkle root, or this test proves nothing"
+            );
+
+            // Which leaves the duplicate check as the only thing that can reject it.
+            let err = check_block_integrity(&mutated, None).unwrap_err();
+            prop_assert!(matches!(err, L1BodyError::DuplicateTransaction), "{}", err);
+        }
+
+        /// BIP141 lets a coinbase omit the witness commitment only if the block has no witness
+        /// data. Txids exclude witness data, so attaching some to a legacy block leaves the
+        /// header's merkle root valid. Only the explicit `UncommittedWitnessData` guard can catch
+        /// it.
+        #[test]
+        fn uncommitted_witness_data_is_rejected(
+            tx_count in 1..20usize,
+            idx in any::<Index>(),
+            witness_item in arb_bytes(),
+        ) {
+            let mut block = legacy_block(tx_count);
+            block.txdata[idx.index(tx_count)].input[0].witness.push(witness_item);
+
+            prop_assert_eq!(
+                compute_merkle_root(&block).unwrap(),
+                block.header.merkle_root,
+                "witness edits must not change the txid merkle root"
+            );
+
+            let err = check_block_integrity(&block, None).unwrap_err();
+            prop_assert!(matches!(err, L1BodyError::UncommittedWitnessData), "{}", err);
         }
     }
 
-    /// CVE-2012-2459 on the legacy path: repeating the trailing transactions leaves the merkle root
-    /// untouched, so the root check cannot tell the mutated body from the honest one.
-    #[test]
-    fn test_merkle_mutation_rejected_legacy() {
-        let block = legacy_block(5);
-        check_block_integrity(&block, None).expect("the honest block verifies");
-
-        let mutated = mutate(&block);
-        assert_eq!(mutated.txdata.len(), 6, "the body grew");
-
-        // The premise of the attack: the header still commits to the mutated body, so nothing
-        // about the root gives it away.
-        let unchecked_root = {
-            let hashes = mutated
-                .txdata
-                .iter()
-                .map(|tx| Buf32::from(compute_txid(tx).to_byte_array()));
-            TxMerkleNode::from_byte_array(merkle_root(hashes).unwrap().0)
-        };
-        assert_eq!(
-            unchecked_root, block.header.merkle_root,
-            "the mutation must not change the merkle root, or this test proves nothing"
-        );
-
-        // Which leaves the duplicate check as the only thing that can reject it.
-        let err = check_block_integrity(&mutated, None).unwrap_err();
-        assert!(matches!(err, L1BodyError::DuplicateTransaction), "{err}");
-    }
-
-    /// The same attack on the segwit path, which never compares the txid merkle root directly.
+    /// The same mutation on the segwit path, which never compares the txid merkle root directly.
     ///
     /// Every other check still passes on the mutated body — the witness commitment matches and the
     /// coinbase inclusion proof verifies against the real header — so the duplicate check is the

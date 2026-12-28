@@ -132,6 +132,7 @@ pub(crate) fn merkle_tree_depth(leaf_count: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use bitcoin::{TxMerkleNode, hashes::Hash, merkle_tree};
+    use proptest::{collection::vec, prelude::*, sample::Index};
 
     use super::*;
 
@@ -163,6 +164,22 @@ mod tests {
                     "count={count} idx={idx}"
                 );
             }
+        }
+    }
+
+    proptest! {
+        /// Reaches deeper trees than the exhaustive test above.
+        #[test]
+        fn random_leaves_match_bitcoin(
+            leaves in vec(any::<[u8; 32]>().prop_map(Buf32::from), 1..500),
+            idx in any::<Index>(),
+        ) {
+            let expected = bitcoin_root(&leaves);
+            prop_assert_eq!(merkle_root(leaves.iter().copied()), Some(expected));
+
+            let idx = idx.index(leaves.len());
+            let path = merkle_path(leaves.clone(), idx as u32).expect("valid index");
+            prop_assert_eq!(merkle_root_from_path(leaves[idx], path, idx as u32), expected);
         }
     }
 
