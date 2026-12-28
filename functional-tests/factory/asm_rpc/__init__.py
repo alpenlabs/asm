@@ -42,6 +42,7 @@ class AsmRpcFactory(flexitest.Factory):
         execution_targets: list[ExecutionTargetConfig],
         orchestrator: OrchestratorConfig | None = None,
         service_name: str = "asm_rpc",
+        zmq_heartbeat_interval: Duration | None = None,
     ) -> flexitest.Service:
         datadir = ctx.make_service_dir(service_name)
         envdd_path = Path(ctx.envdd_path)
@@ -59,6 +60,7 @@ class AsmRpcFactory(flexitest.Factory):
             output_path=config_toml_path,
             execution_targets=execution_targets,
             orchestrator=orchestrator,
+            zmq_heartbeat_interval=zmq_heartbeat_interval,
         )
 
         logfile = os.path.join(datadir, "service.log")
@@ -117,6 +119,7 @@ def generate_asm_rpc_config(
     output_path: str,
     execution_targets: list[ExecutionTargetConfig],
     orchestrator: OrchestratorConfig | None = None,
+    zmq_heartbeat_interval: Duration | None = None,
 ):
     """Generate ASM RPC configuration TOML file."""
     config = AsmRpcConfig(
@@ -133,6 +136,7 @@ def generate_asm_rpc_config(
             rpc_user="user",
             rpc_password="password",
             hashblock_connection_string=zmq_connection_string(bitcoind_props["zmq_hashblock"]),
+            zmq_heartbeat_interval=zmq_heartbeat_interval,
             retry_count=3,
             retry_interval=Duration(secs=1, nanos=0),
         ),

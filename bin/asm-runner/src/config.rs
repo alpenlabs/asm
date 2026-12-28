@@ -9,6 +9,9 @@ use strata_logging::LoggingInitConfig;
 use strata_predicate::PredicateKey;
 use strata_retry::RetryConfig;
 
+/// Default interval between the heartbeats the block watcher sends on its ZMQ connection.
+const DEFAULT_ZMQ_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
+
 /// Local capabilities and the chain's initial execution authority.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct ExecutionConfig {
@@ -93,6 +96,12 @@ pub(crate) struct BitcoinConfig {
     /// re-fetches the full block by RPC), so it subscribes to `hashblock`
     /// rather than shipping every full block over `rawblock`.
     pub hashblock_connection_string: String,
+    /// Interval between the heartbeats sent on the ZMQ connection. A connection
+    /// that does not answer one within the interval is closed and re-established.
+    ///
+    /// Defaults to [`DEFAULT_ZMQ_HEARTBEAT_INTERVAL`]. Zero disables heartbeats.
+    #[serde(default = "default_zmq_heartbeat_interval")]
+    pub zmq_heartbeat_interval: Duration,
     /// Retry policy applied to Bitcoin RPC calls. This is the *outer* retry
     /// layer; [`bitcoind_async_client::Client`] has its own narrow retry
     /// loop underneath that only covers transient transport hiccups and is
@@ -107,6 +116,10 @@ pub(crate) struct BitcoinConfig {
     pub retry_config: RetryConfig,
 }
 
+const fn default_zmq_heartbeat_interval() -> Duration {
+    DEFAULT_ZMQ_HEARTBEAT_INTERVAL
+}
+
 impl fmt::Debug for BitcoinConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BitcoinConfig")
@@ -117,6 +130,7 @@ impl fmt::Debug for BitcoinConfig {
                 "hashblock_connection_string",
                 &self.hashblock_connection_string,
             )
+            .field("zmq_heartbeat_interval", &self.zmq_heartbeat_interval)
             .field("retry_config", &self.retry_config)
             .finish()
     }
@@ -206,5 +220,42 @@ mod tests {
 
         assert!(config.logging.otlp_url.is_none());
         assert!(config.logging.extra_filter_directives.is_empty());
+    }
+
+    #[test]
+    fn zmq_heartbeat_interval_defaults_when_absent() {
+        let config: AsmRpcConfig = toml::from_str(BASE).expect("should parse");
+
+        assert_eq!(
+            config.bitcoin.zmq_heartbeat_interval, DEFAULT_ZMQ_HEARTBEAT_INTERVAL,
+            "an absent interval must fall back to the default"
+        );
+    }
+
+    #[test]
+    fn zmq_heartbeat_interval_is_read_from_the_bitcoin_section() {
+        // `[bitcoin]` is the last table in `BASE`, so an appended key belongs to it.
+        let toml_src = format!("{BASE}\nzmq_heartbeat_interval = {{ secs = 5, nanos = 0 }}\n");
+
+        let config: AsmRpcConfig = toml::from_str(&toml_src).expect("should parse");
+
+        assert_eq!(
+            config.bitcoin.zmq_heartbeat_interval,
+            Duration::from_secs(5),
+            "a configured interval must replace the default"
+        );
+    }
+
+    #[test]
+    fn zmq_heartbeat_interval_of_zero_is_accepted() {
+        let toml_src = format!("{BASE}\nzmq_heartbeat_interval = {{ secs = 0, nanos = 0 }}\n");
+
+        let config: AsmRpcConfig = toml::from_str(&toml_src).expect("should parse");
+
+        assert_eq!(
+            config.bitcoin.zmq_heartbeat_interval,
+            Duration::ZERO,
+            "a zero interval, which disables the heartbeat, must parse"
+        );
     }
 }
