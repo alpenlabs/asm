@@ -242,7 +242,7 @@ fn select_random_operator(
 /// # Ordering Invariant
 ///
 /// The entries **MUST** stay sorted by deposit index; this is what makes
-/// [`get_assignment`](Self::get_assignment) an O(log n) binary search.
+/// [`get`](Self::get) an O(log n) binary search.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AssignmentTable {
     /// Assignment entries, sorted by deposit index.
@@ -331,7 +331,7 @@ impl AssignmentTable {
     }
 
     /// Returns the assignment for `deposit_idx`, or `None` if there is none.
-    pub fn get_assignment(&self, deposit_idx: u32) -> Option<&AssignmentEntry> {
+    pub fn get(&self, deposit_idx: u32) -> Option<&AssignmentEntry> {
         let assignments = self.assignments.as_slice();
         let idx = assignments
             .binary_search_by_key(&deposit_idx, |entry| entry.deposit_idx())
@@ -345,7 +345,7 @@ impl AssignmentTable {
     ///
     /// Panics if an assignment with the same deposit index already exists.
     pub fn insert(&mut self, entry: AssignmentEntry) {
-        if self.get_assignment(entry.deposit_idx()).is_some() {
+        if self.get(entry.deposit_idx()).is_some() {
             panic!(
                 "Assignment with deposit index {} already exists",
                 entry.deposit_idx()
@@ -355,8 +355,8 @@ impl AssignmentTable {
     }
 
     /// Removes and returns the assignment for `deposit_idx`, or `None` if there is none.
-    pub fn remove_assignment(&mut self, deposit_idx: u32) -> Option<AssignmentEntry> {
-        let assignment = self.get_assignment(deposit_idx)?.clone();
+    pub fn remove(&mut self, deposit_idx: u32) -> Option<AssignmentEntry> {
+        let assignment = self.get(deposit_idx)?.clone();
         if self.assignments.remove(&assignment) {
             Some(assignment)
         } else {
@@ -755,12 +755,12 @@ mod tests {
         assert_eq!(table.len(), 1);
 
         // Get assignment
-        let retrieved = table.get_assignment(deposit_idx);
+        let retrieved = table.get(deposit_idx);
         assert!(retrieved.is_some());
         assert_eq!(retrieved.unwrap().deposit_idx(), deposit_idx);
 
         // Remove assignment
-        let removed = table.remove_assignment(deposit_idx);
+        let removed = table.remove(deposit_idx);
         assert!(removed.is_some());
         assert_eq!(removed.unwrap().deposit_idx(), deposit_idx);
         assert!(table.is_empty());
@@ -836,7 +836,7 @@ mod tests {
         assert!(result.is_ok(), "Reassignment should succeed");
 
         // Check that expired assignment was reassigned
-        let expired_assignment_after = table.get_assignment(expired_deposit_idx).unwrap();
+        let expired_assignment_after = table.get(expired_deposit_idx).unwrap();
         assert_eq!(
             expired_assignment_after.previous_assignees.active_count(),
             1
@@ -855,7 +855,7 @@ mod tests {
         );
 
         // Check that non-expired assignment was not reassigned
-        let future_assignment_after = table.get_assignment(future_deposit_idx).unwrap();
+        let future_assignment_after = table.get(future_deposit_idx).unwrap();
         assert_eq!(future_assignment_after.previous_assignees.active_count(), 0);
         assert_eq!(
             future_assignment_after.current_assignee(),
@@ -903,7 +903,7 @@ mod tests {
             .expect("reassignment should succeed");
         assert_eq!(reassigned.len(), 1);
 
-        let after = table.get_assignment(deposit_idx).unwrap();
+        let after = table.get(deposit_idx).unwrap();
         assert!(
             after.previous_assignees.is_active(original_assignee),
             "the assignee that let the deadline block pass should be recorded as tried"
@@ -968,7 +968,7 @@ mod tests {
 
         let assignees: Vec<OperatorIdx> = deposit_indices
             .iter()
-            .map(|idx| table.get_assignment(*idx).unwrap().current_assignee())
+            .map(|idx| table.get(*idx).unwrap().current_assignee())
             .collect();
 
         let unique: HashSet<OperatorIdx> = assignees.iter().copied().collect();

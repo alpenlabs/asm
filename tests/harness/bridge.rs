@@ -732,7 +732,7 @@ pub async fn submit_withdrawal_fulfillment_tx(
     let bridge_state = harness.bridge_state()?;
     let assignment = bridge_state
         .assignments()
-        .get_assignment(deposit_idx)
+        .get(deposit_idx)
         .ok_or_else(|| anyhow::anyhow!("no assignment for deposit {deposit_idx}"))?;
     let net_amount: Amount = assignment.net_amount().into();
     let destination = assignment.withdrawal_output().destination().to_script();

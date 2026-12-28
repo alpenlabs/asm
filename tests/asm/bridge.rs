@@ -154,7 +154,7 @@ async fn test_bridge_publishes_increasing_accumulated_pow() {
 fn assert_assignee(state: &BridgeStateV1, deposit_idx: u32, expected_assignee: OperatorIdx) {
     let assignment = state
         .assignments()
-        .get_assignment(deposit_idx)
+        .get(deposit_idx)
         .expect("assignment should exist");
     assert_eq!(assignment.current_assignee(), expected_assignee);
 }
@@ -220,7 +220,7 @@ async fn test_withdrawal_fulfillment_creates_moho_export_entry() {
             .bridge_state()
             .unwrap()
             .assignments()
-            .get_assignment(deposit_idx)
+            .get(deposit_idx)
             .is_none(),
         "assignment should be removed after fulfillment"
     );
@@ -328,7 +328,7 @@ async fn test_reorg_drops_moho_export_entry_when_fulfillment_excluded() {
             .bridge_state()
             .unwrap()
             .assignments()
-            .get_assignment(deposit_idx)
+            .get(deposit_idx)
             .is_some(),
         "the assignment should be restored once its fulfillment is reorged out",
     );
@@ -408,7 +408,7 @@ async fn test_drt_takeback_sweep_does_not_register_deposit() {
 
     let state = harness.bridge_state().unwrap();
     assert!(
-        state.deposits().get_deposit(squatted_idx).is_none(),
+        state.deposits().get(squatted_idx).is_none(),
         "takeback sweep registered deposit {squatted_idx} without N/N authorization",
     );
     assert_eq!(state.deposits().len(), 0);
@@ -421,7 +421,7 @@ async fn test_drt_takeback_sweep_does_not_register_deposit() {
     let state = harness.bridge_state().unwrap();
     let entry = state
         .deposits()
-        .get_deposit(squatted_idx)
+        .get(squatted_idx)
         .expect("honest deposit should be registered at the index the sweep named");
     assert_eq!(entry.amt(), bridge.denomination());
 }
@@ -457,7 +457,7 @@ async fn test_drt_takeback_sweep_at_assigned_idx_does_not_break_dispatch() {
         .await
         .unwrap();
     let state = harness.bridge_state().unwrap();
-    assert!(state.assignments().get_assignment(assigned_idx).is_some());
+    assert!(state.assignments().get(assigned_idx).is_some());
     assert_eq!(state.deposits().len(), 0);
 
     // 2. The sweep names the assigned index and must be ignored.
@@ -483,8 +483,8 @@ async fn test_drt_takeback_sweep_at_assigned_idx_does_not_break_dispatch() {
         .await
         .expect("dispatch after the sweep should be processed");
     let state = harness.bridge_state().unwrap();
-    assert!(state.assignments().get_assignment(assigned_idx).is_some());
-    assert!(state.assignments().get_assignment(next_idx).is_some());
+    assert!(state.assignments().get(assigned_idx).is_some());
+    assert!(state.assignments().get(next_idx).is_some());
     assert_eq!(state.assignments().len(), 2);
     assert_eq!(state.deposits().len(), 0);
 }

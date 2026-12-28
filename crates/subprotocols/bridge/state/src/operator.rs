@@ -433,7 +433,7 @@ impl OperatorTable {
     ///
     /// - `Some(&OperatorEntry)` if the operator exists
     /// - `None` if no operator with the given index is found
-    pub fn get_operator(&self, idx: OperatorIdx) -> Option<&OperatorEntry> {
+    pub fn get(&self, idx: OperatorIdx) -> Option<&OperatorEntry> {
         self.operators
             .as_slice()
             .binary_search_by_key(&idx, |e| e.idx)
@@ -605,7 +605,7 @@ impl OperatorTable {
     fn calculate_aggregated_key(&self, active: &OperatorBitmap) -> XOnlyPublicKey {
         let active_keys: Vec<PublicKey> = active
             .active_indices()
-            .filter_map(|op| self.get_operator(op).map(|entry| **entry.musig2_pk()))
+            .filter_map(|op| self.get(op).map(|entry| **entry.musig2_pk()))
             .collect();
 
         if active_keys.is_empty() {
@@ -687,7 +687,7 @@ mod tests {
         // Verify inserted operators are correctly stored and active
         for (i, op_pk) in new_operators.iter().enumerate() {
             let idx = (i + 1) as u32;
-            let entry = table.get_operator(idx).unwrap();
+            let entry = table.get(idx).unwrap();
             assert_eq!(entry.idx(), idx);
             assert_eq!(entry.musig2_pk(), op_pk);
             assert!(table.is_in_current_multisig(idx));
@@ -717,7 +717,7 @@ mod tests {
         // Should have deduplicated to just 1 operator
         assert_eq!(table.len(), 1);
         assert_eq!(table.next_idx, 1);
-        assert_eq!(*table.get_operator(0).unwrap().musig2_pk(), operators[0]);
+        assert_eq!(*table.get(0).unwrap().musig2_pk(), operators[0]);
     }
 
     #[test]

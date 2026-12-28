@@ -459,7 +459,7 @@ mod tests {
             0,
             "sweep must not credit a deposit"
         );
-        assert!(state.deposits().get_deposit(deposit_idx).is_none());
+        assert!(state.deposits().get(deposit_idx).is_none());
 
         let mut relayer = MockMsgRelayer::default();
         BridgeSubprotoV1::process_txs(
@@ -474,7 +474,7 @@ mod tests {
             1,
             "honest deposit must be credited"
         );
-        assert!(state.deposits().get_deposit(deposit_idx).is_some());
+        assert!(state.deposits().get(deposit_idx).is_some());
     }
 
     /// A deposit naming an index with a live assignment is ignored, even when it is a valid
@@ -510,7 +510,7 @@ mod tests {
         let txs = [parse_sps50_tx(&deposit_tx)];
         BridgeSubprotoV1::process_txs(&mut state, &txs, &header_vs, &aux_data, &mut relayer);
         dispatch_one(&mut state);
-        assert!(state.assignments().get_assignment(deposit_idx).is_some());
+        assert!(state.assignments().get(deposit_idx).is_some());
         assert_eq!(state.deposits().len(), 0);
 
         // 2. A second deposit at the assigned index is ignored.
@@ -538,7 +538,7 @@ mod tests {
         let mut relayer = MockMsgRelayer::default();
         BridgeSubprotoV1::process_txs(&mut state, &txs, &header_vs, &aux_data, &mut relayer);
         assert_eq!(deposit_log_count(&relayer), 1);
-        assert!(state.deposits().get_deposit(deposit_idx).is_some());
+        assert!(state.deposits().get(deposit_idx).is_some());
     }
 
     #[test]

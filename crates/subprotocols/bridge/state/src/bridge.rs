@@ -9,7 +9,7 @@ use strata_identifiers::L1BlockCommitment;
 
 use crate::{
     assignment::{AssignmentEntry, AssignmentTable},
-    deposit::{DepositEntry, DepositsTable},
+    deposit::{DepositEntry, DepositTable},
     errors::{DepositValidationError, WithdrawalAssignmentError},
     operator::OperatorTable,
 };
@@ -24,7 +24,7 @@ pub struct BridgeStateV1 {
     operators: OperatorTable,
 
     /// Table of Bitcoin deposits managed by the bridge.
-    deposits: DepositsTable,
+    deposits: DepositTable,
 
     /// Table of operator assignments for withdrawal processing.
     assignments: AssignmentTable,
@@ -62,7 +62,7 @@ impl BridgeStateV1 {
         let operators = OperatorTable::from_operator_list(&config.operators);
         Self {
             operators,
-            deposits: DepositsTable::new_empty(),
+            deposits: DepositTable::new_empty(),
             assignments: AssignmentTable::new(config.assignment_duration),
             denomination: config.denomination,
             operator_fee: config.operator_fee,
@@ -77,7 +77,7 @@ impl BridgeStateV1 {
     }
 
     /// Returns a reference to the deposits table.
-    pub fn deposits(&self) -> &DepositsTable {
+    pub fn deposits(&self) -> &DepositTable {
         &self.deposits
     }
 
@@ -148,13 +148,13 @@ impl BridgeStateV1 {
         // unassigned deposit, and the next dispatch would hit `AssignmentTable::insert`'s
         // duplicate-index panic, halting the state transition. Keeping the two tables disjoint
         // here keeps that panic unreachable whoever signed the deposit.
-        if self.assignments.get_assignment(deposit_idx).is_some() {
+        if self.assignments.get(deposit_idx).is_some() {
             return Err(DepositValidationError::DepositIdxAssigned(deposit_idx));
         }
 
         let covenant_idx = self.operators.current_covenant_idx();
         let entry = DepositEntry::new(deposit_idx, covenant_idx, info.amt());
-        self.deposits.insert_deposit(entry)?;
+        self.deposits.insert(entry)?;
 
         Ok(())
     }
@@ -184,7 +184,7 @@ impl BridgeStateV1 {
         // Get the oldest deposit
         let deposit = self
             .deposits
-            .oldest_deposit()
+            .oldest()
             .ok_or(WithdrawalAssignmentError::NoUnassignedDeposits)?;
 
         if deposit.amt() != withdrawal_intent.amt() {
@@ -220,7 +220,7 @@ impl BridgeStateV1 {
     /// Panics if the deposit referenced by the assignment is not in the deposits table.
     pub fn insert_withdrawal_assignment(&mut self, assignment: AssignmentEntry) {
         self.deposits
-            .remove_deposit(assignment.deposit_idx())
+            .remove(assignment.deposit_idx())
             .expect("assignment consumes a deposit present in the table");
         self.assignments.insert(assignment);
     }
@@ -249,7 +249,7 @@ impl BridgeStateV1 {
     /// - `Some(AssignmentEntry)` if the assignment was found and removed
     /// - `None` if no assignment with the given deposit index exists
     pub fn remove_assignment(&mut self, deposit_idx: u32) -> Option<AssignmentEntry> {
-        self.assignments.remove_assignment(deposit_idx)
+        self.assignments.remove(deposit_idx)
     }
 
     /// Applies an operator set update by adding new operators and removing existing ones.
@@ -376,7 +376,7 @@ mod tests {
         state
             .add_deposit(&deposit)
             .expect("an index with no live deposit or assignment is free");
-        assert!(state.deposits.get_deposit(deposit_idx).is_some());
+        assert!(state.deposits.get(deposit_idx).is_some());
     }
 
     /// Test withdrawal assignment creation failure scenarios.
