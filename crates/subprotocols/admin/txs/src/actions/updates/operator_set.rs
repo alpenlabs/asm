@@ -1,4 +1,5 @@
 use arbitrary::Arbitrary;
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_admin_types::{AdminTxType, UpdateTxType};
 use strata_crypto::EvenPublicKey;
@@ -11,7 +12,7 @@ use crate::actions::{
 /// An update to the Bridge Operator Set:
 /// - removes the specified `remove_members` (by operator index)
 /// - adds the specified `add_members` (by public key)
-#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 pub struct OperatorSetUpdate {
     add_members: Vec<EvenPublicKey>,
     remove_members: Vec<u32>,

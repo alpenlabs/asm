@@ -1,4 +1,5 @@
 use arbitrary::Arbitrary;
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_admin_types::{AdminTxType, UpdateTxType};
 use strata_predicate::PredicateKey;
@@ -9,7 +10,7 @@ use crate::{
 };
 
 /// An update to the verifying key for the ASM STF.
-#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 pub struct AsmStfVkUpdate(PredicateKey);
 
 impl AsmStfVkUpdate {

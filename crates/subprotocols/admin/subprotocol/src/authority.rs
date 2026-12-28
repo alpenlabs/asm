@@ -1,6 +1,7 @@
 use std::num::NonZero;
 
 use bitcoin::Network;
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_admin_threshold_sig::{ThresholdConfig, verify_threshold_signatures};
 use strata_asm_admin_types::Role;
@@ -21,7 +22,7 @@ pub struct SeqNoToken(u64);
 
 /// Manages threshold signature operations for a given role and key set, with replay protection via
 /// a sequence number.
-#[derive(Clone, Debug, Eq, PartialEq, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Encode, Decode)]
 pub struct MultisigAuthority {
     /// The role of this threshold signature authority.
     role: Role,

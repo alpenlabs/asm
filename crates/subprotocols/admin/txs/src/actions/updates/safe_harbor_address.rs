@@ -1,4 +1,5 @@
 use arbitrary::Arbitrary;
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_admin_types::{AdminTxType, UpdateTxType};
 use strata_asm_bridge_types::SafeHarborAddress;
@@ -14,7 +15,7 @@ use crate::actions::{IndentedDetails, RenderSigningMessage, ValidateUpdate};
 /// and pick its destination. Carries the new P2TR destination that the bridge will adopt;
 /// activation state of the safe harbor is unaffected (only Defcon signals toggle
 /// activation).
-#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 pub struct SafeHarborAddressUpdate {
     address: SafeHarborAddress,
 }

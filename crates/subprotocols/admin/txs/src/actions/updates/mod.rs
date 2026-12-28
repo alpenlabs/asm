@@ -22,6 +22,7 @@ pub use ee_stf_vk::EeStfVkUpdate;
 pub use ol_stf_vk::OlStfVkUpdate;
 pub use operator_set::OperatorSetUpdate;
 pub use safe_harbor_address::SafeHarborAddressUpdate;
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 pub use strata_admin_multisig::StrataAdminMultisigUpdate;
 use strata_asm_admin_types::{AdminTxType, Role, UpdateTxType};
@@ -39,7 +40,7 @@ use crate::{
 /// One variant per [`UpdateTxType`]: the wire-format tx type, the variant identity,
 /// and the per-variant `RenderSigningMessage` impl are all in lockstep, so adding a new
 /// admin update kind forces matching arms across all dispatch sites.
-#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 #[ssz(enum_behaviour = "union")]
 pub enum UpdateAction {
     StrataAdminMultisig(StrataAdminMultisigUpdate),

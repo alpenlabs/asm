@@ -2082,6 +2082,7 @@ version = "0.6.0"
 dependencies = [
  "arbitrary",
  "bitcoin",
+ "serde",
  "ssz",
  "ssz_derive",
  "strata-asm-admin-threshold-sig",
@@ -2106,6 +2107,7 @@ dependencies = [
  "arbitrary",
  "bitcoin",
  "hex",
+ "serde",
  "ssz",
  "ssz_derive",
  "strata-asm-admin-threshold-sig",

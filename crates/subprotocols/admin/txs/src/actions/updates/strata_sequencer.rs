@@ -1,4 +1,5 @@
 use arbitrary::Arbitrary;
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_admin_types::{AdminTxType, UpdateTxType};
 use strata_crypto::EvenPublicKey;
@@ -10,7 +11,7 @@ use crate::actions::{IndentedDetails, RenderSigningMessage, ValidateUpdate};
 ///
 /// SSZ decoding rejects keys that are not BIP340 x-only points before the update can be
 /// authorized or queued. The encoded key remains 32 bytes.
-#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 pub struct SequencerUpdate {
     pub_key: EvenPublicKey,
 }

@@ -1,4 +1,5 @@
 use arbitrary::Arbitrary;
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_admin_types::{AdminTxType, UpdateTxType};
 
@@ -11,7 +12,7 @@ use crate::actions::{IndentedDetails, RenderSigningMessage, ValidateUpdate};
 /// signal the bridge to activate its safe harbor after the timelock configured in
 /// [`ConfirmationDepths::defcon3`](strata_asm_admin_types::ConfirmationDepths). Carries no
 /// payload.
-#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Encode, Decode)]
+#[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 pub struct Defcon3Update;
 
 impl ValidateUpdate for Defcon3Update {}
