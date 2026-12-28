@@ -77,7 +77,7 @@ impl<'a> Arbitrary<'a> for DepositEntry {
 }
 
 /// Deposits not yet assigned to a withdrawal, sorted by deposit index.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DepositTable {
     deposits: SortedVec<DepositEntry>,
 }

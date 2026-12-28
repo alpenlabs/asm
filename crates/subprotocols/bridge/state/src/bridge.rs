@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_bridge_types::{
     BridgeInitConfig, OperatorIdx, SafeHarbor, SafeHarborAddress, WithdrawalIntent,
@@ -15,7 +16,7 @@ use crate::{
 };
 
 /// Persistent state of the bridge subprotocol.
-#[derive(Debug, Clone, Encode, Decode)]
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
 pub struct BridgeStateV1 {
     /// Every operator ever registered, active or not.
     operators: OperatorTable,
@@ -239,12 +240,26 @@ impl BridgeStateV1 {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{from_str, to_string};
+    use ssz::Encode;
     use strata_asm_bridge_types::WithdrawalIntent;
     use strata_identifiers::L1BlockCommitment;
     use strata_test_utils_arb::ArbitraryGenerator;
 
     use super::*;
-    use crate::test_utils::{add_deposits, create_test_state};
+    use crate::test_utils::{add_deposits, add_deposits_and_assignments, create_test_state};
+
+    /// The state must survive JSON without any change to its consensus encoding.
+    #[test]
+    fn test_state_json_roundtrip_keeps_ssz_bytes() {
+        let (mut state, _privkeys) = create_test_state();
+        add_deposits_and_assignments(&mut state, 3);
+        state.operators.apply_membership_changes(&[], &[0]);
+        add_deposits(&mut state, 2);
+
+        let decoded: BridgeStateV1 = from_str(&to_string(&state).unwrap()).unwrap();
+        assert_eq!(decoded.as_ssz_bytes(), state.as_ssz_bytes());
+    }
 
     /// Each withdrawal consumes one deposit, until none are left.
     #[test]
