@@ -207,7 +207,7 @@ impl BridgeStateV1 {
             withdrawal_intent.clone(),
             self.operator_fee,
             notary_operators,
-            self.operators.current_multisig(),
+            self.operators.active_operators(),
             l1_block,
         )
     }
@@ -237,7 +237,7 @@ impl BridgeStateV1 {
     ) -> Result<Vec<&AssignmentEntry>, WithdrawalAssignmentError> {
         self.assignments.reassign_expired_assignments(
             self.operators.covenant_history(),
-            self.operators.current_multisig(),
+            self.operators.active_operators(),
             current_block,
         )
     }

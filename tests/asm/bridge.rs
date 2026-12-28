@@ -41,7 +41,7 @@ async fn test_forged_unstake_does_not_remove_operator() {
     let initial_state = harness.bridge_state().unwrap();
     let victim_idx = 1u32;
     assert!(
-        initial_state.operators().is_in_current_multisig(victim_idx),
+        initial_state.operators().is_active(victim_idx),
         "victim must start in the active multisig"
     );
     let initial_agg_key = *initial_state.operators().agg_key();
@@ -54,7 +54,7 @@ async fn test_forged_unstake_does_not_remove_operator() {
     // multisig untouched.
     let post_state = harness.bridge_state().unwrap();
     assert!(
-        post_state.operators().is_in_current_multisig(victim_idx),
+        post_state.operators().is_active(victim_idx),
         "forged unstake removed an operator without N/N authorization",
     );
     assert_eq!(
@@ -83,7 +83,7 @@ async fn test_attacker_keyed_unstake_does_not_remove_operator() {
     let initial_state = harness.bridge_state().unwrap();
     let victim_idx = 1u32;
     assert!(
-        initial_state.operators().is_in_current_multisig(victim_idx),
+        initial_state.operators().is_active(victim_idx),
         "victim must start in the active multisig"
     );
     let initial_agg_key = *initial_state.operators().agg_key();
@@ -95,7 +95,7 @@ async fn test_attacker_keyed_unstake_does_not_remove_operator() {
     // ASM must reject the attacker-keyed unstake and leave the active multisig untouched.
     let post_state = harness.bridge_state().unwrap();
     assert!(
-        post_state.operators().is_in_current_multisig(victim_idx),
+        post_state.operators().is_active(victim_idx),
         "attacker-keyed unstake removed an operator without N/N authorization",
     );
     assert_eq!(

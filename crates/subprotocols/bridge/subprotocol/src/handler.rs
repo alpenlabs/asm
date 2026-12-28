@@ -333,7 +333,7 @@ mod tests {
         let (info, aux) = setup_slash_test(operator_idx, &operators);
 
         assert!(
-            state.operators().is_in_current_multisig(operator_idx),
+            state.operators().is_active(operator_idx),
             "Operator should be removed"
         );
 
@@ -346,7 +346,7 @@ mod tests {
 
         // 6. Verify the operator is removed
         assert!(
-            !state.operators().is_in_current_multisig(operator_idx),
+            !state.operators().is_active(operator_idx),
             "Operator should be removed"
         );
     }
@@ -358,7 +358,7 @@ mod tests {
         let (info, aux) = setup_unstake_test(operator_idx, &operators);
 
         assert!(
-            state.operators().is_in_current_multisig(operator_idx),
+            state.operators().is_active(operator_idx),
             "Operator should be in current multisig"
         );
 
@@ -371,7 +371,7 @@ mod tests {
 
         // Verify the operator is removed
         assert!(
-            !state.operators().is_in_current_multisig(operator_idx),
+            !state.operators().is_active(operator_idx),
             "Operator should be removed"
         );
     }

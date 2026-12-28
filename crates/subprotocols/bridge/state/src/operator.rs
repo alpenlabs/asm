@@ -450,8 +450,8 @@ impl OperatorTable {
     ///
     /// `true` if the operator is active, `false` otherwise (even if the index is
     /// out-of-bounds).
-    pub fn is_in_current_multisig(&self, idx: OperatorIdx) -> bool {
-        self.current_multisig().is_active(idx)
+    pub fn is_active(&self, idx: OperatorIdx) -> bool {
+        self.active_operators().is_active(idx)
     }
 
     /// Returns a reference to the bitmap of currently active operators.
@@ -459,7 +459,7 @@ impl OperatorTable {
     /// The bitmap tracks which operators are currently active in the N/N multisig configuration.
     /// It is the membership recorded in the latest `covenant_history` entry and is used for
     /// assignment creation and deposit processing.
-    pub fn current_multisig(&self) -> &OperatorBitmap {
+    pub fn active_operators(&self) -> &OperatorBitmap {
         self.current_covenant().operators()
     }
 
@@ -669,7 +669,7 @@ mod tests {
 
         // Verify all operators start active
         for entry in table.operators() {
-            assert!(table.is_in_current_multisig(entry.idx()));
+            assert!(table.is_active(entry.idx()));
         }
     }
 
@@ -690,7 +690,7 @@ mod tests {
             let entry = table.get(idx).unwrap();
             assert_eq!(entry.idx(), idx);
             assert_eq!(entry.musig2_pk(), op_pk);
-            assert!(table.is_in_current_multisig(idx));
+            assert!(table.is_active(idx));
         }
     }
 
@@ -742,23 +742,23 @@ mod tests {
         let mut table = OperatorTable::from_operator_list(&operators);
 
         // Initially all operators should be active
-        assert!(table.is_in_current_multisig(0));
-        assert!(table.is_in_current_multisig(1));
-        assert!(table.is_in_current_multisig(2));
+        assert!(table.is_active(0));
+        assert!(table.is_active(1));
+        assert!(table.is_active(2));
 
         // Update multiple operators at once
         let removals = vec![0, 2];
         table.apply_membership_changes(&[], &removals);
-        assert!(!table.is_in_current_multisig(0));
-        assert!(table.is_in_current_multisig(1)); // unchanged
-        assert!(!table.is_in_current_multisig(2));
+        assert!(!table.is_active(0));
+        assert!(table.is_active(1)); // unchanged
+        assert!(!table.is_active(2));
 
         // Test re-adding operator 0
         let additions = vec![0];
         table.apply_membership_changes(&[], &additions);
 
         // Operator 0 should remain inactive (it was already added)
-        assert!(!table.is_in_current_multisig(0));
+        assert!(!table.is_active(0));
     }
 
     #[test]
@@ -767,14 +767,14 @@ mod tests {
         let mut table = OperatorTable::from_operator_list(&operators);
 
         // Initially, all operators should be active
-        let active_indices: Vec<_> = table.current_multisig().active_indices().collect();
+        let active_indices: Vec<_> = table.active_operators().active_indices().collect();
         assert_eq!(active_indices, vec![0, 1, 2]);
 
         // Mark operator 1 as inactive
         table.apply_membership_changes(&[], &[1]);
 
         // Now only operators 0 and 2 should be active
-        let active_indices: Vec<_> = table.current_multisig().active_indices().collect();
+        let active_indices: Vec<_> = table.active_operators().active_indices().collect();
         assert_eq!(active_indices, vec![0, 2]);
     }
 
