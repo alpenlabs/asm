@@ -88,7 +88,7 @@ impl AssignmentEntry {
     /// deposit's notary set is currently active.
     ///
     /// `notary_operators` is the bitmap of the deposit's notary set, resolved by the caller from
-    /// the deposit's [`notary_set`](DepositEntry::notary_set) index.
+    /// the deposit's [`covenant_idx`](DepositEntry::covenant_idx).
     pub fn create(
         deposit_entry: DepositEntry,
         withdrawal_intent: WithdrawalIntent,
@@ -133,8 +133,8 @@ impl AssignmentEntry {
     }
 
     /// Returns the index of the covenant that controls this deposit.
-    pub fn notary_set(&self) -> CovenantIdx {
-        self.deposit_entry.notary_set()
+    pub fn covenant_idx(&self) -> CovenantIdx {
+        self.deposit_entry.covenant_idx()
     }
 
     /// Returns a reference to the withdrawal output.
@@ -399,7 +399,7 @@ impl AssignmentTable {
             .filter(|e| e.fulfillment_deadline <= current_height)
         {
             let notary_operators = covenant_history
-                .get(assignment.notary_set())
+                .get(assignment.covenant_idx())
                 .expect("assignment references a known N/N configuration")
                 .operators();
             assignment.reassign(

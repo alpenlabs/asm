@@ -152,8 +152,8 @@ impl BridgeStateV1 {
             return Err(DepositValidationError::DepositIdxAssigned(deposit_idx));
         }
 
-        let notary_set = self.operators.current_covenant_idx();
-        let entry = DepositEntry::new(deposit_idx, notary_set, info.amt());
+        let covenant_idx = self.operators.current_covenant_idx();
+        let entry = DepositEntry::new(deposit_idx, covenant_idx, info.amt());
         self.deposits.insert_deposit(entry)?;
 
         Ok(())
@@ -198,7 +198,7 @@ impl BridgeStateV1 {
 
         let notary_operators = self
             .operators
-            .covenant(deposit.notary_set())
+            .covenant(deposit.covenant_idx())
             .expect("deposit references a known N/N configuration")
             .operators();
 

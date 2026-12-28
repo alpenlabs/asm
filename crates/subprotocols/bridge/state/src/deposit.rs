@@ -22,7 +22,7 @@ use crate::{errors::DepositValidationError, operator::CovenantIdx};
 /// address where N are the notary operators. The deposit tracks:
 ///
 /// - **`deposit_idx`** - Unique identifier assigned by the bridge for this deposit
-/// - **`notary_set`** - Index of the N/N multisig configuration that controls this deposit
+/// - **`covenant_idx`** - Index of the N/N multisig configuration that controls this deposit
 /// - **`amt`** - Amount of Bitcoin locked in this deposit
 ///
 /// # Index Assignment
@@ -37,7 +37,7 @@ use crate::{errors::DepositValidationError, operator::CovenantIdx};
 ///
 /// # Multisig Design
 ///
-/// The `notary_set` field references the historical N/N multisig configuration that controlled
+/// The `covenant_idx` field references the historical N/N multisig configuration that controlled
 /// this deposit when it was locked, since the active operator set may change over time. Any one
 /// honest operator from that set can process user withdrawals. Rather than copying the operator
 /// bitmap into every deposit, we store the index of the configuration in the operator table's
@@ -49,7 +49,7 @@ pub struct DepositEntry {
 
     /// Index into the operator table's covenant history identifying the multisig configuration
     /// that controlled this deposit when it was locked.
-    notary_set: CovenantIdx,
+    covenant_idx: CovenantIdx,
 
     /// Amount of Bitcoin locked in this deposit (in satoshis).
     amt: BitcoinAmount,
@@ -73,12 +73,12 @@ impl DepositEntry {
     /// # Parameters
     ///
     /// - `idx` - Unique deposit identifier
-    /// - `notary_set` - Index of the N/N multisig configuration controlling this deposit
+    /// - `covenant_idx` - Index of the N/N multisig configuration controlling this deposit
     /// - `amt` - Amount of Bitcoin locked in the deposit
-    pub fn new(idx: u32, notary_set: CovenantIdx, amt: BitcoinAmount) -> Self {
+    pub fn new(idx: u32, covenant_idx: CovenantIdx, amt: BitcoinAmount) -> Self {
         Self {
             deposit_idx: idx,
-            notary_set,
+            covenant_idx,
             amt,
         }
     }
@@ -92,8 +92,8 @@ impl DepositEntry {
     ///
     /// Resolve it against the operator table's
     /// `CovenantHistory` to recover the notary operator bitmap.
-    pub fn notary_set(&self) -> CovenantIdx {
-        self.notary_set
+    pub fn covenant_idx(&self) -> CovenantIdx {
+        self.covenant_idx
     }
 
     /// Returns the amount of Bitcoin locked in this deposit.
@@ -105,10 +105,10 @@ impl DepositEntry {
 impl<'a> Arbitrary<'a> for DepositEntry {
     fn arbitrary(u: &mut arbitrary::Unstructured<'a>) -> arbitrary::Result<Self> {
         let deposit_idx: u32 = u.arbitrary()?;
-        let notary_set: CovenantIdx = u.arbitrary()?;
+        let covenant_idx: CovenantIdx = u.arbitrary()?;
         let amount: BitcoinAmount = u.arbitrary()?;
 
-        Ok(Self::new(deposit_idx, notary_set, amount))
+        Ok(Self::new(deposit_idx, covenant_idx, amount))
     }
 }
 
@@ -344,14 +344,17 @@ mod tests {
             let entry_strategies: Vec<_> = indices
                 .into_iter()
                 .map(|idx| {
-                    (any::<u32>(), 1u64..=2_100_000_000_000).prop_map(move |(notary_set, sats)| {
-                        DepositEntry::new(
-                            idx,
-                            notary_set,
-                            BitcoinAmount::try_from(sats)
-                                .expect("generated amount must be within the Bitcoin money supply"),
-                        )
-                    })
+                    (any::<u32>(), 1u64..=2_100_000_000_000).prop_map(
+                        move |(covenant_idx, sats)| {
+                            DepositEntry::new(
+                                idx,
+                                covenant_idx,
+                                BitcoinAmount::try_from(sats).expect(
+                                    "generated amount must be within the Bitcoin money supply",
+                                ),
+                            )
+                        },
+                    )
                 })
                 .collect();
             entry_strategies
