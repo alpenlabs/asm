@@ -11,8 +11,8 @@ for the details. Read them in this order:
 
 Task guides:
 
-- [ASM upgrade development](asm-upgrade-development.md): adding a spec and its proof
-  artifacts.
+- [ASM upgrade development](asm-upgrade-development.md): when to add a spec, how to
+  add one, and how to roll out an upgrade.
 - [Releasing](releasing.md): release branches, tags, and the guests a release publishes.
 
 Tool-specific guides live next to the code:
