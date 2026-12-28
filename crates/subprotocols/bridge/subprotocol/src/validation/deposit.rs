@@ -41,7 +41,7 @@ pub(crate) fn validate_deposit_info(
 
     let expected_amount = state.denomination().to_sat();
     if info.amt().to_sat() != expected_amount {
-        return Err(DepositValidationError::MismatchDepositAmount(Mismatch {
+        return Err(DepositValidationError::DepositAmountMismatch(Mismatch {
             expected: expected_amount,
             got: info.amt().to_sat(),
         }));
@@ -170,8 +170,8 @@ mod tests {
         info.set_amt(modified_amt);
 
         let err = validate_deposit_info(&state, &info, &drt_info).unwrap_err();
-        let DepositValidationError::MismatchDepositAmount(mismatch) = err else {
-            panic!("Expected MismatchDepositAmount, got: {:?}", err);
+        let DepositValidationError::DepositAmountMismatch(mismatch) = err else {
+            panic!("Expected DepositAmountMismatch, got: {:?}", err);
         };
 
         assert_eq!(mismatch.expected, actual_amt.to_sat());

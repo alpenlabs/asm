@@ -19,7 +19,7 @@ pub enum DepositValidationError {
 
     /// The deposit amount does not match the expected amount for this bridge configuration.
     #[error("Invalid deposit amount {0}")]
-    MismatchDepositAmount(Mismatch<u64>),
+    DepositAmountMismatch(Mismatch<u64>),
 
     /// A deposit with this index already exists in the deposits table.
     /// This should not occur since deposit indices are guaranteed unique by the N/N multisig.
