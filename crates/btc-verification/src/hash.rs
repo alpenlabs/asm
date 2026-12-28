@@ -1,3 +1,13 @@
+//! Bitcoin double SHA-256, and the block and transaction IDs built on it.
+//!
+//! The [`bitcoin`] crate can compute all of these, but it hashes with `bitcoin_hashes`, which our
+//! guest build does not patch. In the guest that would run SHA-256 as ordinary instructions. We
+//! hash with [`sha2`] instead, which the guest build swaps for a version that uses SP1's SHA-256
+//! precompile. The results are the same, and the tests check them against [`bitcoin`].
+//!
+//! Code that runs in the guest should use these functions, not the methods on the [`bitcoin`]
+//! types.
+
 use bitcoin::{
     BlockHash, Transaction, Txid, Wtxid,
     block::Header,
@@ -47,13 +57,10 @@ pub(crate) fn sha256d(buf: &[u8]) -> Buf32 {
     writer.finalize_double()
 }
 
-/// Returns the block hash.
+/// Computes the [`BlockHash`] of `header`.
 ///
-/// Equivalent to [`compute_block_hash`](Header::block_hash)
-/// but internally uses [RustCrypto's SHA-2 crate](https://github.com/RustCrypto/hashes/tree/master/sha2),
-/// because it has patches available from both
-/// [Risc0](https://github.com/risc0/RustCrypto-hashes)
-/// and [Sp1](https://github.com/sp1-patches/RustCrypto-hashes)
+/// Equivalent to [`Header::block_hash`], but uses [`sha2`] so the guest can use SP1's SHA-256
+/// precompile.
 pub fn compute_block_hash(header: &Header) -> BlockHash {
     let mut buf = [0u8; 80];
     let mut writer = &mut buf[..];
@@ -63,10 +70,10 @@ pub fn compute_block_hash(header: &Header) -> BlockHash {
     BlockHash::from_byte_array(sha256d(&buf).0)
 }
 
-/// Computes the [`Txid`] using [RustCrypto's SHA-2 crate](https://github.com/RustCrypto/hashes/tree/master/sha2)
-/// for the underlying `sha256d` hash function.
+/// Computes the [`Txid`] of `tx`.
 ///
-/// Equivalent to [`compute_txid`](bitcoin::Transaction::compute_txid)
+/// Equivalent to [`Transaction::compute_txid`], but uses [`sha2`] so the guest can use SP1's
+/// SHA-256 precompile.
 ///
 /// This function hashes the transaction **excluding** the segwit data (i.e., the marker, flag
 /// bytes, and the witness fields themselves). For non-segwit transactions, which do not have any
@@ -82,9 +89,10 @@ pub fn compute_txid(tx: &Transaction) -> Txid {
     Txid::from_byte_array(writer.finalize_double().0)
 }
 
-/// Computes the [`Wtxid`] using [RustCrypto's SHA-2 crate](https://github.com/RustCrypto/hashes/tree/master/sha2)
+/// Computes the [`Wtxid`] of `tx`.
 ///
-/// Equivalent to [`compute_wtxid`](bitcoin::Transaction::compute_wtxid)
+/// Equivalent to [`Transaction::compute_wtxid`], but uses [`sha2`] so the guest can use SP1's
+/// SHA-256 precompile.
 ///
 /// Hashes the transaction **including** all segwit data (i.e. the marker, flag bytes, and the
 /// witness fields themselves). For non-segwit transactions which do not have any segwit data,

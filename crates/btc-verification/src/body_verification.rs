@@ -31,8 +31,8 @@ use bitcoin::{
 use strata_identifiers::Buf32;
 
 use crate::{
-    compute_txid, compute_wtxid, errors::L1BodyError, inclusion_proof::TxidInclusionProof,
-    merkle::merkle_root, utils_btc::Sha256dWriter,
+    compute_txid, compute_wtxid, errors::L1BodyError, hash::Sha256dWriter,
+    inclusion_proof::TxidInclusionProof, merkle::merkle_root,
 };
 
 /// Checks the integrity of a block using the provided coinbase inclusion proof.

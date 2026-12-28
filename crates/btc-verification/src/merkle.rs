@@ -9,7 +9,7 @@ use std::cmp;
 
 use strata_identifiers::Buf32;
 
-use crate::utils_btc::sha256d;
+use crate::hash::sha256d;
 
 /// Hashes two 32-byte nodes together (SHA-256d of their concatenation).
 fn hash_pair(h1: &Buf32, h2: &Buf32) -> Buf32 {

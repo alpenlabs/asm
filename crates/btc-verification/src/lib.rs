@@ -15,17 +15,18 @@ mod ssz_generated {
 
 mod body_verification;
 mod errors;
+mod hash;
 mod header_verification;
 mod inclusion_proof;
 mod merkle;
 #[cfg(feature = "ssz")]
 mod ssz_delegate;
 mod timestamp_store;
-mod utils_btc;
 mod work;
 
 pub use body_verification::check_block_integrity;
 pub use errors::{L1BodyError, L1VerificationError};
+pub use hash::{compute_block_hash, compute_txid, compute_wtxid};
 pub use header_verification::{
     HeaderVerificationState, L1Anchor, get_relative_difficulty_adjustment_height,
 };
@@ -34,5 +35,4 @@ pub use merkle::{merkle_path, merkle_root, merkle_root_from_path};
 #[cfg(feature = "ssz")]
 pub use ssz_delegate::HeaderVerificationStateRef;
 pub use timestamp_store::{TIMESTAMPS_FOR_MEDIAN, TimestampStore};
-pub use utils_btc::{compute_block_hash, compute_txid, compute_wtxid};
 pub use work::BtcWork;

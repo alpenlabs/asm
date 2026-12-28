@@ -5,8 +5,7 @@ use strata_btc_types::{BlockHashExt, BtcParams};
 use strata_identifiers::{Buf32, L1BlockCommitment, L1BlockId, L1Height};
 
 use crate::{
-    BtcWork, errors::L1VerificationError, timestamp_store::TimestampStore,
-    utils_btc::compute_block_hash,
+    BtcWork, errors::L1VerificationError, hash::compute_block_hash, timestamp_store::TimestampStore,
 };
 
 /// A struct containing all necessary information for validating a Bitcoin block header.
