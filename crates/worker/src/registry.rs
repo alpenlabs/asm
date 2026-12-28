@@ -56,17 +56,25 @@ impl<S: AsmSpec + Debug + Send + Sync> AsmExecutor for S {
 
 /// Supported implementations; entries describe capabilities, never activation authority.
 ///
-/// Each spec ID has exactly one predicate. This association is immutable for a chain,
-/// including across restarts: changing an artifact's predicate requires a new spec ID.
-/// Recovery relies on this contract when a committed block emits no upgrade.
+/// Each predicate runs exactly one spec, and several predicates may run the same spec: a new
+/// guest build changes the predicate even when the rules stay the same. The spec a predicate
+/// runs is immutable for a chain, including across restarts.
 #[derive(Debug, Default)]
 pub struct ExecutionRegistry {
     targets: Vec<(PredicateKey, Box<dyn AsmExecutor>)>,
 }
 
 impl ExecutionRegistry {
-    /// Registers a compiled spec under an independently specified predicate.
-    /// Rejects duplicate predicates or spec IDs to keep recovery unambiguous.
+    /// Registers `spec` as the rules for blocks that `predicate` authorizes.
+    ///
+    /// Several predicates can have the same spec ID. In that case, pass the same `spec` for each
+    /// of them, built from the same params. When a block enacts no upgrade, the worker picks the
+    /// rules for the next block by spec ID alone and uses the first match. If the specs differ,
+    /// it can run the wrong rules. Nothing checks this.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkerError::DuplicateExecutionPredicate`] if `predicate` is already registered.
     pub fn register<S: AsmSpec + Debug + Send + Sync + 'static>(
         &mut self,
         predicate: PredicateKey,
@@ -75,45 +83,8 @@ impl ExecutionRegistry {
         if self.targets.iter().any(|(key, _)| key == &predicate) {
             return Err(WorkerError::DuplicateExecutionPredicate);
         }
-        if self
-            .targets
-            .iter()
-            .any(|(_, target)| target.spec_id() == S::ID)
-        {
-            return Err(WorkerError::DuplicateExecutionSpec(S::ID));
-        }
         self.targets.push((predicate, Box::new(spec)));
         Ok(())
-    }
-
-    /// Recovers the predicate for the next block to be executed from one committed
-    /// anchor and its matching manifest.
-    /// An upgrade takes precedence over the producing spec's registered predicate.
-    pub(crate) fn recover_predicate(
-        &self,
-        anchor: &AnchorState,
-        manifest: &AsmManifest,
-    ) -> WorkerResult<PredicateKey> {
-        let block = anchor.last_processed_block();
-        if manifest.height() != block.height() || manifest.blkid() != block.blkid() {
-            return Err(WorkerError::RecoveryManifestMismatch {
-                anchor: block,
-                manifest: L1BlockCommitment::new(manifest.height(), *manifest.blkid()),
-            });
-        }
-        if let Some(predicate) = extract_next_predicate_from_logs(manifest.logs()) {
-            return Ok(predicate);
-        }
-        self.predicate(anchor.spec_id).cloned()
-    }
-
-    /// Returns the predicate registered for a spec ID.
-    pub fn predicate(&self, spec_id: SpecId) -> WorkerResult<&PredicateKey> {
-        self.targets
-            .iter()
-            .find(|(_, target)| target.spec_id() == spec_id)
-            .map(|(predicate, _)| predicate)
-            .ok_or(WorkerError::UnsupportedExecutionSpec(spec_id))
     }
 
     /// Resolves the exact predicate authorized by a parent; unknown keys never fall back.
@@ -124,6 +95,42 @@ impl ExecutionRegistry {
             .map(|(_, target)| target.as_ref())
             .ok_or_else(|| WorkerError::UnsupportedExecutionPredicate(predicate.clone()))
     }
+
+    /// Resolves the target for the block after one that ran under `spec_id`.
+    ///
+    /// `upgrade` is the predicate that block switched to, if it enacted an upgrade. Without one
+    /// the same spec continues. Which of its predicates is active doesn't matter here, because
+    /// they all run the same rules.
+    pub(crate) fn resolve_next(
+        &self,
+        spec_id: SpecId,
+        upgrade: Option<&PredicateKey>,
+    ) -> WorkerResult<&dyn AsmExecutor> {
+        if let Some(predicate) = upgrade {
+            return self.resolve(predicate);
+        }
+        self.targets
+            .iter()
+            .find(|(_, target)| target.spec_id() == spec_id)
+            .map(|(_, target)| target.as_ref())
+            .ok_or(WorkerError::UnsupportedExecutionSpec(spec_id))
+    }
+}
+
+/// Recovers the predicate that a committed block switched to, from its anchor and matching
+/// manifest. Returns `None` if the block enacted no upgrade.
+pub(crate) fn recover_upgrade(
+    anchor: &AnchorState,
+    manifest: &AsmManifest,
+) -> WorkerResult<Option<PredicateKey>> {
+    let block = anchor.last_processed_block();
+    if manifest.height() != block.height() || manifest.blkid() != block.blkid() {
+        return Err(WorkerError::RecoveryManifestMismatch {
+            anchor: block,
+            manifest: L1BlockCommitment::new(manifest.height(), *manifest.blkid()),
+        });
+    }
+    Ok(extract_next_predicate_from_logs(manifest.logs()))
 }
 
 #[cfg(test)]
@@ -219,23 +226,20 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_predicates_and_spec_ids_are_rejected() {
+    fn duplicate_predicates_are_rejected() {
         let mut registry = ExecutionRegistry::default();
-        let spec = || ObservedSpec::<0>(Arc::new(AtomicUsize::new(0)));
         registry
-            .register(PredicateKey::always_accept(), spec())
+            .register(
+                PredicateKey::always_accept(),
+                ObservedSpec::<0>(Arc::default()),
+            )
             .unwrap();
         assert!(matches!(
-            registry.register(PredicateKey::always_accept(), spec()),
+            registry.register(
+                PredicateKey::always_accept(),
+                ObservedSpec::<1>(Arc::default())
+            ),
             Err(WorkerError::DuplicateExecutionPredicate)
-        ));
-        assert!(matches!(
-            registry.resolve(&PredicateKey::never_accept()),
-            Err(WorkerError::UnsupportedExecutionPredicate(_))
-        ));
-        assert!(matches!(
-            registry.register(PredicateKey::never_accept(), spec()),
-            Err(WorkerError::DuplicateExecutionSpec(0))
         ));
         assert!(matches!(
             registry.resolve(&PredicateKey::never_accept()),
@@ -255,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn recovery_uses_upgrade_then_producing_spec_on_each_fork() {
+    fn resolve_next_uses_the_upgrade_or_else_the_same_spec() {
         let mut registry = ExecutionRegistry::default();
         registry
             .register(
@@ -269,65 +273,56 @@ mod tests {
                 ObservedSpec::<1>(Arc::default()),
             )
             .unwrap();
-        let old_anchor = parent_anchor(&BtcMainnetSegment::load_full_block());
-        let update =
-            AsmLogEntry::from_log(&AsmStfUpdate::new(PredicateKey::never_accept())).unwrap();
-        assert_eq!(
-            registry
-                .recover_predicate(&old_anchor, &manifest(&old_anchor, vec![update]))
-                .unwrap(),
-            PredicateKey::never_accept()
-        );
+        let next = |spec_id, upgrade: Option<&PredicateKey>| {
+            registry.resolve_next(spec_id, upgrade).unwrap().spec_id()
+        };
+        assert_eq!(next(0, Some(&PredicateKey::never_accept())), 1);
+        assert_eq!(next(1, None), 1);
+        assert_eq!(next(0, None), 0);
+    }
 
-        // After the upgrade, an ordinary block carries the new spec ID.
-        let mut new_anchor = old_anchor.clone();
-        new_anchor.spec_id = 1;
-        new_anchor.chain_view.pow_state.last_verified_block = L1BlockCommitment::new(
-            old_anchor.last_processed_block().height() + 1,
-            L1BlockId::from(Buf32::from([1; 32])),
-        );
-        assert_eq!(
-            registry
-                .recover_predicate(&new_anchor, &manifest(&new_anchor, vec![]))
-                .unwrap(),
-            PredicateKey::never_accept()
-        );
-
-        // A sibling that never upgraded must recover the old authority.
-        let mut sibling = new_anchor.clone();
-        sibling.spec_id = 0;
-        sibling.chain_view.pow_state.last_verified_block = L1BlockCommitment::new(
-            new_anchor.last_processed_block().height(),
-            L1BlockId::from(Buf32::from([2; 32])),
-        );
-        assert_eq!(
-            registry
-                .recover_predicate(&sibling, &manifest(&sibling, vec![]))
-                .unwrap(),
-            PredicateKey::always_accept()
-        );
+    #[test]
+    fn resolve_next_rejects_unregistered_specs_and_predicates() {
+        let mut registry = ExecutionRegistry::default();
         assert!(matches!(
-            registry.recover_predicate(&sibling, &manifest(&new_anchor, vec![])),
-            Err(WorkerError::RecoveryManifestMismatch { .. })
+            registry.resolve_next(0, None),
+            Err(WorkerError::UnsupportedExecutionSpec(0))
+        ));
+        registry
+            .register(
+                PredicateKey::always_accept(),
+                ObservedSpec::<0>(Arc::default()),
+            )
+            .unwrap();
+        // An unknown upgrade must not fall back to the spec that enacted it.
+        assert!(matches!(
+            registry.resolve_next(0, Some(&PredicateKey::never_accept())),
+            Err(WorkerError::UnsupportedExecutionPredicate(_))
         ));
     }
 
     #[test]
-    fn recovery_does_not_guess_unknown_specs_or_require_the_upgrade_target() {
-        let registry = ExecutionRegistry::default();
+    fn upgrade_is_recovered_only_from_the_anchors_own_manifest() {
         let anchor = parent_anchor(&BtcMainnetSegment::load_full_block());
-        assert!(matches!(
-            registry.recover_predicate(&anchor, &manifest(&anchor, vec![])),
-            Err(WorkerError::UnsupportedExecutionSpec(0))
-        ));
-        // Recover authority even if execution must subsequently stop for an unknown target.
+        assert_eq!(
+            recover_upgrade(&anchor, &manifest(&anchor, vec![])).unwrap(),
+            None
+        );
         let update =
             AsmLogEntry::from_log(&AsmStfUpdate::new(PredicateKey::never_accept())).unwrap();
         assert_eq!(
-            registry
-                .recover_predicate(&anchor, &manifest(&anchor, vec![update]))
-                .unwrap(),
-            PredicateKey::never_accept()
+            recover_upgrade(&anchor, &manifest(&anchor, vec![update])).unwrap(),
+            Some(PredicateKey::never_accept())
         );
+
+        let mut sibling = anchor.clone();
+        sibling.chain_view.pow_state.last_verified_block = L1BlockCommitment::new(
+            anchor.last_processed_block().height(),
+            L1BlockId::from(Buf32::from([2; 32])),
+        );
+        assert!(matches!(
+            recover_upgrade(&sibling, &manifest(&anchor, vec![])),
+            Err(WorkerError::RecoveryManifestMismatch { .. })
+        ));
     }
 }

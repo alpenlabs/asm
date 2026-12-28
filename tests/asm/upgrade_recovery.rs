@@ -29,6 +29,15 @@ fn execution_registry() -> ExecutionRegistry {
     registry
 }
 
+/// Two programs that run the same rules, as after a guest rebuild.
+fn same_spec_registry() -> ExecutionRegistry {
+    let mut registry = ExecutionRegistry::default();
+    for predicate in [PredicateKey::always_accept(), PredicateKey::never_accept()] {
+        registry.register(predicate, StrataAsmSpec).unwrap();
+    }
+    registry
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn authenticated_activation_survives_restart_and_rolls_back_on_reorg() {
     let Setup {
@@ -135,4 +144,46 @@ async fn authenticated_activation_survives_restart_and_rolls_back_on_reorg() {
         harness.get_latest_asm_state().unwrap().unwrap().1.spec_id,
         StrataAsmSpec::ID
     );
+}
+
+/// A rotation between two programs of one spec changes the authorized predicate and nothing
+/// else. The spec ID no longer identifies the predicate, so a restart must not depend on it.
+#[tokio::test(flavor = "multi_thread")]
+async fn same_spec_rotation_survives_restart() {
+    let Setup {
+        mut harness,
+        admin: mut admin_ctx,
+        ..
+    } = AsmTestHarnessBuilder::default()
+        .with_execution_registry(same_spec_registry)
+        .build()
+        .await;
+    harness
+        .submit_admin_action(
+            &mut admin_ctx,
+            asm_stf_vk_update(PredicateKey::never_accept()),
+        )
+        .await
+        .unwrap();
+    harness
+        .mine_blocks(DEFAULT_CONFIRMATION_DEPTH as usize)
+        .await
+        .unwrap();
+
+    // The first restart recovers at the enacting block, the second at an ordinary one.
+    for _ in 0..2 {
+        harness.restart_workers().await.unwrap();
+        harness.mine_block(None).await.unwrap();
+
+        let (tip, state) = harness.get_latest_asm_state().unwrap().unwrap();
+        assert_eq!(state.spec_id, StrataAsmSpec::ID);
+        assert_eq!(
+            harness
+                .moho_context
+                .get_moho_state(&tip)
+                .unwrap()
+                .next_predicate(),
+            &PredicateKey::never_accept()
+        );
+    }
 }

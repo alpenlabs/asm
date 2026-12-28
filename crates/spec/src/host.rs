@@ -129,9 +129,10 @@ fn spec_v2_depths(runtime: &AsmRuntimeParams) -> Option<ConfirmationDepths> {
 
 /// Builds the native registry from trusted `(predicate, spec_id)` associations.
 ///
-/// Rejects unsupported implementations and duplicate predicates or spec IDs. Entries describe
-/// local capabilities; the worker follows genesis and committed upgrade logs for activation.
-/// Callers must also resolve their genesis predicate before launching the worker.
+/// Several predicates may name the same spec. Rejects unsupported implementations and duplicate
+/// predicates. Entries describe local capabilities; the worker follows genesis and committed
+/// upgrade logs for activation. Callers must also resolve their genesis predicate before launching
+/// the worker.
 pub fn build_execution_registry(
     targets: impl IntoIterator<Item = (PredicateKey, SpecId)>,
     runtime: &AsmRuntimeParams,
@@ -224,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn assembly_rejects_unsupported_specs_and_ambiguous_mappings() {
+    fn assembly_rejects_unsupported_specs_and_duplicate_predicates() {
         assert!(matches!(
             build_execution_registry(
                 [(PredicateKey::always_accept(), SpecId::MAX)],
@@ -242,18 +243,6 @@ mod tests {
             ),
             Err(NativeAssemblyError::Registry(
                 WorkerError::DuplicateExecutionPredicate
-            ))
-        ));
-        assert!(matches!(
-            build_execution_registry(
-                [
-                    (PredicateKey::always_accept(), StrataAsmSpec::ID),
-                    (PredicateKey::never_accept(), StrataAsmSpec::ID),
-                ],
-                &runtime_params()
-            ),
-            Err(NativeAssemblyError::Registry(
-                WorkerError::DuplicateExecutionSpec(_)
             ))
         ));
     }
