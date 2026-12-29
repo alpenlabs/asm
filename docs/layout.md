@@ -18,6 +18,8 @@ These crates make up the STF. They build for the zkVM guest, so they do no I/O.
 - [`crates/params`](../crates/params) (`strata-asm-params`): `AsmParams`, the genesis input.
 - [`crates/btc-verification`](../crates/btc-verification) (`strata-btc-verification`): PoW
   header checks and block integrity checks.
+- [`crates/sha256d`](../crates/sha256d) (`strata-btc-sha256d`): Bitcoin's double SHA-256, with
+  its own backend for the SP1 guest.
 - [`crates/manifest-types`](../crates/manifest-types) (`strata-asm-manifest-types`):
   `AsmManifest` and log entry types.
 - [`crates/logs`](../crates/logs) (`strata-asm-logs`): typed log payloads.
