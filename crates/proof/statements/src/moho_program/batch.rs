@@ -150,7 +150,7 @@ fn assert_predicate_update_only_at_end(manifests: &[AsmManifest]) {
 mod tests {
     use arbitrary::{Arbitrary, Unstructured};
     use bitcoin::{Block, Network};
-    use moho_runtime_impl::{compute_moho_attestation, RuntimeInput};
+    use moho_runtime_impl::{compute_moho_attestation, RuntimeInputRef};
     use moho_types::{MohoState, StepMohoAttestation};
     use ssz::Encode;
     use strata_asm_common::{AsmError, AsmLogEntry, AuxData};
@@ -203,8 +203,15 @@ mod tests {
         construct_genesis_state(&params)
     }
 
-    fn runtime_input(moho: MohoState, anchor: &AnchorState, payload: Vec<u8>) -> RuntimeInput {
-        RuntimeInput::new(moho, anchor.as_ssz_bytes(), payload)
+    fn attest<P: MohoProgram<Spec = StrataAsmSpec>>(
+        moho: MohoState,
+        anchor: &AnchorState,
+        payload: &[u8],
+    ) -> StepMohoAttestation {
+        compute_moho_attestation::<P>(
+            RuntimeInputRef::new(moho, &anchor.as_ssz_bytes(), payload),
+            &StrataAsmSpec,
+        )
     }
 
     fn attest_batch(
@@ -213,10 +220,7 @@ mod tests {
         steps: Vec<AsmStepInput>,
     ) -> StepMohoAttestation {
         let payload = AsmStepBatch::new(steps).as_ssz_bytes();
-        compute_moho_attestation::<AsmStfBatchProgram<StrataAsmSpec>>(
-            runtime_input(moho, anchor, payload),
-            &StrataAsmSpec,
-        )
+        attest::<AsmStfBatchProgram<StrataAsmSpec>>(moho, anchor, &payload)
     }
 
     fn manifest_with_logs(logs: Vec<AsmLogEntry>) -> AsmManifest {
@@ -247,10 +251,8 @@ mod tests {
         let mut moho = pre_moho;
         let mut singles: Vec<StepMohoAttestation> = Vec::new();
         for step in &steps {
-            let attestation = compute_moho_attestation::<AsmStfProgram<StrataAsmSpec>>(
-                runtime_input(moho.clone(), &anchor, step.as_ssz_bytes()),
-                &StrataAsmSpec,
-            );
+            let attestation =
+                attest::<AsmStfProgram<StrataAsmSpec>>(moho.clone(), &anchor, &step.as_ssz_bytes());
             if let Some(prev) = singles.last() {
                 assert_eq!(attestation.from(), prev.to());
             }
