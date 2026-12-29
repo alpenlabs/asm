@@ -88,8 +88,9 @@ mod tests {
     use std::mem;
 
     use bitcoin::{
-        Transaction,
+        Transaction, Witness,
         hashes::{Hash, sha256},
+        taproot::TAPROOT_ANNEX_PREFIX,
     };
     use strata_crypto::test_utils::schnorr::create_agg_pubkey_from_privkeys;
     use strata_test_utils_arb::ArbitraryGenerator;
@@ -181,5 +182,38 @@ mod tests {
             err.kind(),
             TxStructureErrorKind::InvalidAuxiliaryData(_)
         ));
+    }
+
+    /// The script is read by its position in the witness, so any other shape is rejected. That
+    /// includes an annex, which Bitcoin allows but a stake-connector spend never has.
+    #[test]
+    fn test_parse_unstake_wrong_witness_length() {
+        let (_info, tx) = create_slash_tx_with_info();
+
+        let mut with_annex = tx.clone();
+        with_annex.input[0].witness.push([TAPROOT_ANNEX_PREFIX]);
+
+        let mut without_control_block = tx.clone();
+        let items = tx.input[0].witness.to_vec();
+        without_control_block.input[0].witness =
+            Witness::from_slice(&items[..STAKE_WITNESS_ITEMS - 1]);
+
+        for (tx, len) in [
+            (with_annex, STAKE_WITNESS_ITEMS + 1),
+            (without_control_block, STAKE_WITNESS_ITEMS - 1),
+        ] {
+            let err = parse_unstake_tx(&parse_sps50_tx(&tx)).unwrap_err();
+            assert_eq!(err.tx_type(), BridgeTxType::Unstake);
+            assert!(
+                matches!(
+                    err.kind(),
+                    TxStructureErrorKind::InvalidWitness(WitnessError::InvalidLength {
+                        expected: STAKE_WITNESS_ITEMS,
+                        actual,
+                    }) if *actual == len
+                ),
+                "{err}"
+            );
+        }
     }
 }
