@@ -148,11 +148,14 @@ mod tests {
         consensus::{deserialize, serialize},
         transaction::Version,
     };
-    use proptest::{prelude::*, sample::Index};
+    use proptest::prelude::*;
     use strata_test_utils_btc::BtcMainnetSegment;
 
     use super::*;
-    use crate::{compute_wtxid, test_utils::arb_block};
+    use crate::{
+        compute_wtxid,
+        test_utils::{arb_block, arb_damage},
+    };
 
     /// Decodes `bytes` with [`BlockWithWtxids::decode`] and with rust-bitcoin, and checks that
     /// both accept or both reject, and agree on the block and its wtxids. A block with no
@@ -270,35 +273,6 @@ mod tests {
             &[1],
             &[&flag_without_witness]
         )));
-    }
-
-    /// One way to damage an encoded block.
-    #[derive(Clone, Debug)]
-    enum Damage {
-        Truncate(Index),
-        Overwrite(Index, u8),
-        Insert(Index, u8),
-    }
-
-    impl Damage {
-        fn apply(self, bytes: &mut Vec<u8>) {
-            match self {
-                Self::Truncate(at) => bytes.truncate(at.index(bytes.len())),
-                Self::Overwrite(at, byte) => {
-                    let at = at.index(bytes.len());
-                    bytes[at] = byte;
-                }
-                Self::Insert(at, byte) => bytes.insert(at.index(bytes.len() + 1), byte),
-            }
-        }
-    }
-
-    fn arb_damage() -> impl Strategy<Value = Damage> {
-        prop_oneof![
-            any::<Index>().prop_map(Damage::Truncate),
-            any::<(Index, u8)>().prop_map(|(at, byte)| Damage::Overwrite(at, byte)),
-            any::<(Index, u8)>().prop_map(|(at, byte)| Damage::Insert(at, byte)),
-        ]
     }
 
     proptest! {

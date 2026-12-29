@@ -6,11 +6,13 @@ use bitcoin::{
     absolute::LockTime,
     block::{Header, Version as BlockVersion},
     hashes::Hash,
+    opcodes::all::OP_RETURN,
     transaction::Version,
 };
 use proptest::{
     collection::{SizeRange, vec},
     prelude::*,
+    sample::{Index, select},
 };
 
 /// Goes past 252 bytes, where the length prefix grows from one byte to three.
@@ -35,8 +37,18 @@ prop_compose! {
     }
 }
 
+/// Often starts with `OP_RETURN`, as the output of a tagged transaction does.
+fn arb_script_pubkey() -> impl Strategy<Value = Vec<u8>> {
+    (any::<bool>(), arb_bytes()).prop_map(|(op_return, mut script)| {
+        if op_return {
+            script.insert(0, OP_RETURN.to_u8());
+        }
+        script
+    })
+}
+
 prop_compose! {
-    fn arb_output()(value in any::<u64>(), script_pubkey in arb_bytes()) -> TxOut {
+    fn arb_output()(value in any::<u64>(), script_pubkey in arb_script_pubkey()) -> TxOut {
         TxOut {
             value: Amount::from_sat(value),
             script_pubkey: ScriptBuf::from_bytes(script_pubkey),
@@ -99,4 +111,42 @@ prop_compose! {
     pub(crate) fn arb_block()(header in arb_header(), txdata in vec(arb_tx(), 1..5)) -> Block {
         Block { header, txdata }
     }
+}
+
+/// One way to damage encoded bytes.
+#[derive(Clone, Debug)]
+pub(crate) enum Damage {
+    Truncate(Index),
+    Overwrite(Index, u8),
+    Insert(Index, u8),
+}
+
+impl Damage {
+    pub(crate) fn apply(self, bytes: &mut Vec<u8>) {
+        match self {
+            Self::Truncate(at) => bytes.truncate(at.index(bytes.len() + 1)),
+            Self::Overwrite(at, byte) => {
+                if !bytes.is_empty() {
+                    let at = at.index(bytes.len());
+                    bytes[at] = byte;
+                }
+            }
+            Self::Insert(at, byte) => bytes.insert(at.index(bytes.len() + 1), byte),
+        }
+    }
+}
+
+/// Favours the byte values that the transaction format gives a meaning.
+pub(crate) fn arb_damage() -> impl Strategy<Value = Damage> {
+    let byte = || {
+        prop_oneof![
+            any::<u8>(),
+            select(vec![0, 1, 2, OP_RETURN.to_u8(), 0xfc, 0xfd, 0xfe, 0xff]),
+        ]
+    };
+    prop_oneof![
+        1 => any::<Index>().prop_map(Damage::Truncate),
+        4 => (any::<Index>(), byte()).prop_map(|(at, byte)| Damage::Overwrite(at, byte)),
+        4 => (any::<Index>(), byte()).prop_map(|(at, byte)| Damage::Insert(at, byte)),
+    ]
 }
