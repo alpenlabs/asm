@@ -9,7 +9,7 @@ use moho_types::{ExportState, InnerStateCommitment, StateReference};
 use ssz_derive::{Decode, Encode};
 use strata_asm_common::{AnchorState, AsmSpec, AuxData};
 use strata_asm_stf::{compute_asm_transition, AsmBlockInput, AsmStfOutput};
-use strata_btc_verification::{compute_block_hash, BlockWithWtxids, TxidInclusionProof};
+use strata_btc_verification::{compute_block_hash, ScannedBlock, TxidInclusionProof};
 use strata_predicate::PredicateKey;
 
 use super::{
@@ -24,7 +24,7 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Encode, Decode)]
 pub struct AsmStepInput {
     /// The Bitcoin block, SSZ-encoded as the block's consensus bytes.
-    block: BlockWithWtxids,
+    block: ScannedBlock,
     /// SSZ-encoded auxiliary data required to run the ASM STF.
     aux_data: AuxData,
     /// Optional txid inclusion proof for the coinbase transaction.
@@ -39,14 +39,14 @@ impl AsmStepInput {
         coinbase_inclusion_proof: Option<TxidInclusionProof>,
     ) -> Self {
         Self {
-            block: BlockWithWtxids::from_block(&block),
+            block: ScannedBlock::from_block(&block),
             aux_data,
             coinbase_inclusion_proof,
         }
     }
 
     /// Returns the block being processed.
-    pub fn block(&self) -> &BlockWithWtxids {
+    pub fn block(&self) -> &ScannedBlock {
         &self.block
     }
 

@@ -7,7 +7,7 @@ use strata_asm_common::{
     AnchorState, AsmError, AsmManifest, AsmResult, AsmSpec, AuxData, ChainViewState,
     VerifiedAuxData,
 };
-use strata_btc_verification::{BlockWithWtxids, TxidInclusionProof, check_block_integrity};
+use strata_btc_verification::{ScannedBlock, TxidInclusionProof, check_block_integrity};
 
 use crate::{
     group_txs_by_subprotocol,
@@ -26,7 +26,7 @@ use crate::{
 pub fn compute_asm_transition<S: AsmSpec>(
     spec: &S,
     pre_state: &AnchorState,
-    block: &BlockWithWtxids,
+    block: &ScannedBlock,
     aux_data: &AuxData,
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> AsmResult<AsmStfOutput> {

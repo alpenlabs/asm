@@ -32,7 +32,7 @@ use bitcoin::{
 use strata_identifiers::Buf32;
 
 use crate::{
-    BlockWithWtxids,
+    ScannedBlock,
     errors::{L1BodyError, MerkleRootError},
     hash::Sha256dWriter,
     inclusion_proof::TxidInclusionProof,
@@ -70,7 +70,7 @@ use crate::{
 ///
 /// Returns a [`L1BodyError`] if any of the integrity checks fail.
 pub fn check_block_integrity(
-    block: &BlockWithWtxids,
+    block: &ScannedBlock,
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> Result<Buf32, L1BodyError> {
     let header = block.header();
@@ -227,10 +227,7 @@ mod tests {
         block: &Block,
         coinbase_inclusion_proof: Option<&TxidInclusionProof>,
     ) -> Result<Buf32, L1BodyError> {
-        super::check_block_integrity(
-            &BlockWithWtxids::from_block(block),
-            coinbase_inclusion_proof,
-        )
+        super::check_block_integrity(&ScannedBlock::from_block(block), coinbase_inclusion_proof)
     }
 
     #[test]
@@ -392,7 +389,7 @@ mod tests {
         fn roots_match_bitcoin(txdata in arb_distinct_txs(1..20)) {
             let mut block = legacy_block(1);
             block.txdata = txdata;
-            let decoded = BlockWithWtxids::from_block(&block);
+            let decoded = ScannedBlock::from_block(&block);
             prop_assert_eq!(compute_witness_root(decoded.wtxids()).ok(), block.witness_root());
 
             // The wtxids equal the txids only without witness data. A transaction with no inputs
@@ -405,7 +402,7 @@ mod tests {
                     input.witness.clear();
                 }
             }
-            let decoded = BlockWithWtxids::from_block(&block);
+            let decoded = ScannedBlock::from_block(&block);
             prop_assert_eq!(
                 compute_merkle_root(decoded.wtxids()).ok(),
                 block.compute_merkle_root()

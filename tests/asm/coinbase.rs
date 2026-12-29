@@ -30,7 +30,7 @@ use strata_asm_proto_bridge_txs::{
 use strata_asm_spec::{construct_genesis_state, StrataAsmSpec, StrataAsmSpecV1};
 use strata_asm_stf::{compute_asm_transition, pre_process_asm};
 use strata_btc_types::BlockHashExt;
-use strata_btc_verification::{compute_block_hash, BlockWithWtxids, L1Anchor};
+use strata_btc_verification::{compute_block_hash, L1Anchor, ScannedBlock};
 use strata_identifiers::L1BlockCommitment;
 use strata_l1_txfmt::ParseConfig;
 use strata_test_utils_arb::ArbitraryGenerator;
@@ -136,7 +136,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     let output = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &BlockWithWtxids::from_block(&untagged),
+        &ScannedBlock::from_block(&untagged),
         &AuxData::default(),
         None,
     )
@@ -151,7 +151,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
         compute_asm_transition(
             &StrataAsmSpec,
             &unsupported,
-            &BlockWithWtxids::from_block(&untagged),
+            &ScannedBlock::from_block(&untagged),
             &AuxData::default(),
             None,
         )
@@ -177,7 +177,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     let output = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &BlockWithWtxids::from_block(&malicious),
+        &ScannedBlock::from_block(&malicious),
         &AuxData::default(),
         None,
     )
@@ -210,7 +210,7 @@ where
     );
     let old_snapshot = old.clone();
     let block = mine_child_block(parent, untagged_coinbase());
-    let decoded = BlockWithWtxids::from_block(&block);
+    let decoded = ScannedBlock::from_block(&block);
     for source in [&old, &direct] {
         let prepared = successor.prepare(source);
         assert_eq!(successor.prepare(&prepared), prepared);
