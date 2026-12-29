@@ -1,17 +1,13 @@
 //! A parser that walks consensus-encoded transactions without building them.
 
 use bitcoin::{
-    Wtxid,
     consensus::{
         Decodable,
         encode::{Error as EncodeError, MAX_VEC_SIZE, VarInt},
     },
-    hashes::Hash,
     io::ErrorKind,
     opcodes::all::OP_RETURN,
 };
-
-use crate::hash::sha256d;
 
 /// What [`TxScanner::scan_tx`] learns about a transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,12 +18,6 @@ pub(crate) struct ScannedTx<'a> {
     pub(crate) has_witness: bool,
     /// Whether the first output's script starts with `OP_RETURN`.
     pub(crate) starts_with_op_return: bool,
-}
-
-impl ScannedTx<'_> {
-    pub(crate) fn compute_wtxid(&self) -> Wtxid {
-        Wtxid::from_byte_array(sha256d(self.bytes).0)
-    }
 }
 
 /// Walks consecutive consensus-encoded transactions.
@@ -193,7 +183,6 @@ mod tests {
                     starts_with_op_return: starts_with_op_return(&tx),
                 };
                 assert_eq!(scanned, expected);
-                assert_eq!(scanned.compute_wtxid(), tx.compute_wtxid());
                 true
             }
             (Err(_), Err(_)) => false,

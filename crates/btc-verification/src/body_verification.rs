@@ -11,8 +11,8 @@
 //! closed, and all of it is enforced here:
 //!
 //! - No repeated transactions that leave the merkle root unchanged, since the root would then not
-//!   identify one transaction list (CVE-2012-2459). [`merkle_root`] rejects them. Other repeats
-//!   leave the root unambiguous, so the header still binds the body.
+//!   identify one transaction list (CVE-2012-2459). [`merkle_root`](crate::merkle_root) rejects
+//!   them. Other repeats leave the root unambiguous, so the header still binds the body.
 //! - No witness data unless the coinbase commits to it, since the txid merkle root does not cover
 //!   witness data (BIP141). See [`L1BodyError::UncommittedWitnessData`].
 //! - No fake coinbase proven through a real 64-byte transaction, which hashes like an inner merkle
@@ -25,18 +25,15 @@
 //! so it carries the same accumulated work as the honest body and no comparison of chains separates
 //! them.
 
-use bitcoin::{
-    Transaction, TxMerkleNode, WitnessCommitment, WitnessMerkleNode, Wtxid, consensus::Encodable,
-    hashes::Hash, io::Write,
-};
+use bitcoin::{Transaction, TxMerkleNode, WitnessCommitment, WitnessMerkleNode, hashes::Hash};
+use strata_btc_sha256d::{Digest, Sha256d};
 use strata_identifiers::Buf32;
 
 use crate::{
     ScannedBlock,
     errors::{L1BodyError, MerkleRootError},
-    hash::Sha256dWriter,
     inclusion_proof::TxidInclusionProof,
-    merkle::merkle_root,
+    merkle::digest_merkle_root,
 };
 
 /// Checks the integrity of a block using the provided coinbase inclusion proof.
@@ -88,24 +85,20 @@ pub fn check_block_integrity(
 
         // Gather the witness data; it must have exactly one element of length 32 bytes.
         let witness_vec: Vec<_> = coinbase.input[0].witness.iter().collect();
-        if witness_vec.len() != 1 || witness_vec[0].len() != 32 {
+        let [reserved_value] = witness_vec[..] else {
             return Err(L1BodyError::InvalidCoinbaseWitness);
-        }
+        };
+        let reserved_value: [u8; 32] = reserved_value
+            .try_into()
+            .map_err(|_| L1BodyError::InvalidCoinbaseWitness)?;
 
         // Compute the witness root once and reuse it for both the commitment check and return.
         let witness_root = compute_witness_root(block.wtxids())?;
 
         // Verify the witness commitment using the computed witness root.
-        let mut writer = Sha256dWriter::new();
-        witness_root
-            .consensus_encode(&mut writer)
-            .expect("engines don’t error");
-        writer
-            .write_all(witness_vec[0])
-            .expect("engines don’t error");
         let computed_commitment =
-            WitnessCommitment::from_byte_array(*writer.finalize_double().as_ref());
-        if commitment != computed_commitment {
+            Sha256d::new().hash_pair(&witness_root.to_byte_array().into(), &reserved_value.into());
+        if commitment.to_byte_array() != computed_commitment.to_bytes() {
             return Err(L1BodyError::WitnessCommitmentMismatch);
         }
 
@@ -149,37 +142,28 @@ pub fn check_block_integrity(
 /// txids.
 ///
 /// Equivalent to [`compute_merkle_root`](bitcoin::Block::compute_merkle_root), except that it
-/// rejects ambiguous transaction lists, which `bitcoin` 0.32 does not. See [`merkle_root`].
-fn compute_merkle_root(wtxids: &[Wtxid]) -> Result<TxMerkleNode, MerkleRootError> {
-    let leaves = wtxids
-        .iter()
-        .map(|wtxid| Buf32::from(wtxid.to_byte_array()))
-        .collect();
-    merkle_root(leaves).map(|root| TxMerkleNode::from_byte_array(root.0))
+/// rejects ambiguous transaction lists, which `bitcoin` 0.32 does not. See
+/// [`merkle_root`](crate::merkle_root).
+fn compute_merkle_root(wtxids: &[Digest]) -> Result<TxMerkleNode, MerkleRootError> {
+    digest_merkle_root(wtxids.to_vec()).map(|root| TxMerkleNode::from_byte_array(root.to_bytes()))
 }
 
 /// Computes the witness root of a block from the wtxids of its transactions, in block order.
 ///
 /// Equivalent to [`witness_root`](bitcoin::Block::witness_root), except that it rejects ambiguous
-/// transaction lists, which `bitcoin` 0.32 does not. See [`merkle_root`].
+/// transaction lists, which `bitcoin` 0.32 does not. See [`merkle_root`](crate::merkle_root).
 ///
 /// Two transactions that share a txid but not a wtxid are different leaves here, so they are not
 /// rejected as repeats. The differing wtxid moves the witness root, so the commitment check rejects
 /// them instead.
-pub(crate) fn compute_witness_root(wtxids: &[Wtxid]) -> Result<WitnessMerkleNode, MerkleRootError> {
-    let leaves = wtxids
-        .iter()
-        .enumerate()
-        .map(|(i, wtxid)| {
-            if i == 0 {
-                // Replace the first hash with zeroes.
-                Buf32::zero()
-            } else {
-                Buf32::from(wtxid.to_byte_array())
-            }
-        })
-        .collect();
-    merkle_root(leaves).map(|root| WitnessMerkleNode::from_byte_array(root.0))
+pub(crate) fn compute_witness_root(
+    wtxids: &[Digest],
+) -> Result<WitnessMerkleNode, MerkleRootError> {
+    let mut leaves = wtxids.to_vec();
+    if let Some(coinbase) = leaves.first_mut() {
+        *coinbase = [0; 32].into();
+    }
+    digest_merkle_root(leaves).map(|root| WitnessMerkleNode::from_byte_array(root.to_bytes()))
 }
 
 /// Scans the given coinbase transaction for a witness commitment and returns it if found.
@@ -219,7 +203,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        compute_txid,
+        compute_txid, merkle_root,
         test_utils::{arb_bytes, arb_distinct_txs},
     };
 

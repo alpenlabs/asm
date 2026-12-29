@@ -2,8 +2,9 @@
 //!
 //! The [`bitcoin`] crate can compute all of these, but it hashes with `bitcoin_hashes`, which our
 //! guest build does not patch. In the guest that would run SHA-256 as ordinary instructions. We
-//! hash with [`sha2`] instead, which the guest build swaps for a version that uses SP1's SHA-256
-//! precompile. The results are the same, and the tests check them against [`bitcoin`].
+//! hash with [`strata_btc_sha256d`] or [`sha2`] instead, which both use SP1's SHA-256 precompile in
+//! the guest. The first is much cheaper there, but needs the whole message at once. The results are
+//! the same, and the tests check them against [`bitcoin`].
 //!
 //! Code that runs in the guest should use these functions, not the methods on the [`bitcoin`]
 //! types.
@@ -16,6 +17,7 @@ use bitcoin::{
     io::{Result as IoResult, Write},
 };
 use sha2::{Digest, Sha256};
+use strata_btc_sha256d::Sha256d;
 use strata_identifiers::Buf32;
 
 /// A [`Write`] sink that feeds everything written to it straight into a SHA-256 hasher.
@@ -50,31 +52,16 @@ impl Write for Sha256dWriter {
     }
 }
 
-/// Returns `SHA256(SHA256(buf))`.
-///
-/// The guest runs this for every Merkle node, so the code around the hash adds up. Inlining it,
-/// and keeping one local hasher instead of going through [`Sha256dWriter`], saves over a million
-/// cycles on a full block. Check the `prover-perf` report before changing either.
-#[inline(always)]
-pub(crate) fn sha256d(buf: &[u8]) -> Buf32 {
-    let mut hasher = Sha256::new();
-    hasher.update(buf);
-    let first = hasher.finalize_reset();
-    hasher.update(first);
-    Buf32::from(<[u8; 32]>::from(hasher.finalize()))
-}
-
 /// Computes the [`BlockHash`] of `header`.
 ///
-/// Equivalent to [`Header::block_hash`], but uses [`sha2`] so the guest can use SP1's SHA-256
-/// precompile.
+/// Equivalent to [`Header::block_hash`], but uses SP1's SHA-256 precompile in the guest.
 pub fn compute_block_hash(header: &Header) -> BlockHash {
     let mut buf = [0u8; 80];
     let mut writer = &mut buf[..];
     header
         .consensus_encode(&mut writer)
         .expect("engines don't error");
-    BlockHash::from_byte_array(sha256d(&buf).0)
+    BlockHash::from_byte_array(Sha256d::new().hash(&buf).to_bytes())
 }
 
 /// Computes the [`Txid`] of `tx`.
@@ -113,18 +100,12 @@ pub fn compute_wtxid(tx: &Transaction) -> Wtxid {
 
 #[cfg(test)]
 mod tests {
-    use bitcoin::hashes::sha256d::Hash as BitcoinSha256d;
     use proptest::prelude::*;
 
     use super::*;
-    use crate::test_utils::{arb_bytes, arb_header, arb_tx};
+    use crate::test_utils::{arb_header, arb_tx};
 
     proptest! {
-        #[test]
-        fn sha256d_matches_bitcoin(bytes in arb_bytes()) {
-            prop_assert_eq!(sha256d(&bytes).0, BitcoinSha256d::hash(&bytes).to_byte_array());
-        }
-
         #[test]
         fn block_hash_matches_bitcoin(header in arb_header()) {
             prop_assert_eq!(compute_block_hash(&header), header.block_hash());

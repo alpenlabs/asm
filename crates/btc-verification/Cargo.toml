@@ -4,6 +4,7 @@ version.workspace = true
 edition = "2024"
 
 [dependencies]
+strata-btc-sha256d.workspace = true
 strata-btc-types.workspace = true
 strata-identifiers.workspace = true
 

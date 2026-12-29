@@ -8848,6 +8848,7 @@ dependencies = [
  "ssz_derive",
  "ssz_primitives",
  "ssz_types",
+ "strata-btc-sha256d",
  "strata-btc-types",
  "strata-identifiers",
  "strata-test-utils-btc",
