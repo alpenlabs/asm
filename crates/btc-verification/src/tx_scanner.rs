@@ -125,7 +125,20 @@ impl<'a> TxScanner<'a> {
         Ok(element_count > 0)
     }
 
+    /// Reads a length prefix. Almost all of them are one byte, which is its own value below `0xfd`,
+    /// so that case skips the decoder. This runs several times per transaction in the guest.
+    #[inline(always)]
     fn read_var_int(&mut self) -> Result<u64, EncodeError> {
+        if let Some(&len) = self.bytes.get(self.pos)
+            && len < 0xfd
+        {
+            self.pos += 1;
+            return Ok(len.into());
+        }
+        self.read_long_var_int()
+    }
+
+    fn read_long_var_int(&mut self) -> Result<u64, EncodeError> {
         let mut rest = self.remaining();
         let value = VarInt::consensus_decode_from_finite_reader(&mut rest)?.0;
         self.pos = self.bytes.len() - rest.len();
