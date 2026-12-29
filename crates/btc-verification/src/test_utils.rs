@@ -1,8 +1,12 @@
 //! Proptest strategies shared by the tests in this crate.
 
 use bitcoin::{
-    Amount, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Txid, Witness,
-    absolute::LockTime, hashes::Hash, transaction::Version,
+    Amount, Block, BlockHash, CompactTarget, OutPoint, ScriptBuf, Sequence, Transaction, TxIn,
+    TxMerkleNode, TxOut, Txid, Witness,
+    absolute::LockTime,
+    block::{Header, Version as BlockVersion},
+    hashes::Hash,
+    transaction::Version,
 };
 use proptest::{
     collection::{SizeRange, vec},
@@ -68,4 +72,31 @@ pub(crate) fn arb_distinct_txs(
         }
         txs
     })
+}
+
+prop_compose! {
+    pub(crate) fn arb_header()(
+        version in any::<i32>(),
+        prev_blockhash in any::<[u8; 32]>(),
+        merkle_root in any::<[u8; 32]>(),
+        time in any::<u32>(),
+        bits in any::<u32>(),
+        nonce in any::<u32>(),
+    ) -> Header {
+        Header {
+            version: BlockVersion::from_consensus(version),
+            prev_blockhash: BlockHash::from_byte_array(prev_blockhash),
+            merkle_root: TxMerkleNode::from_byte_array(merkle_root),
+            time,
+            bits: CompactTarget::from_consensus(bits),
+            nonce,
+        }
+    }
+}
+
+prop_compose! {
+    /// A block that encodes and decodes but breaks consensus rules, such as the merkle root.
+    pub(crate) fn arb_block()(header in arb_header(), txdata in vec(arb_tx(), 0..5)) -> Block {
+        Block { header, txdata }
+    }
 }

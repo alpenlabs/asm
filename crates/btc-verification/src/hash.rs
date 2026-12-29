@@ -113,33 +113,11 @@ pub fn compute_wtxid(tx: &Transaction) -> Wtxid {
 
 #[cfg(test)]
 mod tests {
-    use bitcoin::{
-        CompactTarget, TxMerkleNode, block::Version, hashes::sha256d::Hash as BitcoinSha256d,
-    };
+    use bitcoin::hashes::sha256d::Hash as BitcoinSha256d;
     use proptest::prelude::*;
 
     use super::*;
-    use crate::test_utils::{arb_bytes, arb_tx};
-
-    prop_compose! {
-        fn arb_header()(
-            version in any::<i32>(),
-            prev_blockhash in any::<[u8; 32]>(),
-            merkle_root in any::<[u8; 32]>(),
-            time in any::<u32>(),
-            bits in any::<u32>(),
-            nonce in any::<u32>(),
-        ) -> Header {
-            Header {
-                version: Version::from_consensus(version),
-                prev_blockhash: BlockHash::from_byte_array(prev_blockhash),
-                merkle_root: TxMerkleNode::from_byte_array(merkle_root),
-                time,
-                bits: CompactTarget::from_consensus(bits),
-                nonce,
-            }
-        }
-    }
+    use crate::test_utils::{arb_bytes, arb_header, arb_tx};
 
     proptest! {
         #[test]

@@ -30,7 +30,7 @@ use strata_asm_proto_bridge_txs::{
 use strata_asm_spec::{construct_genesis_state, StrataAsmSpec, StrataAsmSpecV1};
 use strata_asm_stf::{compute_asm_transition, pre_process_asm};
 use strata_btc_types::BlockHashExt;
-use strata_btc_verification::{compute_block_hash, L1Anchor};
+use strata_btc_verification::{compute_block_hash, BlockWithWtxids, L1Anchor};
 use strata_identifiers::L1BlockCommitment;
 use strata_l1_txfmt::ParseConfig;
 use strata_test_utils_arb::ArbitraryGenerator;
@@ -62,7 +62,7 @@ fn genesis_state(parent: BlockHash) -> AnchorState {
 }
 
 /// Mines a child of `parent` carrying `coinbase` as its only transaction.
-fn mine_child_block(parent: BlockHash, coinbase: Transaction) -> Block {
+fn mine_child_block(parent: BlockHash, coinbase: Transaction) -> BlockWithWtxids {
     assert!(coinbase.is_coinbase(), "txdata[0] must be a real coinbase");
 
     let mut block = Block {
@@ -87,7 +87,7 @@ fn mine_child_block(parent: BlockHash, coinbase: Transaction) -> Block {
     {
         block.header.nonce = block.header.nonce.wrapping_add(1);
     }
-    block
+    block.into()
 }
 
 /// A plain coinbase: null prevout on input 0, no SPS-50 tag.

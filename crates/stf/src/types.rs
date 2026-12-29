@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use bitcoin::{Block, block::Header};
+use bitcoin::block::Header;
 use strata_asm_common::{AnchorState, AsmManifest, AuxData, AuxRequests, TxInputRef};
-use strata_btc_verification::TxidInclusionProof;
+use strata_btc_verification::{BlockWithWtxids, TxidInclusionProof};
 use strata_identifiers::Buf32;
 use strata_l1_txfmt::SubprotocolId;
 
@@ -38,7 +38,7 @@ impl AsmStfOutput {
 /// One block's input to the ASM STF.
 #[derive(Debug, Clone, Copy)]
 pub struct AsmBlockInput<'i> {
-    pub block: &'i Block,
+    pub block: &'i BlockWithWtxids,
     pub aux_data: &'i AuxData,
     pub coinbase_inclusion_proof: Option<&'i TxidInclusionProof>,
 }
