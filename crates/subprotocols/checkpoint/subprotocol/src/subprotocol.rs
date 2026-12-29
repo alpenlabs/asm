@@ -192,10 +192,10 @@ mod tests {
         Transaction, XOnlyPublicKey, key::Keypair, secp256k1::SECP256K1, taproot::LeafVersion,
     };
     use strata_asm_common::AuxRequests;
-    use strata_asm_proto_txs_test_utils::parse_sps50_tx;
+    use strata_asm_proto_txs_test_utils::{overwrite_aux_data, parse_sps50_tx};
 
     use super::*;
-    use crate::test_utils::{CheckpointFixture, p2tr_script};
+    use crate::test_utils::{CheckpointFixture, RecordingRelayer, p2tr_script};
 
     fn collect_requests(fixture: &CheckpointFixture, carrier: &Transaction) -> AuxRequests {
         let mut collector = AuxRequestCollector::new(u64::MAX);
@@ -254,5 +254,68 @@ mod tests {
 
         assert!(requests.manifest_hashes().is_empty());
         assert!(requests.bitcoin_txs().is_empty());
+    }
+
+    /// Without a payload there is no manifest range to ask for, but the handler still authenticates
+    /// the envelope before it decodes, so it needs the spent transaction.
+    #[test]
+    fn undecodable_payload_requests_only_the_prevout() {
+        let mut fixture = CheckpointFixture::new();
+        fixture.payload_bytes.pop();
+        let (funding, carrier) = fixture.build_carrier(
+            &fixture.sequencer_key(),
+            LeafVersion::TapScript,
+            p2tr_script(),
+        );
+
+        let requests = collect_requests(&fixture, &carrier);
+
+        assert!(requests.manifest_hashes().is_empty());
+        assert_eq!(requests.bitcoin_txs(), &[funding.compute_txid().into()]);
+    }
+
+    /// The tag's tx type is what makes a transaction a checkpoint. An envelope that would pass
+    /// every other check is ignored under any other type.
+    #[test]
+    fn checkpoint_under_another_tx_type_is_ignored() {
+        let mut fixture = CheckpointFixture::new();
+        let (funding, carrier) = fixture.build_carrier(
+            &fixture.sequencer_key(),
+            LeafVersion::TapScript,
+            p2tr_script(),
+        );
+        let mut retagged = carrier.clone();
+        overwrite_aux_data(
+            &mut retagged,
+            CHECKPOINT_SUBPROTOCOL_ID,
+            OL_STF_CHECKPOINT_TX_TYPE + 1,
+            vec![],
+        );
+
+        let requests = collect_requests(&fixture, &retagged);
+        assert!(requests.manifest_hashes().is_empty());
+        assert!(requests.bitcoin_txs().is_empty());
+
+        let aux = fixture.verified_aux(&funding);
+        let mut header_vs = HeaderVerificationState::default();
+        header_vs.last_verified_block = L1BlockCommitment::new(
+            fixture.new_tip.l1_height() + 1,
+            *header_vs.last_verified_block.blkid(),
+        );
+        let mut process = |tx: &Transaction| {
+            CheckpointSubprotocol::process_txs(
+                &mut fixture.state,
+                &[parse_sps50_tx(tx)],
+                &header_vs,
+                &aux,
+                &mut RecordingRelayer::default(),
+            );
+            fixture.state.verified_tip() == &fixture.new_tip
+        };
+        assert!(!process(&retagged), "verified tip must not advance");
+        assert!(
+            process(&carrier),
+            "the original type must be accepted, or this test proves nothing"
+        );
     }
 }
