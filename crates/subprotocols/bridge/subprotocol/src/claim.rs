@@ -56,7 +56,7 @@ impl ClaimVersion for ClaimV1 {
     fn export_leaf(operators: &OperatorTable, deposit_idx: u32, assignee: OperatorIdx) -> [u8; 32] {
         let operator_pubkey = Buf32::from(
             *operators
-                .get_operator(assignee)
+                .get(assignee)
                 .expect("assignee is registered in the operator table")
                 .musig2_pk(),
         );

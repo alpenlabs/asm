@@ -1993,6 +1993,7 @@ name = "strata-asm-common"
 version = "0.6.0"
 dependencies = [
  "bitcoin",
+ "serde",
  "ssz",
  "ssz_derive",
  "ssz_types",

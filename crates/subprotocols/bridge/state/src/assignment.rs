@@ -1,8 +1,4 @@
-//! Operator Assignment Management
-//!
-//! This module contains types and tables for managing operator assignments to deposits.
-//! Assignments link specific deposit UTXOs to operators who are responsible for processing
-//! the corresponding withdrawal requests within specified deadlines.
+//! Assignments of withdrawals to operators, and the table that tracks them.
 
 use std::cmp::Ordering;
 
@@ -25,44 +21,36 @@ use strata_identifiers::{Buf32, L1BlockCommitment, L1BlockId, L1Height};
 use crate::{
     deposit::DepositEntry,
     errors::WithdrawalAssignmentError,
-    operator::{NnScriptHistory, NnScriptIdx},
+    operator::{CovenantHistory, CovenantIdx},
 };
 
 /// Links a deposit UTXO to the operator responsible for fulfilling its withdrawal.
 #[derive(Clone, Debug, Eq, PartialEq, Arbitrary, Serialize, Deserialize, Encode, Decode)]
 pub struct AssignmentEntry {
-    /// Deposit entry that has been assigned
+    /// Deposit that backs the withdrawal.
     deposit_entry: DepositEntry,
 
-    /// The Bitcoin output this assignment must pay out: destination and amount.
+    /// Destination and amount, before the operator fee is deducted.
     withdrawal_output: WithdrawalOutput,
 
-    /// Amount the operator can take as fees for processing the withdrawal.
-    ///
-    /// Deducted from the withdrawal amount: the user receives the net amount
-    /// (see [`net_amount`](Self::net_amount)) and the operator keeps this fee.
+    /// Fee the operator keeps, deducted from the withdrawal amount.
     operator_fee: BitcoinAmount,
 
-    /// Index of the operator currently assigned to execute this withdrawal.
+    /// Operator currently assigned to this withdrawal.
     ///
-    /// If they successfully front the withdrawal based on `withdrawal_output` by the
-    /// [`fulfillment_deadline`](Self::fulfillment_deadline), they are able to unlock their claim.
+    /// They can unlock their claim if they fulfill it by the
+    /// [`fulfillment_deadline`](Self::fulfillment_deadline).
     current_assignee: OperatorIdx,
 
-    /// Bitmap of operators who were previously assigned to this withdrawal.
+    /// Operators who were assigned this withdrawal and missed the deadline.
     ///
-    /// When a withdrawal is reassigned, the current assignee is marked in this
-    /// bitmap before a new operator is selected. This prevents reassigning to
-    /// operators who have already failed to execute the withdrawal.
+    /// They are skipped on reassignment until every eligible operator has been tried.
     previous_assignees: OperatorBitmap,
 
-    /// Bitcoin block height deadline for withdrawal execution.
+    /// Last Bitcoin block height at which the fulfillment transaction counts.
     ///
-    /// The deadline is inclusive: the withdrawal fulfillment transaction must land in a block at
-    /// or before this height for the operator to be eligible for
-    /// [`ClaimUnlock`](strata_asm_bridge_types::OperatorClaimUnlockV0). An assignment made at
-    /// height `H` with an assignment duration of `D` is therefore fulfillable in blocks
-    /// `H+1..=H+D`.
+    /// The deadline is inclusive: an assignment made at height `H` with a duration of `D` can be
+    /// fulfilled in blocks `H+1..=H+D`.
     fulfillment_deadline: L1Height,
 }
 
@@ -81,14 +69,16 @@ impl Ord for AssignmentEntry {
 impl AssignmentEntry {
     /// Creates a new assignment, selecting the assignee from the deposit's eligible operators.
     ///
-    /// Honors the withdrawal intent's preferred operator when it is still eligible; otherwise
-    /// picks one deterministically at random.
+    /// Honors the withdrawal intent's preferred operator when it is eligible; otherwise picks one
+    /// deterministically at random.
+    ///
+    /// `notary_operators` is the bitmap of the deposit's notary set, resolved by the caller from
+    /// the deposit's [`covenant_idx`](DepositEntry::covenant_idx).
+    ///
+    /// # Errors
     ///
     /// Returns [`WithdrawalAssignmentError::NoEligibleOperators`] if no operator from the
     /// deposit's notary set is currently active.
-    ///
-    /// `notary_operators` is the bitmap of the deposit's notary set, resolved by the caller from
-    /// the deposit's [`notary_set`](DepositEntry::notary_set) index.
     pub fn create(
         deposit_entry: DepositEntry,
         withdrawal_intent: WithdrawalIntent,
@@ -127,17 +117,17 @@ impl AssignmentEntry {
         })
     }
 
-    /// Returns the deposit index associated with this assignment.
+    /// Returns the index of the deposit backing this assignment.
     pub fn deposit_idx(&self) -> u32 {
         self.deposit_entry.idx()
     }
 
-    /// Returns the N/N script history index identifying this deposit's notary set.
-    pub fn notary_set(&self) -> NnScriptIdx {
-        self.deposit_entry.notary_set()
+    /// Returns the index of the covenant that controls this deposit.
+    pub fn covenant_idx(&self) -> CovenantIdx {
+        self.deposit_entry.covenant_idx()
     }
 
-    /// Returns a reference to the withdrawal output.
+    /// Returns the withdrawal destination and amount, before the operator fee is deducted.
     pub fn withdrawal_output(&self) -> &WithdrawalOutput {
         &self.withdrawal_output
     }
@@ -237,20 +227,12 @@ fn select_random_operator(
         .ok_or(WithdrawalAssignmentError::NoEligibleOperators { deposit_idx })
 }
 
-/// A table of operator assignments, kept sorted by deposit index.
-///
-/// # Ordering Invariant
-///
-/// The entries **MUST** stay sorted by deposit index; this is what makes
-/// [`get_assignment`](Self::get_assignment) an O(log n) binary search.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// Live assignments, sorted by deposit index.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AssignmentTable {
-    /// Assignment entries, sorted by deposit index.
     assignments: SortedVec<AssignmentEntry>,
 
-    /// The duration (in blocks) for which the operator is assigned to fulfill the withdrawal.
-    /// If the operator fails to complete the withdrawal within this period, the assignment
-    /// will be reassigned to another operator.
+    /// Number of blocks an operator has to fulfill a withdrawal before it is reassigned.
     assignment_duration: u16,
 }
 
@@ -331,7 +313,7 @@ impl AssignmentTable {
     }
 
     /// Returns the assignment for `deposit_idx`, or `None` if there is none.
-    pub fn get_assignment(&self, deposit_idx: u32) -> Option<&AssignmentEntry> {
+    pub fn get(&self, deposit_idx: u32) -> Option<&AssignmentEntry> {
         let assignments = self.assignments.as_slice();
         let idx = assignments
             .binary_search_by_key(&deposit_idx, |entry| entry.deposit_idx())
@@ -345,7 +327,7 @@ impl AssignmentTable {
     ///
     /// Panics if an assignment with the same deposit index already exists.
     pub fn insert(&mut self, entry: AssignmentEntry) {
-        if self.get_assignment(entry.deposit_idx()).is_some() {
+        if self.get(entry.deposit_idx()).is_some() {
             panic!(
                 "Assignment with deposit index {} already exists",
                 entry.deposit_idx()
@@ -355,8 +337,8 @@ impl AssignmentTable {
     }
 
     /// Removes and returns the assignment for `deposit_idx`, or `None` if there is none.
-    pub fn remove_assignment(&mut self, deposit_idx: u32) -> Option<AssignmentEntry> {
-        let assignment = self.get_assignment(deposit_idx)?.clone();
+    pub fn remove(&mut self, deposit_idx: u32) -> Option<AssignmentEntry> {
+        let assignment = self.get(deposit_idx)?.clone();
         if self.assignments.remove(&assignment) {
             Some(assignment)
         } else {
@@ -364,25 +346,19 @@ impl AssignmentTable {
         }
     }
 
-    /// Reassigns every assignment whose deadline has passed as of `l1_block`, returning references
-    /// to the reassigned entries.
+    /// Reassigns every assignment whose deadline is at or before `l1_block`, and returns the
+    /// reassigned entries.
     ///
-    /// Keeps withdrawals from stalling on unresponsive operators.
-    ///
-    /// A `Vec` is returned rather than an iterator because reassignment is an eager, fallible,
-    /// in-place mutation: every expired entry has to be reassigned (or the call aborted) before
-    /// any result is meaningful, so there is nothing to lazily defer.
+    /// A `Vec` is returned rather than an iterator because every expired entry has to be
+    /// reassigned, or the call aborted, before any result is meaningful.
     ///
     /// # Errors
     ///
-    /// Returns [`WithdrawalAssignmentError`] on the first expired assignment with no eligible
-    /// operator to take it, and does not attempt the remaining ones. Since
-    /// [`AssignmentEntry::reassign`] mutates in
-    /// place, entries processed before the failure are already reassigned — this is not rolled
-    /// back.
+    /// Stops at the first expired assignment that cannot be reassigned. Entries reassigned before
+    /// the failure are not rolled back.
     pub fn reassign_expired_assignments(
         &mut self,
-        nn_history: &NnScriptHistory,
+        covenant_history: &CovenantHistory,
         current_active_operators: &OperatorBitmap,
         l1_block: &L1BlockCommitment,
     ) -> Result<Vec<&AssignmentEntry>, WithdrawalAssignmentError> {
@@ -398,8 +374,8 @@ impl AssignmentTable {
             .iter_mut()
             .filter(|e| e.fulfillment_deadline <= current_height)
         {
-            let notary_operators = nn_history
-                .get(assignment.notary_set())
+            let notary_operators = covenant_history
+                .get(assignment.covenant_idx())
                 .expect("assignment references a known N/N configuration")
                 .operators();
             assignment.reassign(
@@ -414,10 +390,10 @@ impl AssignmentTable {
         Ok(reassigned)
     }
 
-    /// Builds an assignment entry for `deposit_entry` (see [`AssignmentEntry::create`]), deriving
-    /// the fulfillment deadline from this table's assignment duration and the current L1 height.
+    /// Creates an assignment (see [`AssignmentEntry::create`]) with a deadline of
+    /// `assignment_duration` blocks after `l1_block`.
     ///
-    /// The entry is returned, not inserted — call [`insert`](Self::insert) to add it.
+    /// The entry is returned, not inserted. Call [`insert`](Self::insert) to add it.
     pub fn build_assignment(
         &self,
         deposit_entry: DepositEntry,
@@ -755,12 +731,12 @@ mod tests {
         assert_eq!(table.len(), 1);
 
         // Get assignment
-        let retrieved = table.get_assignment(deposit_idx);
+        let retrieved = table.get(deposit_idx);
         assert!(retrieved.is_some());
         assert_eq!(retrieved.unwrap().deposit_idx(), deposit_idx);
 
         // Remove assignment
-        let removed = table.remove_assignment(deposit_idx);
+        let removed = table.remove(deposit_idx);
         assert!(removed.is_some());
         assert_eq!(removed.unwrap().deposit_idx(), deposit_idx);
         assert!(table.is_empty());
@@ -778,7 +754,7 @@ mod tests {
 
         // Single N/N configuration shared by both deposits (notary set index 0).
         let current_active_operators = OperatorBitmap::new_with_size(5, true);
-        let nn_history = NnScriptHistory::single_for_test(current_active_operators.clone());
+        let covenant_history = CovenantHistory::single_for_test(current_active_operators.clone());
 
         // Create expired assignment (deadline < current_height)
         let arb_entry1: DepositEntry = arb.generate();
@@ -827,13 +803,16 @@ mod tests {
         table.insert(future_assignment);
 
         // Reassign expired assignments
-        let result =
-            table.reassign_expired_assignments(&nn_history, &current_active_operators, &l1_block);
+        let result = table.reassign_expired_assignments(
+            &covenant_history,
+            &current_active_operators,
+            &l1_block,
+        );
 
         assert!(result.is_ok(), "Reassignment should succeed");
 
         // Check that expired assignment was reassigned
-        let expired_assignment_after = table.get_assignment(expired_deposit_idx).unwrap();
+        let expired_assignment_after = table.get(expired_deposit_idx).unwrap();
         assert_eq!(
             expired_assignment_after.previous_assignees.active_count(),
             1
@@ -852,7 +831,7 @@ mod tests {
         );
 
         // Check that non-expired assignment was not reassigned
-        let future_assignment_after = table.get_assignment(future_deposit_idx).unwrap();
+        let future_assignment_after = table.get(future_deposit_idx).unwrap();
         assert_eq!(future_assignment_after.previous_assignees.active_count(), 0);
         assert_eq!(
             future_assignment_after.current_assignee(),
@@ -872,7 +851,7 @@ mod tests {
         let l1_block = L1BlockCommitment::new(current_height as u32, seed);
 
         let current_active_operators = OperatorBitmap::new_with_size(5, true);
-        let nn_history = NnScriptHistory::single_for_test(current_active_operators.clone());
+        let covenant_history = CovenantHistory::single_for_test(current_active_operators.clone());
 
         // Deadline exactly at the current height.
         let arb_entry: DepositEntry = arb.generate();
@@ -896,11 +875,11 @@ mod tests {
         table.insert(assignment);
 
         let reassigned = table
-            .reassign_expired_assignments(&nn_history, &current_active_operators, &l1_block)
+            .reassign_expired_assignments(&covenant_history, &current_active_operators, &l1_block)
             .expect("reassignment should succeed");
         assert_eq!(reassigned.len(), 1);
 
-        let after = table.get_assignment(deposit_idx).unwrap();
+        let after = table.get(deposit_idx).unwrap();
         assert!(
             after.previous_assignees.is_active(original_assignee),
             "the assignee that let the deadline block pass should be recorded as tried"
@@ -931,7 +910,7 @@ mod tests {
         // the probability of all draws colliding on a single operator is ~10^-9 — well
         // below any practical flakiness threshold while keeping the test seed-agnostic.
         let current_active_operators = OperatorBitmap::new_with_size(10, true);
-        let nn_history = NnScriptHistory::single_for_test(current_active_operators.clone());
+        let covenant_history = CovenantHistory::single_for_test(current_active_operators.clone());
 
         let expired_deadline: L1Height = 100;
         let num_assignments = 10u32;
@@ -959,13 +938,13 @@ mod tests {
         }
 
         let reassigned = table
-            .reassign_expired_assignments(&nn_history, &current_active_operators, &l1_block)
+            .reassign_expired_assignments(&covenant_history, &current_active_operators, &l1_block)
             .unwrap();
         assert_eq!(reassigned.len(), num_assignments as usize);
 
         let assignees: Vec<OperatorIdx> = deposit_indices
             .iter()
-            .map(|idx| table.get_assignment(*idx).unwrap().current_assignee())
+            .map(|idx| table.get(*idx).unwrap().current_assignee())
             .collect();
 
         let unique: HashSet<OperatorIdx> = assignees.iter().copied().collect();

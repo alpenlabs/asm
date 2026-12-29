@@ -211,7 +211,7 @@ mod tests {
 
         // 3. Deposits table doesn't have the deposit entry
         assert!(
-            state.deposits().get_deposit(deposit_idx).is_none(),
+            state.deposits().get(deposit_idx).is_none(),
             "entry should not exist"
         );
 
@@ -222,7 +222,7 @@ mod tests {
 
         // 5. Should add a new entry in the deposits table
         assert!(
-            state.deposits().get_deposit(deposit_idx).is_some(),
+            state.deposits().get(deposit_idx).is_some(),
             "entry should be added"
         );
     }
@@ -249,10 +249,7 @@ mod tests {
             let aux = create_verified_aux_data(vec![]);
 
             assert!(
-                state
-                    .assignments()
-                    .get_assignment(assignment.deposit_idx())
-                    .is_some(),
+                state.assignments().get(assignment.deposit_idx()).is_some(),
                 "should have assignment before fulfillment"
             );
 
@@ -262,10 +259,7 @@ mod tests {
                 .expect("handling deposit tx should success");
 
             assert!(
-                state
-                    .assignments()
-                    .get_assignment(assignment.deposit_idx())
-                    .is_none(),
+                state.assignments().get(assignment.deposit_idx()).is_none(),
                 "assignment should be removed after fulfillment"
             );
 
@@ -297,7 +291,7 @@ mod tests {
         let operator_pubkey = Buf32::from(
             *state
                 .operators()
-                .get_operator(assignment.current_assignee())
+                .get(assignment.current_assignee())
                 .expect("assignee should be registered")
                 .musig2_pk(),
         );
@@ -339,7 +333,7 @@ mod tests {
         let (info, aux) = setup_slash_test(operator_idx, &operators);
 
         assert!(
-            state.operators().is_in_current_multisig(operator_idx),
+            state.operators().is_active(operator_idx),
             "Operator should be removed"
         );
 
@@ -352,7 +346,7 @@ mod tests {
 
         // 6. Verify the operator is removed
         assert!(
-            !state.operators().is_in_current_multisig(operator_idx),
+            !state.operators().is_active(operator_idx),
             "Operator should be removed"
         );
     }
@@ -364,7 +358,7 @@ mod tests {
         let (info, aux) = setup_unstake_test(operator_idx, &operators);
 
         assert!(
-            state.operators().is_in_current_multisig(operator_idx),
+            state.operators().is_active(operator_idx),
             "Operator should be in current multisig"
         );
 
@@ -377,7 +371,7 @@ mod tests {
 
         // Verify the operator is removed
         assert!(
-            !state.operators().is_in_current_multisig(operator_idx),
+            !state.operators().is_active(operator_idx),
             "Operator should be removed"
         );
     }

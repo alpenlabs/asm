@@ -30,6 +30,7 @@ strata-test-utils-arb = { workspace = true, optional = true }
 [dev-dependencies]
 proptest.workspace = true
 rand.workspace = true
+serde_json.workspace = true
 strata-asm-proto-bridge-txs = { workspace = true, features = ["test-utils"] }
 strata-asm-bridge-types = { workspace = true, features = ["arbitrary"] }
 strata-test-utils-arb.workspace = true

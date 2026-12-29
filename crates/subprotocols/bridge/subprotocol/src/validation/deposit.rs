@@ -17,7 +17,7 @@ pub(crate) fn validate_deposit_info(
     info: &DepositInfo,
     drt_info: &DepositRequestInfo,
 ) -> Result<(), DepositValidationError> {
-    let expected_script = state.operators().current_nn_script().script();
+    let expected_script = state.operators().current_covenant().script();
     if info.locked_script() != expected_script {
         return Err(DepositValidationError::WrongOutputLock(Mismatch {
             expected: expected_script.clone(),
@@ -41,7 +41,7 @@ pub(crate) fn validate_deposit_info(
 
     let expected_amount = state.denomination().to_sat();
     if info.amt().to_sat() != expected_amount {
-        return Err(DepositValidationError::MismatchDepositAmount(Mismatch {
+        return Err(DepositValidationError::DepositAmountMismatch(Mismatch {
             expected: expected_amount,
             got: info.amt().to_sat(),
         }));
@@ -101,9 +101,9 @@ mod tests {
         );
         let drt_info = drt_info_from_aux(&info, &aux);
 
-        let old_script = state.operators().current_nn_script().script().clone();
+        let old_script = state.operators().current_covenant().script().clone();
         state.remove_operator(1);
-        let new_script = state.operators().current_nn_script().script().clone();
+        let new_script = state.operators().current_covenant().script().clone();
 
         let err = validate_deposit_info(&state, &info, &drt_info).unwrap_err();
         let DepositValidationError::WrongOutputLock(mismatch) = err else {
@@ -131,7 +131,7 @@ mod tests {
         let new_agg_key = state.operators().agg_key();
 
         // Set the correct locked script
-        let locked_script = state.operators().current_nn_script().script().clone();
+        let locked_script = state.operators().current_covenant().script().clone();
         info.set_locked_script(locked_script);
 
         let err = validate_deposit_info(&state, &info, &drt_info).unwrap_err();
@@ -170,8 +170,8 @@ mod tests {
         info.set_amt(modified_amt);
 
         let err = validate_deposit_info(&state, &info, &drt_info).unwrap_err();
-        let DepositValidationError::MismatchDepositAmount(mismatch) = err else {
-            panic!("Expected MismatchDepositAmount, got: {:?}", err);
+        let DepositValidationError::DepositAmountMismatch(mismatch) = err else {
+            panic!("Expected DepositAmountMismatch, got: {:?}", err);
         };
 
         assert_eq!(mismatch.expected, actual_amt.to_sat());

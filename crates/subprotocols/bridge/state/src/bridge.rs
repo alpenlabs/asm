@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_bridge_types::{
     BridgeInitConfig, OperatorIdx, SafeHarbor, SafeHarborAddress, WithdrawalIntent,
@@ -9,60 +10,47 @@ use strata_identifiers::L1BlockCommitment;
 
 use crate::{
     assignment::{AssignmentEntry, AssignmentTable},
-    deposit::{DepositEntry, DepositsTable},
+    deposit::{DepositEntry, DepositTable},
     errors::{DepositValidationError, WithdrawalAssignmentError},
     operator::OperatorTable,
 };
 
-/// Main state container for the Bridge V1 subprotocol.
-///
-/// This structure holds all the persistent state for the bridge, including
-/// operator registrations, deposit tracking, and assignment management.
-#[derive(Debug, Clone, Encode, Decode)]
+/// Persistent state of the bridge subprotocol.
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
 pub struct BridgeStateV1 {
-    /// Table of registered bridge operators.
+    /// Every operator ever registered, active or not.
     operators: OperatorTable,
 
-    /// Table of Bitcoin deposits managed by the bridge.
-    deposits: DepositsTable,
+    /// Deposits not yet assigned to a withdrawal.
+    deposits: DepositTable,
 
-    /// Table of operator assignments for withdrawal processing.
+    /// Withdrawals assigned to an operator and not yet fulfilled.
     assignments: AssignmentTable,
 
-    /// The amount of bitcoin expected to be locked in the N/N multisig.
+    /// Amount each deposit must lock in the N/N multisig.
     denomination: BitcoinAmount,
 
-    /// Amount the operator can take as fees for processing withdrawal.
+    /// Amount the operator keeps for processing a withdrawal.
     operator_fee: BitcoinAmount,
 
-    /// Number of blocks after Deposit Request Transaction that the depositor can reclaim
-    /// funds if operators fail to process the deposit.
+    /// Number of blocks after the Deposit Request Transaction before the depositor can reclaim
+    /// the funds, if operators have not processed the deposit.
     recovery_delay: u16,
 
-    /// Safe harbor
     safe_harbor: SafeHarbor,
 }
 
 impl BridgeStateV1 {
-    /// Creates a new bridge state with the specified configuration.
+    /// Creates the initial bridge state from `config`, with no deposits or assignments.
     ///
-    /// Initializes all component tables as empty, creates an operator table from the provided
-    /// operator public keys, and sets the expected deposit denomination and deadline duration
-    /// for validation and assignment management.
+    /// # Panics
     ///
-    /// # Parameters
-    ///
-    /// - `config` - Configuration containing operator public keys, denomination, and deadline
-    ///   duration
-    ///
-    /// # Returns
-    ///
-    /// A new [`BridgeStateV1`] instance.
+    /// Panics if `config` has no operators.
     pub fn new(config: &BridgeInitConfig) -> Self {
         let operators = OperatorTable::from_operator_list(&config.operators);
         Self {
             operators,
-            deposits: DepositsTable::new_empty(),
+            deposits: DepositTable::new_empty(),
             assignments: AssignmentTable::new(config.assignment_duration),
             denomination: config.denomination,
             operator_fee: config.operator_fee,
@@ -77,7 +65,7 @@ impl BridgeStateV1 {
     }
 
     /// Returns a reference to the deposits table.
-    pub fn deposits(&self) -> &DepositsTable {
+    pub fn deposits(&self) -> &DepositTable {
         &self.deposits
     }
 
@@ -119,30 +107,15 @@ impl BridgeStateV1 {
         self.safe_harbor.update_address(new_address)
     }
 
-    /// Processes a deposit transaction by validating and adding it to the deposits table.
+    /// Records a deposit held by the current N/N operator set.
     ///
-    /// This function takes already parsed deposit transaction information, validates it against the
-    /// current state, and creates a new deposit entry in the deposits table if
-    /// validation passes. Only operators that are currently active in the N/N multisig set
-    /// are included as notary operators for the deposit.
-    ///
-    /// # Parameters
-    ///
-    /// - `tx` - The deposit transaction
-    /// - `info` - Parsed deposit information containing amount, destination, and outpoint
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(())` - If the deposit is validated and inserted successfully
-    /// - `Err(DepositValidationError)` - If validation fails for any reason
+    /// This only checks that the deposit index is free. The caller must already have validated the
+    /// amount and the locking scripts.
     ///
     /// # Errors
     ///
-    /// Returns error if:
-    /// - The deposit amount is zero or negative
-    /// - The internal key doesn't match the current aggregated operator key
-    /// - The deposit index already exists in the deposits table
-    /// - The deposit index already backs a live withdrawal assignment
+    /// Returns an error if the index is already used by an unassigned deposit or a live withdrawal
+    /// assignment.
     pub fn add_deposit(&mut self, info: &DepositInfo) -> Result<(), DepositValidationError> {
         let deposit_idx = info.header_aux().deposit_idx();
 
@@ -151,29 +124,24 @@ impl BridgeStateV1 {
         // unassigned deposit, and the next dispatch would hit `AssignmentTable::insert`'s
         // duplicate-index panic, halting the state transition. Keeping the two tables disjoint
         // here keeps that panic unreachable whoever signed the deposit.
-        if self.assignments.get_assignment(deposit_idx).is_some() {
+        if self.assignments.get(deposit_idx).is_some() {
             return Err(DepositValidationError::DepositIdxAssigned(deposit_idx));
         }
 
-        let notary_set = self.operators.current_nn_script_index();
-        let entry = DepositEntry::new(deposit_idx, notary_set, info.amt());
-        self.deposits.insert_deposit(entry)?;
+        let covenant_idx = self.operators.current_covenant_idx();
+        let entry = DepositEntry::new(deposit_idx, covenant_idx, info.amt());
+        self.deposits.insert(entry)?;
 
         Ok(())
     }
 
     /// Creates an [`AssignmentEntry`] assigning an operator to fulfill a withdrawal intent.
     ///
-    /// The assignment logic is currently first-in-first-out: the withdrawal is backed by the
-    /// oldest unassigned deposit, whose amount must match the withdrawal amount exactly. The
-    /// entry is built from a clone of that deposit, with an operator selected from the currently
-    /// active set and a fulfillment deadline derived from `l1_block`.
+    /// Withdrawals are served first-in-first-out: the oldest unassigned deposit backs the
+    /// withdrawal, and its amount must match exactly.
     ///
-    /// This method does not mutate state: the deposit stays in the table and the returned
-    /// assignment is **not** inserted. The caller is expected to log the assignment and insert it
-    /// via [`insert_withdrawal_assignment`](Self::insert_withdrawal_assignment), which also
-    /// removes the deposit backing it — this keeps the create/log/insert steps visible at the
-    /// message-handling call site.
+    /// This does not change the state, so the caller can log the assignment before passing it to
+    /// [`insert_withdrawal_assignment`](Self::insert_withdrawal_assignment).
     ///
     /// # Errors
     ///
@@ -187,7 +155,7 @@ impl BridgeStateV1 {
         // Get the oldest deposit
         let deposit = self
             .deposits
-            .oldest_deposit()
+            .oldest()
             .ok_or(WithdrawalAssignmentError::NoUnassignedDeposits)?;
 
         if deposit.amt() != withdrawal_intent.amt() {
@@ -201,7 +169,7 @@ impl BridgeStateV1 {
 
         let notary_operators = self
             .operators
-            .nn_script(deposit.notary_set())
+            .covenant(deposit.covenant_idx())
             .expect("deposit references a known N/N configuration")
             .operators();
 
@@ -210,7 +178,7 @@ impl BridgeStateV1 {
             withdrawal_intent.clone(),
             self.operator_fee,
             notary_operators,
-            self.operators.current_multisig(),
+            self.operators.active_operators(),
             l1_block,
         )
     }
@@ -223,39 +191,33 @@ impl BridgeStateV1 {
     /// Panics if the deposit referenced by the assignment is not in the deposits table.
     pub fn insert_withdrawal_assignment(&mut self, assignment: AssignmentEntry) {
         self.deposits
-            .remove_deposit(assignment.deposit_idx())
+            .remove(assignment.deposit_idx())
             .expect("assignment consumes a deposit present in the table");
         self.assignments.insert(assignment);
     }
 
-    /// Reassigns every assignment expired as of `current_block`, sourcing the N/N history and
-    /// currently-active operator set from this state's operator table.
+    /// Reassigns every assignment expired as of `current_block` and returns the reassigned entries.
     ///
-    /// Returns references to the reassigned entries. See
-    /// `AssignmentTable::reassign_expired_assignments` for the reassignment semantics and the
-    /// all-or-nothing error behaviour.
+    /// See [`AssignmentTable::reassign_expired_assignments`] for the error behavior.
     pub fn reassign_expired_assignments(
         &mut self,
         current_block: &L1BlockCommitment,
     ) -> Result<Vec<&AssignmentEntry>, WithdrawalAssignmentError> {
         self.assignments.reassign_expired_assignments(
-            self.operators.nn_history(),
-            self.operators.current_multisig(),
+            self.operators.covenant_history(),
+            self.operators.active_operators(),
             current_block,
         )
     }
 
-    /// Removes an assignment by its deposit index.
-    ///
-    /// # Returns
-    ///
-    /// - `Some(AssignmentEntry)` if the assignment was found and removed
-    /// - `None` if no assignment with the given deposit index exists
+    /// Removes and returns the assignment for `deposit_idx`, or `None` if there is none.
     pub fn remove_assignment(&mut self, deposit_idx: u32) -> Option<AssignmentEntry> {
-        self.assignments.remove_assignment(deposit_idx)
+        self.assignments.remove(deposit_idx)
     }
 
-    /// Applies an operator set update by adding new operators and removing existing ones.
+    /// Adds and removes operators.
+    ///
+    /// See [`OperatorTable::apply_membership_changes`] for the rules and panics.
     pub fn apply_operator_set_update(
         &mut self,
         add_members: &[strata_crypto::EvenPublicKey],
@@ -265,11 +227,11 @@ impl BridgeStateV1 {
             .apply_membership_changes(add_members, remove_members);
     }
 
-    /// Removes an operator from the active multisig by deactivating them.
+    /// Deactivates an operator in the current multisig.
     ///
     /// # Panics
     ///
-    /// Panics if removing this operator would result in no active operators remaining.
+    /// Panics if this would leave no active operators.
     pub fn remove_operator(&mut self, operator_idx: OperatorIdx) {
         self.operators
             .apply_membership_changes(&[], &[operator_idx]);
@@ -278,18 +240,28 @@ impl BridgeStateV1 {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{from_str, to_string};
+    use ssz::Encode;
     use strata_asm_bridge_types::WithdrawalIntent;
     use strata_identifiers::L1BlockCommitment;
     use strata_test_utils_arb::ArbitraryGenerator;
 
     use super::*;
-    use crate::test_utils::{add_deposits, create_test_state};
+    use crate::test_utils::{add_deposits, add_deposits_and_assignments, create_test_state};
 
-    /// Test successful withdrawal assignment creation.
-    ///
-    /// Verifies that withdrawal assignments are created correctly by consuming
-    /// unassigned deposits and creating assignment entries. Tests the progression
-    /// from multiple deposits to assignments until no deposits remain.
+    /// The state must survive JSON without any change to its consensus encoding.
+    #[test]
+    fn test_state_json_roundtrip_keeps_ssz_bytes() {
+        let (mut state, _privkeys) = create_test_state();
+        add_deposits_and_assignments(&mut state, 3);
+        state.operators.apply_membership_changes(&[], &[0]);
+        add_deposits(&mut state, 2);
+
+        let decoded: BridgeStateV1 = from_str(&to_string(&state).unwrap()).unwrap();
+        assert_eq!(decoded.as_ssz_bytes(), state.as_ssz_bytes());
+    }
+
+    /// Each withdrawal consumes one deposit, until none are left.
     #[test]
     fn test_create_withdrawal_assignment_success() {
         let (mut state, _privkeys) = create_test_state();
@@ -379,13 +351,10 @@ mod tests {
         state
             .add_deposit(&deposit)
             .expect("an index with no live deposit or assignment is free");
-        assert!(state.deposits.get_deposit(deposit_idx).is_some());
+        assert!(state.deposits.get(deposit_idx).is_some());
     }
 
-    /// Test withdrawal assignment creation failure scenarios.
-    ///
-    /// Verifies that withdrawal assignment creation fails when there's a mismatch
-    /// between the deposit amount and withdrawal command amount.
+    /// Creation fails when the deposit and withdrawal amounts differ.
     #[test]
     fn test_create_withdrawal_assignment_failure() {
         let (mut state, _privkeys) = create_test_state();

@@ -3,10 +3,7 @@ use strata_asm_bridge_types::OperatorBitmapError;
 use strata_asm_proto_bridge_txs::errors::{Mismatch, TxStructureError};
 use thiserror::Error;
 
-/// Errors that can occur when validating deposit transactions at the subprotocol level.
-///
-/// These errors represent state-level validation failures that occur after successful
-/// transaction parsing and cryptographic validation.
+/// Reasons a deposit is rejected.
 #[derive(Debug, Error)]
 pub enum DepositValidationError {
     /// The deposit output is not locked to the expected aggregated operator key.
@@ -19,7 +16,7 @@ pub enum DepositValidationError {
 
     /// The deposit amount does not match the expected amount for this bridge configuration.
     #[error("Invalid deposit amount {0}")]
-    MismatchDepositAmount(Mismatch<u64>),
+    DepositAmountMismatch(Mismatch<u64>),
 
     /// A deposit with this index already exists in the deposits table.
     /// This should not occur since deposit indices are guaranteed unique by the N/N multisig.
@@ -57,11 +54,7 @@ pub enum DepositOutputError {
     MissingDepositOutput(usize),
 }
 
-/// Errors that can occur when creating or managing withdrawal assignments.
-///
-/// Covers the full withdrawal-assignment flow: locating an unassigned deposit,
-/// matching the withdrawal amount, selecting an eligible operator, and updating
-/// the operator bitmap.
+/// Errors that can occur when creating or reassigning withdrawal assignments.
 #[derive(Debug, Error)]
 pub enum WithdrawalAssignmentError {
     /// No unassigned deposits are available for processing.

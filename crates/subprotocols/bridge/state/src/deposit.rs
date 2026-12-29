@@ -1,9 +1,4 @@
-//! Bitcoin Deposit Management
-//!
-//! This module contains types and tables for managing Bitcoin deposits in the bridge.
-//! Deposits represent Bitcoin UTXOs locked to N/N multisig addresses where N are the
-//! notary operators. We preserve the historical operator set that controlled each deposit
-//! since the operator set may change over time.
+//! Bridge deposits and the table that tracks them.
 
 use std::cmp;
 
@@ -14,44 +9,20 @@ use ssz_derive::{Decode, Encode};
 use strata_asm_common::sorted_vec::SortedVec;
 use strata_btc_types::BitcoinAmount;
 
-use crate::{errors::DepositValidationError, operator::NnScriptIdx};
+use crate::{errors::DepositValidationError, operator::CovenantIdx};
 
-/// Bitcoin deposit entry containing UTXO reference and historical multisig operators.
-///
-/// Each deposit represents a Bitcoin UTXO that has been locked to an N/N multisig
-/// address where N are the notary operators. The deposit tracks:
-///
-/// - **`deposit_idx`** - Unique identifier assigned by the bridge for this deposit
-/// - **`notary_set`** - Index of the N/N multisig configuration that controls this deposit
-/// - **`amt`** - Amount of Bitcoin locked in this deposit
-///
-/// # Index Assignment
-///
-/// The `deposit_idx` is assigned by the bridge and provided in the deposit transaction.
-/// The bridge determines the indexing strategy, which may be based on either
-/// `DepositRequestTransaction` or `DepositTransaction` ordering, depending on the
-/// bridge's implementation needs.
-///
-/// This bridge-controlled ordering is essential for the stake chain to maintain
-/// consistent deposit sequencing across all participants.
-///
-/// # Multisig Design
-///
-/// The `notary_set` field references the historical N/N multisig configuration that controlled
-/// this deposit when it was locked, since the active operator set may change over time. Any one
-/// honest operator from that set can process user withdrawals. Rather than copying the operator
-/// bitmap into every deposit, we store the index of the configuration in the operator table's
-/// `NnScriptHistory`, which holds the bitmap once.
+/// A Bitcoin UTXO locked to an N/N multisig of bridge operators.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Encode, Decode)]
 pub struct DepositEntry {
-    /// Unique deposit identifier assigned by the bridge and provided in the deposit transaction.
+    /// Unique identifier assigned by the bridge and carried in the deposit transaction.
     deposit_idx: u32,
 
-    /// Index into the operator table's N/N script history identifying the multisig configuration
-    /// that controlled this deposit when it was locked.
-    notary_set: NnScriptIdx,
+    /// The covenant that locked this deposit.
+    ///
+    /// The active operator set may change later, so each deposit records its own. It stores an
+    /// index into `CovenantHistory` rather than a copy of the operator bitmap.
+    covenant_idx: CovenantIdx,
 
-    /// Amount of Bitcoin locked in this deposit (in satoshis).
     amt: BitcoinAmount,
 }
 
@@ -68,17 +39,11 @@ impl Ord for DepositEntry {
 }
 
 impl DepositEntry {
-    /// Creates a new deposit entry with the specified parameters.
-    ///
-    /// # Parameters
-    ///
-    /// - `idx` - Unique deposit identifier
-    /// - `notary_set` - Index of the N/N multisig configuration controlling this deposit
-    /// - `amt` - Amount of Bitcoin locked in the deposit
-    pub fn new(idx: u32, notary_set: NnScriptIdx, amt: BitcoinAmount) -> Self {
+    /// Creates a deposit entry.
+    pub fn new(idx: u32, covenant_idx: CovenantIdx, amt: BitcoinAmount) -> Self {
         Self {
             deposit_idx: idx,
-            notary_set,
+            covenant_idx,
             amt,
         }
     }
@@ -88,12 +53,11 @@ impl DepositEntry {
         self.deposit_idx
     }
 
-    /// Returns the index of the N/N multisig configuration that controls this deposit.
+    /// Returns the index of the covenant that controls this deposit.
     ///
-    /// Resolve it against the operator table's
-    /// `NnScriptHistory` to recover the notary operator bitmap.
-    pub fn notary_set(&self) -> NnScriptIdx {
-        self.notary_set
+    /// Resolve it with [`OperatorTable::covenant`](crate::operator::OperatorTable::covenant).
+    pub fn covenant_idx(&self) -> CovenantIdx {
+        self.covenant_idx
     }
 
     /// Returns the amount of Bitcoin locked in this deposit.
@@ -105,69 +69,53 @@ impl DepositEntry {
 impl<'a> Arbitrary<'a> for DepositEntry {
     fn arbitrary(u: &mut arbitrary::Unstructured<'a>) -> arbitrary::Result<Self> {
         let deposit_idx: u32 = u.arbitrary()?;
-        let notary_set: NnScriptIdx = u.arbitrary()?;
+        let covenant_idx: CovenantIdx = u.arbitrary()?;
         let amount: BitcoinAmount = u.arbitrary()?;
 
-        Ok(Self::new(deposit_idx, notary_set, amount))
+        Ok(Self::new(deposit_idx, covenant_idx, amount))
     }
 }
 
-/// Table for managing Bitcoin deposits with efficient lookup operations.
-///
-/// This table maintains all deposits tracked by the bridge, providing efficient
-/// insertion and lookup operations. The table maintains sorted order for binary search efficiency.
-///
-/// # Ordering Invariant
-///
-/// The deposits vector **MUST** remain sorted by deposit index at all times.
-/// This invariant enables O(log n) lookup operations via binary search.
-///
-/// # Index Management
-///
-/// - Deposit indices are provided by the caller (from DepositInfo)
-/// - Out-of-order insertions are supported and maintain sorted order
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DepositsTable {
-    /// Vector of deposit entries, sorted by deposit index.
-    ///
-    /// **Invariant**: MUST be sorted by `DepositEntry::deposit_idx` field.
+/// Deposits not yet assigned to a withdrawal, sorted by deposit index.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DepositTable {
     deposits: SortedVec<DepositEntry>,
 }
 
 #[derive(Debug, Encode, Decode)]
-struct DepositsTableSsz {
+struct DepositTableSsz {
     deposits: Vec<DepositEntry>,
 }
 
-impl From<&DepositsTable> for DepositsTableSsz {
-    fn from(value: &DepositsTable) -> Self {
+impl From<&DepositTable> for DepositTableSsz {
+    fn from(value: &DepositTable) -> Self {
         Self {
             deposits: value.deposits.to_vec(),
         }
     }
 }
 
-impl SszEncode for DepositsTable {
+impl SszEncode for DepositTable {
     fn is_ssz_fixed_len() -> bool {
         false
     }
 
     fn ssz_append(&self, buf: &mut Vec<u8>) {
-        DepositsTableSsz::from(self).ssz_append(buf);
+        DepositTableSsz::from(self).ssz_append(buf);
     }
 
     fn ssz_bytes_len(&self) -> usize {
-        DepositsTableSsz::from(self).ssz_bytes_len()
+        DepositTableSsz::from(self).ssz_bytes_len()
     }
 }
 
-impl SszDecode for DepositsTable {
+impl SszDecode for DepositTable {
     fn is_ssz_fixed_len() -> bool {
         false
     }
 
     fn from_ssz_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let payload = DepositsTableSsz::from_ssz_bytes(bytes)?;
+        let payload = DepositTableSsz::from_ssz_bytes(bytes)?;
         let deposits = SortedVec::try_from(payload.deposits).map_err(|_| {
             DecodeError::BytesInvalid("deposits table entries must stay sorted".into())
         })?;
@@ -175,55 +123,26 @@ impl SszDecode for DepositsTable {
     }
 }
 
-impl DepositsTable {
-    /// Creates a new empty deposits table.
-    ///
-    /// Initializes the table with no deposits, ready for deposit registrations.
-    ///
-    /// # Returns
-    ///
-    /// A new empty [`DepositsTable`].
+impl DepositTable {
+    /// Creates an empty table.
     pub fn new_empty() -> Self {
         Self {
             deposits: SortedVec::new_empty(),
         }
     }
 
-    /// Returns the number of deposits being tracked.
-    ///
-    /// # Returns
-    ///
-    /// The total count of deposits in the table as [`u32`].
+    /// Returns the number of deposits in the table.
     pub fn len(&self) -> u32 {
         self.deposits.len() as u32
     }
 
-    /// Returns whether the deposits table is empty.
-    ///
-    /// In practice, this will typically return `false` once deposits start
-    /// being processed by the bridge.
-    ///
-    /// # Returns
-    ///
-    /// `true` if no deposits are tracked, `false` otherwise.
+    /// Returns whether the table is empty.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// Retrieves a deposit entry by its index using binary search.
-    ///
-    /// Performs an efficient O(log n) lookup to find the deposit with the specified index.
-    /// Takes advantage of the sorted order invariant maintained by the deposits vector.
-    ///
-    /// # Parameters
-    ///
-    /// - `deposit_idx` - The unique deposit index to search for
-    ///
-    /// # Returns
-    ///
-    /// - `Some(&DepositEntry)` if a deposit with the given index exists
-    /// - `None` if no deposit with the given index is found
-    pub fn get_deposit(&self, deposit_idx: u32) -> Option<&DepositEntry> {
+    /// Returns the deposit with the given index, or `None` if there is none.
+    pub fn get(&self, deposit_idx: u32) -> Option<&DepositEntry> {
         self.deposits
             .as_slice()
             .binary_search_by_key(&deposit_idx, |entry| entry.deposit_idx)
@@ -231,35 +150,20 @@ impl DepositsTable {
             .map(|pos| &self.deposits.as_slice()[pos])
     }
 
-    /// Returns an iterator over all deposit entries.
-    ///
-    /// The entries are returned in sorted order by deposit index.
-    ///
-    /// # Returns
-    ///
-    /// Iterator yielding references to all [`DepositEntry`] instances.
+    /// Returns an iterator over all deposits, in index order.
     pub fn deposits(&self) -> impl Iterator<Item = &DepositEntry> {
         self.deposits.iter()
     }
 
-    /// Inserts a deposit entry into the table at the correct position.
+    /// Inserts a deposit. Indices may arrive out of order.
     ///
-    /// Takes an existing [`DepositEntry`] and inserts it into the deposits table,
-    /// maintaining sorted order by deposit index. Uses binary search to find the
-    /// optimal insertion point.
+    /// # Errors
     ///
-    /// # Parameters
-    ///
-    /// - `entry` - The deposit entry to insert
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(())` if the deposit was successfully inserted
-    /// - `Err(DepositValidationError::DepositIdxAlreadyExists)` if a deposit with this index
-    ///   already exists
-    pub fn insert_deposit(&mut self, entry: DepositEntry) -> Result<(), DepositValidationError> {
+    /// Returns [`DepositValidationError::DepositIdxAlreadyExists`] if the index is already in the
+    /// table.
+    pub fn insert(&mut self, entry: DepositEntry) -> Result<(), DepositValidationError> {
         let idx = entry.deposit_idx;
-        match self.get_deposit(idx) {
+        match self.get(idx) {
             Some(_) => Err(DepositValidationError::DepositIdxAlreadyExists(idx)),
             None => {
                 // SortedVec handles insertion and maintains sorted order
@@ -269,27 +173,14 @@ impl DepositsTable {
         }
     }
 
-    /// Returns the oldest deposit in the table.
-    ///
-    /// Since the table is sorted by deposit index, the oldest deposit (with the
-    /// smallest deposit_idx) is always at position 0.
-    ///
-    /// # Returns
-    ///
-    /// - `Some(&DepositEntry)` if there are deposits in the table
-    /// - `None` if the table is empty
-    pub fn oldest_deposit(&self) -> Option<&DepositEntry> {
+    /// Returns the deposit with the smallest index, or `None` if the table is empty.
+    pub fn oldest(&self) -> Option<&DepositEntry> {
         self.deposits.as_slice().first()
     }
 
-    /// Removes and returns the deposit with the given index.
-    ///
-    /// # Returns
-    ///
-    /// - `Some(DepositEntry)` if a deposit with the given index existed
-    /// - `None` if no deposit with the given index is found
-    pub fn remove_deposit(&mut self, deposit_idx: u32) -> Option<DepositEntry> {
-        let entry = self.get_deposit(deposit_idx)?.clone();
+    /// Removes and returns the deposit with the given index, or `None` if there is none.
+    pub fn remove(&mut self, deposit_idx: u32) -> Option<DepositEntry> {
+        let entry = self.get(deposit_idx)?.clone();
         self.deposits.remove(&entry);
         Some(entry)
     }
@@ -304,34 +195,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_deposits_table_insert_single() {
-        let mut table = DepositsTable::new_empty();
+    fn test_deposit_table_insert_single() {
+        let mut table = DepositTable::new_empty();
         let entry: DepositEntry = ArbitraryGenerator::new().generate();
 
-        let result = table.insert_deposit(entry.clone());
+        let result = table.insert(entry.clone());
         assert!(result.is_ok());
 
         assert_eq!(table.len(), 1);
         assert!(!table.is_empty());
 
-        let retrieved = table
-            .get_deposit(entry.idx())
-            .expect("must find inserted deposit");
+        let retrieved = table.get(entry.idx()).expect("must find inserted deposit");
         assert_eq!(&entry, retrieved);
     }
 
     #[test]
-    fn test_deposits_table_insert_duplicate_idx() {
-        let mut table = DepositsTable::new_empty();
+    fn test_deposit_table_insert_duplicate_idx() {
+        let mut table = DepositTable::new_empty();
 
         let entry1: DepositEntry = ArbitraryGenerator::new().generate();
         let deposit_idx = entry1.deposit_idx;
-        assert!(table.insert_deposit(entry1).is_ok());
+        assert!(table.insert(entry1).is_ok());
 
         let mut entry2: DepositEntry = ArbitraryGenerator::new().generate();
         entry2.deposit_idx = deposit_idx; // Force duplicate index
 
-        let result = table.insert_deposit(entry2.clone());
+        let result = table.insert(entry2.clone());
         assert!(matches!(
             result,
             Err(DepositValidationError::DepositIdxAlreadyExists(idx)) if idx == deposit_idx
@@ -344,14 +233,17 @@ mod tests {
             let entry_strategies: Vec<_> = indices
                 .into_iter()
                 .map(|idx| {
-                    (any::<u32>(), 1u64..=2_100_000_000_000).prop_map(move |(notary_set, sats)| {
-                        DepositEntry::new(
-                            idx,
-                            notary_set,
-                            BitcoinAmount::try_from(sats)
-                                .expect("generated amount must be within the Bitcoin money supply"),
-                        )
-                    })
+                    (any::<u32>(), 1u64..=2_100_000_000_000).prop_map(
+                        move |(covenant_idx, sats)| {
+                            DepositEntry::new(
+                                idx,
+                                covenant_idx,
+                                BitcoinAmount::try_from(sats).expect(
+                                    "generated amount must be within the Bitcoin money supply",
+                                ),
+                            )
+                        },
+                    )
                 })
                 .collect();
             entry_strategies
@@ -360,17 +252,17 @@ mod tests {
 
     proptest! {
         #[test]
-        fn test_deposits_table_inserts_and_removals(
+        fn test_deposit_table_inserts_and_removals(
             entries in unique_deposit_entries_strategy(10),
         ) {
-            let mut table = DepositsTable::new_empty();
+            let mut table = DepositTable::new_empty();
             let len = entries.len() as u32;
 
             prop_assert_eq!(table.len(), 0);
             prop_assert!(table.is_empty());
 
             for entry in entries {
-                prop_assert!(table.insert_deposit(entry).is_ok());
+                prop_assert!(table.insert(entry).is_ok());
             }
             prop_assert_eq!(table.len(), len);
 
@@ -380,15 +272,15 @@ mod tests {
 
             let mut removed_indices = Vec::new();
             for i in 0..len {
-                let oldest_idx = table.oldest_deposit().map(|e| e.idx());
+                let oldest_idx = table.oldest().map(|e| e.idx());
                 prop_assert!(oldest_idx.is_some());
                 let idx = oldest_idx.unwrap();
-                let removed = table.remove_deposit(idx);
+                let removed = table.remove(idx);
                 prop_assert_eq!(removed.map(|e| e.idx()), Some(idx));
                 removed_indices.push(idx);
                 prop_assert!(table.len() == (len - i - 1));
             }
-            prop_assert!(table.oldest_deposit().is_none());
+            prop_assert!(table.oldest().is_none());
 
             prop_assert!(removed_indices.is_sorted());
         }

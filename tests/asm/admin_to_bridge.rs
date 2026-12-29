@@ -66,7 +66,7 @@ async fn test_operator_add_propagates_to_bridge() {
         "bridge should have 4 operators after the add activates"
     );
     assert!(
-        bridge.operators().is_in_current_multisig(3),
+        bridge.operators().is_active(3),
         "the newly added operator (index 3) should be in the current multisig"
     );
 }
@@ -86,17 +86,11 @@ async fn test_operator_remove_propagates_to_bridge() {
 
     let bridge = harness.bridge_state().unwrap();
     assert!(
-        !bridge.operators().is_in_current_multisig(0),
+        !bridge.operators().is_active(0),
         "operator 0 should be removed from the current multisig"
     );
-    assert!(
-        bridge.operators().is_in_current_multisig(1),
-        "operator 1 should remain"
-    );
-    assert!(
-        bridge.operators().is_in_current_multisig(2),
-        "operator 2 should remain"
-    );
+    assert!(bridge.operators().is_active(1), "operator 1 should remain");
+    assert!(bridge.operators().is_active(2), "operator 2 should remain");
     assert_ne!(
         *bridge.operators().agg_key(),
         initial_agg_key,
@@ -129,20 +123,14 @@ async fn test_operator_add_and_remove_propagates_to_bridge() {
         4,
         "bridge should have 4 operators after the combined add/remove activates"
     );
+    assert!(bridge.operators().is_active(0), "operator 0 should remain");
     assert!(
-        bridge.operators().is_in_current_multisig(0),
-        "operator 0 should remain"
-    );
-    assert!(
-        !bridge.operators().is_in_current_multisig(1),
+        !bridge.operators().is_active(1),
         "operator 1 should be removed"
     );
+    assert!(bridge.operators().is_active(2), "operator 2 should remain");
     assert!(
-        bridge.operators().is_in_current_multisig(2),
-        "operator 2 should remain"
-    );
-    assert!(
-        bridge.operators().is_in_current_multisig(3),
+        bridge.operators().is_active(3),
         "the newly added operator (index 3) should be present"
     );
     assert_ne!(

@@ -56,12 +56,7 @@ async fn test_deposit_updates_checkpoint_available_sum() {
 
     // Assert: bridge records the deposit and the checkpoint sees the denomination.
     assert!(
-        harness
-            .bridge_state()
-            .unwrap()
-            .deposits()
-            .get_deposit(0)
-            .is_some(),
+        harness.bridge_state().unwrap().deposits().get(0).is_some(),
         "bridge should have the deposit"
     );
     assert_eq!(

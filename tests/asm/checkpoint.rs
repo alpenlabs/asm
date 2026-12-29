@@ -165,11 +165,11 @@ async fn test_withdrawal_assigns_to_specific_operator() {
         "exactly one deposit should remain after one withdrawal"
     );
     assert!(
-        bridge_state.deposits().get_deposit(0).is_none(),
+        bridge_state.deposits().get(0).is_none(),
         "deposit 0 should have been removed"
     );
     assert!(
-        bridge_state.deposits().get_deposit(1).is_some(),
+        bridge_state.deposits().get(1).is_some(),
         "deposit 1 should still be in the deposits table"
     );
 
@@ -180,7 +180,7 @@ async fn test_withdrawal_assigns_to_specific_operator() {
     );
     let assignment = bridge_state
         .assignments()
-        .get_assignment(0)
+        .get(0)
         .expect("assignment for deposit 0 should exist");
     assert_eq!(
         assignment.deposit_idx(),
@@ -242,7 +242,7 @@ async fn test_withdrawal_random_assignment_when_any_operator_selected() {
     );
     let assignment = bridge_state
         .assignments()
-        .get_assignment(0)
+        .get(0)
         .expect("assignment for deposit 0 should exist");
     assert_eq!(
         assignment.deposit_idx(),

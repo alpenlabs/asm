@@ -34,7 +34,7 @@ pub(crate) fn validate_withdrawal_fulfillment_info(
     // Check if an assignment exists for this deposit
     let assignment = state
         .assignments()
-        .get_assignment(deposit_idx)
+        .get(deposit_idx)
         .ok_or(WithdrawalValidationError::NoAssignmentFound { deposit_idx })?;
 
     // Validate withdrawal amount against the assignment

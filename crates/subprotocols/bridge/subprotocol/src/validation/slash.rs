@@ -13,7 +13,8 @@ pub(crate) fn validate_slash_stake_connector(
 ) -> Result<(), SlashValidationError> {
     let config = state
         .operators()
-        .historical_nn_scripts()
+        .covenant_history()
+        .iter()
         .find(|config| config.script() == stake_connector_script)
         .ok_or(SlashValidationError::InvalidStakeConnectorScript)?;
 
