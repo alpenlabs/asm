@@ -5,6 +5,7 @@ These dataclasses mirror the Rust configuration structures in bin/asm-runner/src
 
 from dataclasses import dataclass
 
+from factory.common.asm_params import Block
 from factory.common_cfg import Duration
 
 
@@ -134,6 +135,8 @@ class OrchestratorConfig:
     mode: ProverMode | None = None
     # None omits the key, proving one block per step.
     batch: BatchConfig | None = None
+    # None omits the key, so the proof chain starts at the ASM genesis.
+    proving_genesis: Block | None = None
 
 
 @dataclass
