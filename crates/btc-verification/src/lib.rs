@@ -25,6 +25,7 @@ mod ssz_delegate;
 #[cfg(test)]
 mod test_utils;
 mod timestamp_store;
+mod tx_scanner;
 mod work;
 
 pub use block::BlockWithWtxids;

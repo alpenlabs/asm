@@ -1,30 +1,39 @@
-//! A block bundled with the wtxids of its transactions.
-
-use std::{cmp, ops::Deref};
+//! Reads an encoded block without decoding all of it.
+//!
+//! [`BlockWithWtxids`] checks and hashes every transaction, but decodes only the ones the ASM
+//! reads.
 
 use bitcoin::{
     Block, Transaction, Wtxid,
     block::Header,
     consensus::{
-        Decodable, Encodable,
-        encode::{Error as EncodeError, VarInt, serialize},
+        Decodable,
+        encode::{Error as EncodeError, VarInt, deserialize, serialize},
     },
-    hashes::Hash,
-    io::Cursor,
 };
 use ssz::{Decode, DecodeError, Encode};
 
-use crate::hash::sha256d;
+use crate::tx_scanner::TxScanner;
 
-/// A block and the [`Wtxid`] of each of its transactions.
+/// The smallest encoding of a transaction, with one input, one output, and empty scripts.
+const MIN_TX_SIZE: usize = 60;
+
+/// The parts of a block that the ASM reads.
 ///
-/// It can only be built from a block's consensus encoding, so the wtxids always match the
-/// transactions. The native worker and the guest both build it this way. It dereferences to the
-/// [`Block`].
+/// Those are the header, the coinbase, the [`Wtxid`] of each transaction, and the transactions that
+/// can carry an SPS-50 tag, which have an `OP_RETURN` first output. Decoding the rest is most of
+/// the cost of reading a block in the guest, so they are only checked and hashed.
+///
+/// It can only be built from a block's consensus encoding, so all parts always match. The native
+/// worker and the guest both build it this way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlockWithWtxids {
-    block: Block,
+    bytes: Vec<u8>,
+    header: Header,
+    coinbase: Transaction,
+    tag_candidates: Vec<Transaction>,
     wtxids: Vec<Wtxid>,
+    has_witness: bool,
 }
 
 impl BlockWithWtxids {
@@ -36,31 +45,45 @@ impl BlockWithWtxids {
     /// [`compute_wtxid`](crate::compute_wtxid), since every encoding the decoder accepts is the one
     /// it re-encodes to.
     pub fn decode(bytes: &[u8]) -> Result<Self, EncodeError> {
-        let mut cursor = Cursor::new(bytes);
-        let header = Header::consensus_decode_from_finite_reader(&mut cursor)?;
-        let len = VarInt::consensus_decode_from_finite_reader(&mut cursor)?.0;
-        if len == 0 {
+        let mut body = bytes;
+        let header = Header::consensus_decode_from_finite_reader(&mut body)?;
+        let tx_count = VarInt::consensus_decode_from_finite_reader(&mut body)?.0;
+
+        if tx_count == 0 {
             return Err(EncodeError::ParseFailed("block has no transactions"));
         }
 
-        let capacity = cmp::min(len as usize, bytes.len() / 60);
-        let mut txdata = Vec::with_capacity(capacity);
-        let mut wtxids = Vec::with_capacity(capacity);
-        for _ in 0..len {
-            let start = cursor.position() as usize;
-            let tx = Transaction::consensus_decode_from_finite_reader(&mut cursor)?;
-            let end = cursor.position() as usize;
-            wtxids.push(Wtxid::from_byte_array(sha256d(&bytes[start..end]).0));
-            txdata.push(tx);
+        let mut scanner = TxScanner::new(body);
+        // The count is not checked yet, so cap it by what fits in `body`.
+        let mut wtxids = Vec::with_capacity((tx_count as usize).min(body.len() / MIN_TX_SIZE));
+
+        let coinbase = scanner.scan_tx()?;
+        wtxids.push(coinbase.compute_wtxid());
+        let mut has_witness = coinbase.has_witness;
+        let coinbase = deserialize(coinbase.bytes)?;
+
+        let mut tag_candidates = Vec::new();
+        for _ in 1..tx_count {
+            let tx = scanner.scan_tx()?;
+            wtxids.push(tx.compute_wtxid());
+            has_witness |= tx.has_witness;
+            if tx.starts_with_op_return {
+                tag_candidates.push(deserialize(tx.bytes)?);
+            }
         }
-        if cursor.position() as usize != bytes.len() {
+        if !scanner.remaining().is_empty() {
             return Err(EncodeError::ParseFailed(
                 "data not consumed entirely when explicitly deserializing",
             ));
         }
+
         Ok(Self {
-            block: Block { header, txdata },
+            bytes: bytes.to_vec(),
+            header,
+            coinbase,
+            tag_candidates,
             wtxids,
+            has_witness,
         })
     }
 
@@ -74,19 +97,27 @@ impl BlockWithWtxids {
         Self::decode(&serialize(block)).expect("the block has a coinbase and decodable witnesses")
     }
 
-    /// Returns a copy of the full block.
+    /// Decodes every transaction and returns the full block.
     pub fn to_block(&self) -> Block {
-        self.block.clone()
+        deserialize(&self.bytes).expect("the bytes were checked when this was built")
     }
 
     /// Returns the block header.
     pub fn header(&self) -> &Header {
-        &self.block.header
+        &self.header
     }
 
     /// Returns the first transaction. Nothing has checked yet that it is a valid coinbase.
     pub fn coinbase(&self) -> &Transaction {
-        &self.block.txdata[0]
+        &self.coinbase
+    }
+
+    /// Returns the transactions that can carry an SPS-50 tag, in block order.
+    ///
+    /// These are the ones whose first output script starts with `OP_RETURN`. The coinbase is left
+    /// out even if it has one.
+    pub fn tag_candidates(&self) -> &[Transaction] {
+        &self.tag_candidates
     }
 
     /// Returns the wtxid of each transaction, in block order.
@@ -96,36 +127,23 @@ impl BlockWithWtxids {
 
     /// Returns whether any transaction has witness data.
     pub fn has_witness(&self) -> bool {
-        self.block
-            .txdata
-            .iter()
-            .flat_map(|tx| &tx.input)
-            .any(|input| !input.witness.is_empty())
+        self.has_witness
     }
 }
 
-impl Deref for BlockWithWtxids {
-    type Target = Block;
-
-    fn deref(&self) -> &Block {
-        &self.block
-    }
-}
-
-/// Encodes as the block's consensus bytes. The wtxids are left out, since decoding computes them.
+/// Encodes as the block's consensus bytes. The other fields are left out, since decoding computes
+/// them.
 impl Encode for BlockWithWtxids {
     fn is_ssz_fixed_len() -> bool {
         false
     }
 
     fn ssz_bytes_len(&self) -> usize {
-        self.block.total_size()
+        self.bytes.len()
     }
 
     fn ssz_append(&self, buf: &mut Vec<u8>) {
-        self.block
-            .consensus_encode(buf)
-            .expect("writing to a Vec doesn't fail");
+        buf.extend_from_slice(&self.bytes);
     }
 }
 
@@ -154,22 +172,29 @@ mod tests {
     use super::*;
     use crate::{
         compute_wtxid,
-        test_utils::{arb_block, arb_damage},
+        test_utils::{arb_block, arb_damage, starts_with_op_return},
     };
 
     /// Decodes `bytes` with [`BlockWithWtxids::decode`] and with rust-bitcoin, and checks that
-    /// both accept or both reject, and agree on the block and its wtxids. A block with no
+    /// both accept or both reject, and agree on every part of the block. A block with no
     /// transactions is the one case where only rust-bitcoin accepts.
     fn assert_decodes_like_rust_bitcoin(bytes: &[u8]) -> bool {
         match (BlockWithWtxids::decode(bytes), deserialize::<Block>(bytes)) {
             (Ok(ours), Ok(theirs)) => {
                 let txs = &theirs.txdata;
+                let tag_candidates: Vec<_> = txs
+                    .iter()
+                    .skip(1)
+                    .filter(|tx| starts_with_op_return(tx))
+                    .cloned()
+                    .collect();
                 let has_witness = txs
                     .iter()
                     .flat_map(|tx| &tx.input)
                     .any(|input| !input.witness.is_empty());
                 assert_eq!(ours.header(), &theirs.header);
                 assert_eq!(ours.coinbase(), &txs[0]);
+                assert_eq!(ours.tag_candidates(), tag_candidates);
                 assert_eq!(
                     ours.wtxids(),
                     txs.iter().map(compute_wtxid).collect::<Vec<_>>()

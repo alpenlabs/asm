@@ -47,6 +47,13 @@ fn arb_script_pubkey() -> impl Strategy<Value = Vec<u8>> {
     })
 }
 
+/// Returns whether the first output's script starts with `OP_RETURN`.
+pub(crate) fn starts_with_op_return(tx: &Transaction) -> bool {
+    tx.output
+        .first()
+        .is_some_and(|output| output.script_pubkey.is_op_return())
+}
+
 prop_compose! {
     fn arb_output()(value in any::<u64>(), script_pubkey in arb_script_pubkey()) -> TxOut {
         TxOut {
@@ -72,6 +79,25 @@ prop_compose! {
             output,
         }
     }
+}
+
+/// Like [`arb_tx`], but with every script and witness element cut to a few bytes.
+pub(crate) fn arb_small_tx() -> impl Strategy<Value = Transaction> {
+    fn shorten(bytes: &[u8]) -> Vec<u8> {
+        bytes[..bytes.len().min(3)].to_vec()
+    }
+
+    arb_tx().prop_map(|mut tx| {
+        for input in &mut tx.input {
+            input.script_sig = shorten(input.script_sig.as_bytes()).into();
+            let elements: Vec<_> = input.witness.iter().map(shorten).collect();
+            input.witness = Witness::from_slice(&elements);
+        }
+        for output in &mut tx.output {
+            output.script_pubkey = shorten(output.script_pubkey.as_bytes()).into();
+        }
+        tx
+    })
 }
 
 /// Transactions that all have different txids, as in a real block.
