@@ -221,7 +221,7 @@ mod tests {
     /// from the same pre-state.
     fn create_proof_inputs<const N: usize>(formats: [AsmStepFormat; N]) -> [AsmStfProofInput; N] {
         let step_input = create_asm_step_input();
-        let inner_pre_state = create_genesis_anchor_state(&step_input.block().to_block());
+        let inner_pre_state = create_genesis_anchor_state(step_input.block());
         let moho_pre_state = create_moho_state(&inner_pre_state, PredicateKey::always_accept());
         formats.map(|format| {
             AsmStfProofInput::new(
@@ -254,7 +254,7 @@ mod tests {
     #[should_panic(expected = "cannot carry 2 blocks")]
     fn single_step_input_rejects_a_second_block() {
         let step_input = create_asm_step_input();
-        let inner_pre_state = create_genesis_anchor_state(&step_input.block().to_block());
+        let inner_pre_state = create_genesis_anchor_state(step_input.block());
         let moho_pre_state = create_moho_state(&inner_pre_state, PredicateKey::always_accept());
 
         AsmStfProofInput::new(

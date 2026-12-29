@@ -1,7 +1,7 @@
 //! Batched ASM STF program for the Moho runtime.
 //!
-//! [`AsmStfBatchProgram`] proves a run of consecutive L1 blocks per step, reading an
-//! [`AsmStepBatch`].
+//! [`AsmStfBatchProgram`] proves a run of consecutive L1 blocks per step. The host encodes the step
+//! as an [`AsmStepBatch`], and the program decodes it as a [`ScannedStepBatch`].
 use std::marker::PhantomData;
 
 use moho_runtime_interface::MohoProgram;
@@ -13,14 +13,15 @@ use strata_predicate::PredicateKey;
 
 use super::{
     advance_export_state_with_logs, compute_anchor_state_commitment,
-    extract_next_predicate_from_logs, single::AsmStepInput,
+    extract_next_predicate_from_logs,
+    single::{AsmStepInput, ScannedStepInput},
 };
 
-/// Private input for one batched ASM STF step: consecutive L1 blocks, oldest first.
+/// Private input for one batched ASM STF step, as the host builds and encodes it: consecutive L1
+/// blocks, oldest first.
 ///
-/// Nothing here checks that the batch is non-empty or that its blocks are consecutive.
-/// The STF rejects both, so a decoded batch needs no checks of its own.
-#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+/// The program reads the encoding as a [`ScannedStepBatch`].
+#[derive(Clone, Debug, PartialEq, Encode)]
 pub struct AsmStepBatch {
     steps: Vec<AsmStepInput>,
 }
@@ -33,6 +34,22 @@ impl AsmStepBatch {
 
     /// Returns the per-block inputs, oldest first.
     pub fn steps(&self) -> &[AsmStepInput] {
+        &self.steps
+    }
+}
+
+/// An encoded [`AsmStepBatch`], as the program decodes it.
+///
+/// Nothing here checks that the batch is non-empty or that its blocks are consecutive.
+/// The STF rejects both, so a decoded batch needs no checks of its own.
+#[derive(Clone, Debug, PartialEq, Decode)]
+pub struct ScannedStepBatch {
+    steps: Vec<ScannedStepInput>,
+}
+
+impl ScannedStepBatch {
+    /// Returns the per-block inputs, oldest first.
+    pub fn steps(&self) -> &[ScannedStepInput] {
         &self.steps
     }
 
@@ -74,17 +91,17 @@ pub struct AsmStfBatchProgram<S>(PhantomData<S>);
 impl<S: AsmSpec> MohoProgram for AsmStfBatchProgram<S> {
     type State = AnchorState;
 
-    type StepInput = AsmStepBatch;
+    type StepInput = ScannedStepBatch;
 
     type Spec = S;
 
     type StepOutput = AsmStfBatchOutput;
 
-    fn compute_input_reference(input: &AsmStepBatch) -> StateReference {
+    fn compute_input_reference(input: &ScannedStepBatch) -> StateReference {
         input.compute_ref()
     }
 
-    fn extract_prev_reference(input: &AsmStepBatch) -> StateReference {
+    fn extract_prev_reference(input: &ScannedStepBatch) -> StateReference {
         input.compute_prev_ref()
     }
 
@@ -99,12 +116,12 @@ impl<S: AsmSpec> MohoProgram for AsmStfBatchProgram<S> {
     fn process_transition(
         pre_state: &AnchorState,
         spec: &S,
-        input: &AsmStepBatch,
+        input: &ScannedStepBatch,
     ) -> AsmStfBatchOutput {
         let blocks: Vec<_> = input
             .steps()
             .iter()
-            .map(AsmStepInput::as_block_input)
+            .map(ScannedStepInput::as_block_input)
             .collect();
         let output = compute_asm_batch_transition(spec, pre_state, &blocks)
             .unwrap_or_else(|e| panic!("asm: compute batch transition failed: {e}"));
@@ -152,7 +169,7 @@ mod tests {
     use bitcoin::{Block, Network};
     use moho_runtime_impl::{compute_moho_attestation, RuntimeInputRef};
     use moho_types::{MohoState, StepMohoAttestation};
-    use ssz::Encode;
+    use ssz::{Decode, Encode};
     use strata_asm_common::{AsmError, AsmLogEntry, AuxData};
     use strata_asm_logs::{AsmStfUpdate, ExportExtraDataUpdate, NewExportEntry};
     use strata_asm_params::AsmGenesisParams;
@@ -214,6 +231,11 @@ mod tests {
         )
     }
 
+    /// Decodes `step` the way the program does.
+    fn scan(step: &AsmStepInput) -> ScannedStepInput {
+        ScannedStepInput::from_ssz_bytes(&step.as_ssz_bytes()).unwrap()
+    }
+
     fn attest_batch(
         moho: MohoState,
         anchor: &AnchorState,
@@ -242,7 +264,7 @@ mod tests {
     #[test]
     fn batch_attests_like_chained_single_steps() {
         let steps = step_inputs(&[40_321, 40_322, 40_323, 40_324]);
-        let pre_anchor = anchor_state(&steps[0].block().to_block());
+        let pre_anchor = anchor_state(steps[0].block());
         let pre_moho = create_moho_state(&pre_anchor, PredicateKey::always_accept());
 
         let batch = attest_batch(pre_moho.clone(), &pre_anchor, steps.clone());
@@ -258,8 +280,11 @@ mod tests {
             }
 
             // Rebuild the post-states the single step proved, to feed the next step.
-            let output =
-                AsmStfProgram::<StrataAsmSpec>::process_transition(&anchor, &StrataAsmSpec, step);
+            let output = AsmStfProgram::<StrataAsmSpec>::process_transition(
+                &anchor,
+                &StrataAsmSpec,
+                &scan(step),
+            );
             let export_state = AsmStfProgram::<StrataAsmSpec>::compute_next_export_state(
                 moho.export_state().clone(),
                 &output,
@@ -284,7 +309,7 @@ mod tests {
         // the manifests directly instead. Entries land in more than one block, and container 0's
         // extra data is set twice, so the result depends on applying every block in order.
         let steps = step_inputs(&[40_321]);
-        let state = anchor_state(&steps[0].block().to_block());
+        let state = anchor_state(steps[0].block());
         let manifests = vec![
             manifest_with_logs(vec![export_entry(0, 1), extra_data_update(0, 0xa1)]),
             manifest_with_logs(Vec::new()),
@@ -318,7 +343,7 @@ mod tests {
     #[test]
     fn batch_transition_rejects_empty_batch() {
         let steps = step_inputs(&[40_321]);
-        let pre_anchor = anchor_state(&steps[0].block().to_block());
+        let pre_anchor = anchor_state(steps[0].block());
 
         let err = compute_asm_batch_transition(&StrataAsmSpec, &pre_anchor, &[]).unwrap_err();
 
@@ -331,8 +356,9 @@ mod tests {
     #[test]
     fn batch_transition_rejects_gap() {
         let steps = step_inputs(&[40_321, 40_323]);
-        let pre_anchor = anchor_state(&steps[0].block().to_block());
-        let blocks: Vec<_> = steps.iter().map(AsmStepInput::as_block_input).collect();
+        let pre_anchor = anchor_state(steps[0].block());
+        let steps: Vec<_> = steps.iter().map(scan).collect();
+        let blocks: Vec<_> = steps.iter().map(ScannedStepInput::as_block_input).collect();
 
         let err = compute_asm_batch_transition(&StrataAsmSpec, &pre_anchor, &blocks).unwrap_err();
 
@@ -349,7 +375,7 @@ mod tests {
     #[should_panic(expected = "batch has no blocks")]
     fn batch_program_panics_on_empty_batch() {
         let steps = step_inputs(&[40_321]);
-        let pre_anchor = anchor_state(&steps[0].block().to_block());
+        let pre_anchor = anchor_state(steps[0].block());
         let pre_moho = create_moho_state(&pre_anchor, PredicateKey::always_accept());
 
         attest_batch(pre_moho, &pre_anchor, Vec::new());

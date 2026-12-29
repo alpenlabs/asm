@@ -10,7 +10,7 @@ use bitcoin::{
         encode::{Error as EncodeError, VarInt, deserialize, serialize},
     },
 };
-use ssz::{Decode, DecodeError, Encode};
+use ssz::{Decode, DecodeError};
 use strata_btc_sha256d::{Digest, Sha256d};
 
 use crate::tx_scanner::TxScanner;
@@ -25,10 +25,10 @@ const MIN_TX_SIZE: usize = 60;
 /// the cost of reading a block in the guest, so they are only checked and hashed.
 ///
 /// It can only be built from a block's consensus encoding, so all parts always match. The native
-/// worker and the guest both build it this way.
+/// worker and the guest both build it this way. It does not keep the encoding, since that would
+/// cost the guest a copy of the whole block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScannedBlock {
-    bytes: Vec<u8>,
     header: Header,
     coinbase: Transaction,
     tag_candidates: Vec<Transaction>,
@@ -79,7 +79,6 @@ impl ScannedBlock {
         }
 
         Ok(Self {
-            bytes: bytes.to_vec(),
             header,
             coinbase,
             tag_candidates,
@@ -96,11 +95,6 @@ impl ScannedBlock {
     /// happens for a block from a Bitcoin node.
     pub fn from_block(block: &Block) -> Self {
         Self::decode(&serialize(block)).expect("the block has a coinbase and decodable witnesses")
-    }
-
-    /// Decodes every transaction and returns the full block.
-    pub fn to_block(&self) -> Block {
-        deserialize(&self.bytes).expect("the bytes were checked when this was built")
     }
 
     /// Returns the block header.
@@ -132,23 +126,7 @@ impl ScannedBlock {
     }
 }
 
-/// Encodes as the block's consensus bytes. The other fields are left out, since decoding computes
-/// them.
-impl Encode for ScannedBlock {
-    fn is_ssz_fixed_len() -> bool {
-        false
-    }
-
-    fn ssz_bytes_len(&self) -> usize {
-        self.bytes.len()
-    }
-
-    fn ssz_append(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(&self.bytes);
-    }
-}
-
-/// Decodes with [`ScannedBlock::decode`].
+/// Decodes the block's consensus bytes with [`ScannedBlock::decode`].
 impl Decode for ScannedBlock {
     fn is_ssz_fixed_len() -> bool {
         false
@@ -204,7 +182,6 @@ mod tests {
                         .collect::<Vec<Digest>>()
                 );
                 assert_eq!(ours.has_witness(), has_witness);
-                assert_eq!(ours.to_block(), theirs);
                 true
             }
             (Err(_), Err(_)) => false,
@@ -306,13 +283,12 @@ mod tests {
 
     proptest! {
         #[test]
-        fn ssz_roundtrips_as_the_consensus_encoding(block in arb_block()) {
+        fn ssz_decodes_the_consensus_encoding(block in arb_block()) {
             let consensus_bytes = serialize(&block);
-            let block = ScannedBlock::from_block(&block);
-
-            prop_assert_eq!(block.ssz_bytes_len(), consensus_bytes.len());
-            prop_assert_eq!(&block.as_ssz_bytes(), &consensus_bytes);
-            prop_assert_eq!(ScannedBlock::from_ssz_bytes(&consensus_bytes).unwrap(), block);
+            prop_assert_eq!(
+                ScannedBlock::from_ssz_bytes(&consensus_bytes).unwrap(),
+                ScannedBlock::from_block(&block)
+            );
         }
 
         /// Some damaged blocks still decode, for example when only a script byte changed. Both
