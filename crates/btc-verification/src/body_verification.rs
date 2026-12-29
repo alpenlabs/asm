@@ -26,8 +26,8 @@
 //! them.
 
 use bitcoin::{
-    Block, Transaction, TxMerkleNode, WitnessCommitment, WitnessMerkleNode, Wtxid,
-    consensus::Encodable, hashes::Hash, io::Write,
+    Transaction, TxMerkleNode, WitnessCommitment, WitnessMerkleNode, Wtxid, consensus::Encodable,
+    hashes::Hash, io::Write,
 };
 use strata_identifiers::Buf32;
 
@@ -73,7 +73,7 @@ pub fn check_block_integrity(
     block: &BlockWithWtxids,
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> Result<Buf32, L1BodyError> {
-    let Block { header, txdata } = &**block;
+    let header = block.header();
     let coinbase = block.coinbase();
     if !coinbase.is_coinbase() {
         return Err(L1BodyError::NotCoinbase);
@@ -117,7 +117,7 @@ pub fn check_block_integrity(
         if !proof.verify(
             coinbase,
             header.merkle_root.to_byte_array().into(),
-            txdata.len(),
+            block.wtxids().len(),
         ) {
             return Err(L1BodyError::InvalidInclusionProof);
         }
@@ -128,10 +128,7 @@ pub fn check_block_integrity(
         // witness attached to a commitment-free block. Enforce the BIP141 rule explicitly: reject
         // any block that omits the commitment yet carries witness data. Without this, a tampered
         // witness-free block could smuggle arbitrary uncommitted witness past body verification.
-        let has_witness = txdata
-            .iter()
-            .any(|tx| tx.input.iter().any(|input| !input.witness.is_empty()));
-        if has_witness {
+        if block.has_witness() {
             return Err(L1BodyError::UncommittedWitnessData);
         }
 
@@ -151,8 +148,8 @@ pub fn check_block_integrity(
 /// Computes the transaction merkle root of a block with no witness data, whose wtxids are also its
 /// txids.
 ///
-/// Equivalent to [`compute_merkle_root`](Block::compute_merkle_root), except that it rejects
-/// ambiguous transaction lists, which `bitcoin` 0.32 does not. See [`merkle_root`].
+/// Equivalent to [`compute_merkle_root`](bitcoin::Block::compute_merkle_root), except that it
+/// rejects ambiguous transaction lists, which `bitcoin` 0.32 does not. See [`merkle_root`].
 fn compute_merkle_root(wtxids: &[Wtxid]) -> Result<TxMerkleNode, MerkleRootError> {
     let leaves = wtxids
         .iter()
@@ -163,7 +160,7 @@ fn compute_merkle_root(wtxids: &[Wtxid]) -> Result<TxMerkleNode, MerkleRootError
 
 /// Computes the witness root of a block from the wtxids of its transactions, in block order.
 ///
-/// Equivalent to [`witness_root`](Block::witness_root), except that it rejects ambiguous
+/// Equivalent to [`witness_root`](bitcoin::Block::witness_root), except that it rejects ambiguous
 /// transaction lists, which `bitcoin` 0.32 does not. See [`merkle_root`].
 ///
 /// Two transactions that share a txid but not a wtxid are different leaves here, so they are not
@@ -216,7 +213,7 @@ pub(crate) fn witness_commitment_from_coinbase(
 
 #[cfg(test)]
 mod tests {
-    use bitcoin::{TxIn, Witness};
+    use bitcoin::{Block, TxIn, Witness};
     use proptest::{prelude::*, sample::Index};
     use strata_test_utils_btc::BtcMainnetSegment;
 

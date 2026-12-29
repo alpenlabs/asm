@@ -41,7 +41,7 @@ pub fn compute_asm_transition<S: AsmSpec>(
     // This ensures the block header follows proper Bitcoin consensus rules and chain continuity.
     let (mut pow_state, mut history_accumulator) = pre_state.chain_view.clone().into_parts();
     pow_state
-        .check_and_update(&block.header)
+        .check_and_update(block.header())
         .map_err(AsmError::InvalidL1Header)?;
 
     let verified_aux_data =

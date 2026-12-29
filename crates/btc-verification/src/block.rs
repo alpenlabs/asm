@@ -74,6 +74,16 @@ impl BlockWithWtxids {
         Self::decode(&serialize(block)).expect("the block has a coinbase and decodable witnesses")
     }
 
+    /// Returns a copy of the full block.
+    pub fn to_block(&self) -> Block {
+        self.block.clone()
+    }
+
+    /// Returns the block header.
+    pub fn header(&self) -> &Header {
+        &self.block.header
+    }
+
     /// Returns the first transaction. Nothing has checked yet that it is a valid coinbase.
     pub fn coinbase(&self) -> &Transaction {
         &self.block.txdata[0]
@@ -82,6 +92,15 @@ impl BlockWithWtxids {
     /// Returns the wtxid of each transaction, in block order.
     pub fn wtxids(&self) -> &[Wtxid] {
         &self.wtxids
+    }
+
+    /// Returns whether any transaction has witness data.
+    pub fn has_witness(&self) -> bool {
+        self.block
+            .txdata
+            .iter()
+            .flat_map(|tx| &tx.input)
+            .any(|input| !input.witness.is_empty())
     }
 }
 
@@ -142,12 +161,18 @@ mod tests {
         match (BlockWithWtxids::decode(bytes), deserialize::<Block>(bytes)) {
             (Ok(ours), Ok(theirs)) => {
                 let txs = &theirs.txdata;
+                let has_witness = txs
+                    .iter()
+                    .flat_map(|tx| &tx.input)
+                    .any(|input| !input.witness.is_empty());
+                assert_eq!(ours.header(), &theirs.header);
                 assert_eq!(ours.coinbase(), &txs[0]);
                 assert_eq!(
                     ours.wtxids(),
                     txs.iter().map(compute_wtxid).collect::<Vec<_>>()
                 );
-                assert_eq!(*ours, theirs);
+                assert_eq!(ours.has_witness(), has_witness);
+                assert_eq!(ours.to_block(), theirs);
                 true
             }
             (Err(_), Err(_)) => false,

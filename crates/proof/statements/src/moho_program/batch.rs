@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn batch_attests_like_chained_single_steps() {
         let steps = step_inputs(&[40_321, 40_322, 40_323, 40_324]);
-        let pre_anchor = anchor_state(steps[0].block());
+        let pre_anchor = anchor_state(&steps[0].block().to_block());
         let pre_moho = create_moho_state(&pre_anchor, PredicateKey::always_accept());
 
         let batch = attest_batch(pre_moho.clone(), &pre_anchor, steps.clone());
@@ -282,7 +282,7 @@ mod tests {
         // the manifests directly instead. Entries land in more than one block, and container 0's
         // extra data is set twice, so the result depends on applying every block in order.
         let steps = step_inputs(&[40_321]);
-        let state = anchor_state(steps[0].block());
+        let state = anchor_state(&steps[0].block().to_block());
         let manifests = vec![
             manifest_with_logs(vec![export_entry(0, 1), extra_data_update(0, 0xa1)]),
             manifest_with_logs(Vec::new()),
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn batch_transition_rejects_empty_batch() {
         let steps = step_inputs(&[40_321]);
-        let pre_anchor = anchor_state(steps[0].block());
+        let pre_anchor = anchor_state(&steps[0].block().to_block());
 
         let err = compute_asm_batch_transition(&StrataAsmSpec, &pre_anchor, &[]).unwrap_err();
 
@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn batch_transition_rejects_gap() {
         let steps = step_inputs(&[40_321, 40_323]);
-        let pre_anchor = anchor_state(steps[0].block());
+        let pre_anchor = anchor_state(&steps[0].block().to_block());
         let blocks: Vec<_> = steps.iter().map(AsmStepInput::as_block_input).collect();
 
         let err = compute_asm_batch_transition(&StrataAsmSpec, &pre_anchor, &blocks).unwrap_err();
@@ -347,7 +347,7 @@ mod tests {
     #[should_panic(expected = "batch has no blocks")]
     fn batch_program_panics_on_empty_batch() {
         let steps = step_inputs(&[40_321]);
-        let pre_anchor = anchor_state(steps[0].block());
+        let pre_anchor = anchor_state(&steps[0].block().to_block());
         let pre_moho = create_moho_state(&pre_anchor, PredicateKey::always_accept());
 
         attest_batch(pre_moho, &pre_anchor, Vec::new());
