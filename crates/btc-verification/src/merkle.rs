@@ -7,18 +7,10 @@
 
 use std::cmp;
 
+use strata_btc_sha256d::{Digest, Sha256d};
 use strata_identifiers::Buf32;
 
-use crate::{errors::MerkleRootError, hash::sha256d};
-
-/// Hashes two 32-byte nodes together (SHA-256d of their concatenation).
-#[inline(always)]
-fn hash_pair(h1: &Buf32, h2: &Buf32) -> Buf32 {
-    let mut buf = [0u8; 64];
-    buf[..32].copy_from_slice(h1.as_ref());
-    buf[32..].copy_from_slice(h2.as_ref());
-    sha256d(&buf)
-}
+use crate::errors::MerkleRootError;
 
 /// Computes the Merkle root of `leaves`.
 ///
@@ -41,7 +33,14 @@ fn hash_pair(h1: &Buf32, h2: &Buf32) -> Buf32 {
 ///
 /// Returns [`MerkleRootError::NoLeaves`] if `leaves` is empty, or
 /// [`MerkleRootError::EqualSiblings`] if two sibling nodes are equal at any level.
-pub fn merkle_root(mut leaves: Vec<Buf32>) -> Result<Buf32, MerkleRootError> {
+pub fn merkle_root(leaves: Vec<Buf32>) -> Result<Buf32, MerkleRootError> {
+    digest_merkle_root(to_digests(leaves)).map(|root| root.to_bytes().into())
+}
+
+/// Same as [`merkle_root`], for leaves that are already [`Digest`]s. Skipping the conversion
+/// matters in the guest, where a block has thousands of leaves.
+pub(crate) fn digest_merkle_root(mut leaves: Vec<Digest>) -> Result<Digest, MerkleRootError> {
+    let mut hasher = Sha256d::new();
     while leaves.len() > 1 {
         // An odd last node is paired with itself, which is normal. `as_chunks` leaves it out.
         if leaves
@@ -52,40 +51,46 @@ pub fn merkle_root(mut leaves: Vec<Buf32>) -> Result<Buf32, MerkleRootError> {
         {
             return Err(MerkleRootError::EqualSiblings);
         }
-        let parent_count = hash_level(&mut leaves);
+        let parent_count = hash_level(&mut hasher, &mut leaves);
         leaves.truncate(parent_count);
     }
     leaves.first().copied().ok_or(MerkleRootError::NoLeaves)
 }
 
 /// Overwrites the front of `level` with its parent nodes and returns how many there are.
-fn hash_level(level: &mut [Buf32]) -> usize {
+fn hash_level(hasher: &mut Sha256d, level: &mut [Digest]) -> usize {
     let parent_count = level.len().div_ceil(2);
     for idx in 0..parent_count {
         let left = 2 * idx;
         let right = cmp::min(left + 1, level.len() - 1);
-        level[idx] = hash_pair(&level[left], &level[right]);
+        level[idx] = hasher.hash_pair(&level[left], &level[right]);
     }
     parent_count
+}
+
+fn to_digests(hashes: Vec<Buf32>) -> Vec<Digest> {
+    hashes.into_iter().map(|hash| hash.0.into()).collect()
 }
 
 /// Returns the sibling hashes on the path from the leaf at `idx` to the root, leaf level first.
 ///
 /// Returns `None` if `idx` is out of bounds for `leaves`, which includes an empty list. A single
 /// leaf has an empty path.
-pub fn merkle_path(mut leaves: Vec<Buf32>, idx: u32) -> Option<Vec<Buf32>> {
+pub fn merkle_path(leaves: Vec<Buf32>, idx: u32) -> Option<Vec<Buf32>> {
     let mut idx = idx as usize;
     if idx >= leaves.len() {
         return None;
     }
 
+    let mut hasher = Sha256d::new();
+    let mut leaves = to_digests(leaves);
     let mut path = Vec::with_capacity(merkle_tree_depth(leaves.len()));
     while leaves.len() > 1 {
         // The last node of an odd level is its own sibling.
         let sibling = cmp::min(idx ^ 1, leaves.len() - 1);
-        path.push(leaves[sibling]);
+        path.push(leaves[sibling].to_bytes().into());
 
-        let parent_count = hash_level(&mut leaves);
+        let parent_count = hash_level(&mut hasher, &mut leaves);
         leaves.truncate(parent_count);
         idx >>= 1;
     }
@@ -106,16 +111,18 @@ pub fn merkle_root_from_path(
     path: impl IntoIterator<Item = Buf32>,
     mut position: u32,
 ) -> Buf32 {
-    let mut cur_hash = leaf;
+    let mut hasher = Sha256d::new();
+    let mut cur_hash = Digest::from(leaf.0);
     for sibling in path {
+        let sibling = sibling.0.into();
         cur_hash = if position & 1 == 0 {
-            hash_pair(&cur_hash, &sibling)
+            hasher.hash_pair(&cur_hash, &sibling)
         } else {
-            hash_pair(&sibling, &cur_hash)
+            hasher.hash_pair(&sibling, &cur_hash)
         };
         position >>= 1;
     }
-    cur_hash
+    cur_hash.to_bytes().into()
 }
 
 /// Returns the depth of a Bitcoin Merkle tree with `leaf_count` leaves, i.e. the number of sibling

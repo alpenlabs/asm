@@ -3,7 +3,7 @@
 //! [`ScannedBlock`] checks and hashes every transaction, but decodes only the ones the ASM reads.
 
 use bitcoin::{
-    Block, Transaction, Wtxid,
+    Block, Transaction,
     block::Header,
     consensus::{
         Decodable,
@@ -11,6 +11,7 @@ use bitcoin::{
     },
 };
 use ssz::{Decode, DecodeError, Encode};
+use strata_btc_sha256d::{Digest, Sha256d};
 
 use crate::tx_scanner::TxScanner;
 
@@ -19,7 +20,7 @@ const MIN_TX_SIZE: usize = 60;
 
 /// A block scanned for the parts the ASM reads.
 ///
-/// Those are the header, the coinbase, the [`Wtxid`] of each transaction, and the transactions that
+/// Those are the header, the coinbase, the wtxid of each transaction, and the transactions that
 /// can carry an SPS-50 tag, which have an `OP_RETURN` first output. Decoding the rest is most of
 /// the cost of reading a block in the guest, so they are only checked and hashed.
 ///
@@ -31,7 +32,7 @@ pub struct ScannedBlock {
     header: Header,
     coinbase: Transaction,
     tag_candidates: Vec<Transaction>,
-    wtxids: Vec<Wtxid>,
+    wtxids: Vec<Digest>,
     has_witness: bool,
 }
 
@@ -53,18 +54,19 @@ impl ScannedBlock {
         }
 
         let mut scanner = TxScanner::new(body);
+        let mut hasher = Sha256d::new();
         // The count is not checked yet, so cap it by what fits in `body`.
         let mut wtxids = Vec::with_capacity((tx_count as usize).min(body.len() / MIN_TX_SIZE));
 
         let coinbase = scanner.scan_tx()?;
-        wtxids.push(coinbase.compute_wtxid());
+        wtxids.push(hasher.hash(coinbase.bytes));
         let mut has_witness = coinbase.has_witness;
         let coinbase = deserialize(coinbase.bytes)?;
 
         let mut tag_candidates = Vec::new();
         for _ in 1..tx_count {
             let tx = scanner.scan_tx()?;
-            wtxids.push(tx.compute_wtxid());
+            wtxids.push(hasher.hash(tx.bytes));
             has_witness |= tx.has_witness;
             if tx.starts_with_op_return {
                 tag_candidates.push(deserialize(tx.bytes)?);
@@ -120,7 +122,7 @@ impl ScannedBlock {
     }
 
     /// Returns the wtxid of each transaction, in block order.
-    pub fn wtxids(&self) -> &[Wtxid] {
+    pub(crate) fn wtxids(&self) -> &[Digest] {
         &self.wtxids
     }
 
@@ -163,6 +165,7 @@ mod tests {
         Amount, ScriptBuf, TxIn, TxOut, Witness,
         absolute::LockTime,
         consensus::{deserialize, serialize},
+        hashes::Hash,
         transaction::Version,
     };
     use proptest::prelude::*;
@@ -196,7 +199,9 @@ mod tests {
                 assert_eq!(ours.tag_candidates(), tag_candidates);
                 assert_eq!(
                     ours.wtxids(),
-                    txs.iter().map(compute_wtxid).collect::<Vec<_>>()
+                    txs.iter()
+                        .map(|tx| compute_wtxid(tx).to_byte_array().into())
+                        .collect::<Vec<Digest>>()
                 );
                 assert_eq!(ours.has_witness(), has_witness);
                 assert_eq!(ours.to_block(), theirs);

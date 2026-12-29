@@ -13,6 +13,7 @@ members = [
   "crates/extensions/prover/worker",
   "crates/proof/statements",
   "crates/rpc",
+  "crates/sha256d",
   "crates/spec",
   "crates/state",
   "crates/stf",
@@ -101,6 +102,7 @@ strata-asm-spec = { path = "crates/spec" }
 strata-asm-state = { path = "crates/state" }
 strata-asm-stf = { path = "crates/stf" }
 strata-asm-worker = { path = "crates/worker" }
+strata-btc-sha256d = { path = "crates/sha256d" }
 strata-btc-verification = { path = "crates/btc-verification" }
 strata-checkpoint-verification = { path = "crates/subprotocols/checkpoint/verification" }
 strata-test-utils-arb = { path = "crates/test-utils/arb" }

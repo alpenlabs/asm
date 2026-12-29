@@ -1,0 +1,15 @@
+[package]
+name = "strata-btc-sha256d"
+version.workspace = true
+edition = "2024"
+
+[target.'cfg(not(target_os = "zkvm"))'.dependencies]
+sha2.workspace = true
+
+[dev-dependencies]
+bitcoin.workspace = true
+proptest.workspace = true
+sha2 = { workspace = true, features = ["compress"] }
+
+[lints]
+workspace = true

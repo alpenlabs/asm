@@ -130,6 +130,7 @@ The two share almost all their code. They differ here:
 | Difference | Native | Guest |
 | --- | --- | --- |
 | Crypto crates | The crates.io versions, such as libsecp256k1 | SP1 versions, swapped in by `[patch.crates-io]` in [`guest-asm/Cargo.toml`](guest-asm/Cargo.toml). Today these are `secp256k1`, `k256`, `sha2`, and `substrate-bn`. |
+| Bitcoin hashing | [`strata-btc-sha256d`](../../crates/sha256d) on top of `sha2` | The same crate, on top of SP1's SHA-256 precompile |
 | Dependency versions | The root `Cargo.lock` | Its own `Cargo.lock`, which can resolve a shared dependency to another version |
 | Spec and params | Picked at runtime, with params read from the params file | The newest spec only, with its params baked in; see [One guest per network](#one-guest-per-network) |
 | Input | The block and aux data, passed in memory | The same data, decoded from SSZ |
@@ -145,7 +146,7 @@ When STF code passes untrusted input into one of these places:
 2. If the two can differ, decide the case in our own code before the call, so both builds apply the same rule.
 3. Pin that rule with fixed vectors.
 
-Check again when the SP1 patches, the guest lockfile, or the baked-in params change. Don't use `cfg(target_os = "zkvm")` in STF code. Today it only keeps host code out of the guest, and any other use makes the two builds differ.
+Check again when the SP1 patches, the guest lockfile, or the baked-in params change. Don't use `cfg(target_os = "zkvm")` in STF code. Today it keeps host code out of the guest, and any other use makes the two builds differ. The one exception is `strata-btc-sha256d`, which picks its backend this way. Its tests run the guest's backend natively and check both against rust-bitcoin, so keep all of its guest-only code behind that check.
 
 ### Memory limits
 

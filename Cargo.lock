@@ -8805,6 +8805,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "strata-btc-sha256d"
+version = "0.6.0"
+dependencies = [
+ "bitcoin",
+ "proptest",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "strata-btc-types"
 version = "0.6.0"
 source = "git+https://github.com/alpenlabs/strata-common?tag=v0.6.0#80bf497552e631886aaa3f9c3326c4098266a975"
@@ -8839,6 +8848,7 @@ dependencies = [
  "ssz_derive",
  "ssz_primitives",
  "ssz_types",
+ "strata-btc-sha256d",
  "strata-btc-types",
  "strata-identifiers",
  "strata-test-utils-btc",
