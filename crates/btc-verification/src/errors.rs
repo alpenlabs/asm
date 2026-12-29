@@ -36,10 +36,10 @@ pub enum L1BodyError {
     #[error("first transaction is not a coinbase")]
     NotCoinbase,
 
-    /// The block repeats a transaction. Duplicate leaves let a body be altered without changing
-    /// the merkle root (CVE-2012-2459), so the root alone does not identify one transaction list.
-    #[error("block contains duplicate transactions")]
-    DuplicateTransaction,
+    /// The transactions have no usable merkle root. For a non-empty block, this means it repeats
+    /// transactions in a way that could leave the root unchanged (CVE-2012-2459).
+    #[error("invalid transaction merkle tree: {0}")]
+    MerkleRoot(#[from] MerkleRootError),
 
     /// A witness commitment exists but no coinbase inclusion proof was provided.
     #[error("missing coinbase inclusion proof for segwit block")]
@@ -67,4 +67,16 @@ pub enum L1BodyError {
     /// data.
     #[error("block carries witness data but the coinbase has no witness commitment")]
     UncommittedWitnessData,
+}
+
+/// Errors that can occur when computing a Merkle root.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum MerkleRootError {
+    /// There are no leaves, so there is no root.
+    #[error("merkle tree has no leaves")]
+    NoLeaves,
+
+    /// Two sibling nodes are equal, so another leaf list could have the same root (CVE-2012-2459).
+    #[error("merkle tree has two equal sibling nodes")]
+    EqualSiblings,
 }

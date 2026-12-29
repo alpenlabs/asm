@@ -29,7 +29,7 @@ mod work;
 
 pub use block::BlockWithWtxids;
 pub use body_verification::check_block_integrity;
-pub use errors::{L1BodyError, L1VerificationError};
+pub use errors::{L1BodyError, L1VerificationError, MerkleRootError};
 pub use hash::{compute_block_hash, compute_txid, compute_wtxid};
 pub use header_verification::{
     HeaderVerificationState, L1Anchor, get_relative_difficulty_adjustment_height,
