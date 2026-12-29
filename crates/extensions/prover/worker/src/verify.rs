@@ -194,8 +194,8 @@ impl<'a> ProofVerifier<'a> {
     /// state — and its parent's, committed earlier — is already on disk. A
     /// follower's anchors come from its peer instead, so the follower checks
     /// for the state before it calls this. The recursive arm also reads the
-    /// genesis state, which the Moho worker ensures at construction, before
-    /// this worker launches.
+    /// genesis state. Proofs exist only above genesis, so the Moho worker
+    /// stored it before it committed the block.
     pub async fn expected_attestation<C: ProverContext>(
         &self,
         ctx: &C,

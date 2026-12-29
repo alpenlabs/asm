@@ -14,9 +14,13 @@ rules for judging a security finding. To report a vulnerability, follow
 
 ## What a Moho proof shows
 
-A Moho proof shows that some chain of Bitcoin headers, starting at the ASM genesis, has work W
-since genesis and folds to state S. The genesis state, including its anchor block, is trusted.
-The proof covers only what comes after it, so a consumer must pin the genesis state.
+A Moho proof shows that some chain of Bitcoin headers, starting at the proof's genesis, folds to
+state S. S reports the work W that the chain has added since the ASM genesis. The proof's
+genesis is the ASM genesis, unless the prover's config names a later block as its proving
+genesis. The genesis state, including its anchor block, is trusted. A later genesis state is
+the Moho state the runner folded from the ASM genesis, so trusting it also trusts the blocks
+before it and the work they add. The proof covers only what comes after its genesis, so a
+consumer must pin the genesis state.
 
 It does not show that Bitcoin nodes accept this chain. The chain may not be the heaviest one,
 and its blocks may break Bitcoin's rules. The STF checks each header, and checks that the block
@@ -51,8 +55,9 @@ waits for anyone to challenge a proof with a heavier one.
    ([What a Moho proof shows](#what-a-moho-proof-shows)).
    The STF checks aux data by txid or by MMR proof before any subprotocol reads it. If data the
    transition needs is missing, the guest panics and there is no step proof.
-4. **The work a Moho proof reports is real.** Every header is checked, and its work is added to
-   the chain's total. A header adds the expected work for the difficulty target that its
+4. **The work a Moho proof reports is real.** Every header after the proof's genesis is checked,
+   and its work is added to the chain's total. A header adds the expected work for the
+   difficulty target that its
    [`nBits`](https://developer.bitcoin.org/reference/block_chain.html#target-nbits) field
    encodes. The hash only has to meet that target. Consumers such as the bridge read that total
    from the export state and do not check headers themselves.

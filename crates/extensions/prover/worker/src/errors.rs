@@ -66,6 +66,16 @@ pub enum ProverError {
     #[error("parent predicate does not match the loaded ASM artifact for spec {spec_id}")]
     UnsupportedAsmPredicate { spec_id: SpecId },
 
+    /// The configured proving genesis is neither the ASM genesis nor a block
+    /// above it.
+    #[error("proving genesis {proving} is neither the ASM genesis {asm} nor above it")]
+    InvalidProvingGenesis {
+        /// The configured proving genesis.
+        proving: L1BlockCommitment,
+        /// The ASM genesis from the params file.
+        asm: L1BlockCommitment,
+    },
+
     /// A required dependency was not supplied to the builder.
     #[error("missing required dependency: {0}")]
     MissingDependency(&'static str),

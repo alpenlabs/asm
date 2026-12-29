@@ -138,6 +138,12 @@ impl InputBuilder {
         self.genesis
     }
 
+    /// Whether `block` is above the genesis height. Only those blocks have
+    /// proofs.
+    pub(crate) fn is_above_genesis(&self, block: &L1BlockCommitment) -> bool {
+        block.height() > self.genesis.height()
+    }
+
     /// A verifier over the Moho predicate key and genesis block held here.
     ///
     /// ASM step receipts are checked against the predicate their parent's Moho
