@@ -39,7 +39,7 @@ impl AsmStepInput {
         coinbase_inclusion_proof: Option<TxidInclusionProof>,
     ) -> Self {
         Self {
-            block: block.into(),
+            block: BlockWithWtxids::from_block(&block),
             aux_data,
             coinbase_inclusion_proof,
         }

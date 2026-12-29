@@ -54,7 +54,7 @@ async fn test_forged_manifest_hash_is_rejected() {
     let block_hash = harness.mine_block(None).await.unwrap();
     let block = harness.get_block(block_hash).await.unwrap();
     let coinbase_proof = TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
-    let block_with_wtxids = BlockWithWtxids::from(block.clone());
+    let block_with_wtxids = BlockWithWtxids::from_block(&block);
 
     let genuine = AuxData::new(
         vec![VerifiableManifestHash::new(genuine_hash, proof.clone())],

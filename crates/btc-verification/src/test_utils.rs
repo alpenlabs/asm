@@ -96,7 +96,7 @@ prop_compose! {
 
 prop_compose! {
     /// A block that encodes and decodes but breaks consensus rules, such as the merkle root.
-    pub(crate) fn arb_block()(header in arb_header(), txdata in vec(arb_tx(), 0..5)) -> Block {
+    pub(crate) fn arb_block()(header in arb_header(), txdata in vec(arb_tx(), 1..5)) -> Block {
         Block { header, txdata }
     }
 }

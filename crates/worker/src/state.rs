@@ -190,8 +190,7 @@ where
         let _stf_guard = stf_span.enter();
 
         // The block comes from our own L1 source, so it has a coinbase and this is `Some`. It is
-        // `None` only for a block with no transactions, which the STF then rejects with
-        // `L1BodyError::EmptyBlock`.
+        // `None` only for a block with no transactions, and the transition panics on one.
         let coinbase_inclusion_proof = TxidInclusionProof::generate(&block.txdata, 0);
 
         target
