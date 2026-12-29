@@ -20,7 +20,7 @@ use bitcoin::{
 };
 use integration_tests::harness::spec::TestSuccessor;
 use rand::{rngs::StdRng, SeedableRng};
-use strata_asm_common::{AnchorState, AsmSpec, AuxData};
+use strata_asm_common::{AnchorState, AsmError, AsmSpec, AuxData};
 use strata_asm_params::AsmGenesisParams;
 use strata_asm_proto_bridge_txs::{
     deposit::DepositTxHeaderAux,
@@ -30,7 +30,7 @@ use strata_asm_proto_bridge_txs::{
 use strata_asm_spec::{construct_genesis_state, StrataAsmSpec, StrataAsmSpecV1};
 use strata_asm_stf::{compute_asm_transition, pre_process_asm};
 use strata_btc_types::BlockHashExt;
-use strata_btc_verification::{compute_block_hash, L1Anchor, ScannedBlock};
+use strata_btc_verification::{compute_block_hash, L1Anchor, L1BodyError, ScannedBlock};
 use strata_identifiers::L1BlockCommitment;
 use strata_l1_txfmt::ParseConfig;
 use strata_test_utils_arb::ArbitraryGenerator;
@@ -186,6 +186,32 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     assert_eq!(
         genesis, original_parent,
         "execution must preserve the parent"
+    );
+}
+
+/// The header's proof of work covers the body only through the merkle root, so the STF must reject
+/// a body the header does not commit to, even when the header itself is valid.
+#[test]
+fn body_not_committed_by_the_header_is_rejected() {
+    let parent = BlockHash::all_zeros();
+    let genesis = genesis_state(parent);
+    let mut block = mine_child_block(parent, untagged_coinbase());
+    block.txdata[0].output[1].value += Amount::ONE_SAT;
+
+    let err = compute_asm_transition(
+        &StrataAsmSpec,
+        &genesis,
+        &ScannedBlock::from_block(&block),
+        &AuxData::default(),
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AsmError::InvalidL1Body(L1BodyError::MerkleRootMismatch)
+        ),
+        "{err}"
     );
 }
 
