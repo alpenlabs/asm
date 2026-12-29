@@ -32,7 +32,7 @@ use bitcoin::{
 use strata_identifiers::Buf32;
 
 use crate::{
-    BlockWithWtxids, compute_txid,
+    BlockWithWtxids,
     errors::{L1BodyError, MerkleRootError},
     hash::Sha256dWriter,
     inclusion_proof::TxidInclusionProof,
@@ -141,8 +141,10 @@ pub fn check_block_integrity(
 
         // No witness commitment in the coinbase. Per BIP141 the commitment may be omitted only
         // when *no* transaction carries witness data, so validate the header's merkle root against
-        // the txids.
-        if compute_merkle_root(block)? != header.merkle_root {
+        // the txids. Without witness data they equal the wtxids. The one exception is a transaction
+        // with no inputs, which is always encoded with the segwit marker. Bitcoin rejects such a
+        // transaction, and a block with one fails here.
+        if compute_merkle_root(block.wtxids())? != header.merkle_root {
             return Err(L1BodyError::MerkleRootMismatch);
         }
 
@@ -150,17 +152,17 @@ pub fn check_block_integrity(
     }
 }
 
-/// Computes the transaction merkle root.
+/// Computes the transaction merkle root of a block with no witness data, whose wtxids are also its
+/// txids.
 ///
 /// Equivalent to [`compute_merkle_root`](Block::compute_merkle_root), except that it rejects
 /// ambiguous transaction lists, which `bitcoin` 0.32 does not. See [`merkle_root`].
-pub(crate) fn compute_merkle_root(block: &Block) -> Result<TxMerkleNode, MerkleRootError> {
-    let txids = block
-        .txdata
+fn compute_merkle_root(wtxids: &[Wtxid]) -> Result<TxMerkleNode, MerkleRootError> {
+    let leaves = wtxids
         .iter()
-        .map(|tx| Buf32::from(compute_txid(tx).to_byte_array()))
+        .map(|wtxid| Buf32::from(wtxid.to_byte_array()))
         .collect();
-    merkle_root(txids).map(|root| TxMerkleNode::from_byte_array(root.0))
+    merkle_root(leaves).map(|root| TxMerkleNode::from_byte_array(root.0))
 }
 
 /// Computes the witness root of a block from the wtxids of its transactions, in block order.
@@ -218,12 +220,15 @@ pub(crate) fn witness_commitment_from_coinbase(
 
 #[cfg(test)]
 mod tests {
-    use bitcoin::Witness;
+    use bitcoin::{TxIn, Witness};
     use proptest::{prelude::*, sample::Index};
     use strata_test_utils_btc::BtcMainnetSegment;
 
     use super::*;
-    use crate::test_utils::{arb_bytes, arb_distinct_txs};
+    use crate::{
+        compute_txid,
+        test_utils::{arb_bytes, arb_distinct_txs},
+    };
 
     #[test]
     fn test_block_with_valid_witness() {
@@ -329,7 +334,7 @@ mod tests {
     /// path needs a block built by hand.
     fn legacy_block(tx_count: usize) -> Block {
         use bitcoin::{
-            Amount, OutPoint, ScriptBuf, Sequence, TxIn, TxOut, Witness,
+            Amount, OutPoint, ScriptBuf, Sequence, TxOut,
             absolute::LockTime,
             block::{Header, Version},
             transaction,
@@ -384,9 +389,24 @@ mod tests {
         fn roots_match_bitcoin(txdata in arb_distinct_txs(1..20)) {
             let mut block = legacy_block(1);
             block.txdata = txdata;
-            prop_assert_eq!(compute_merkle_root(&block).ok(), block.compute_merkle_root());
-            let block = BlockWithWtxids::from(block);
-            prop_assert_eq!(compute_witness_root(block.wtxids()).ok(), block.witness_root());
+            let decoded = BlockWithWtxids::from(block.clone());
+            prop_assert_eq!(compute_witness_root(decoded.wtxids()).ok(), block.witness_root());
+
+            // The wtxids equal the txids only without witness data. A transaction with no inputs
+            // is always encoded with the segwit marker, so its ids differ even then.
+            for tx in &mut block.txdata {
+                if tx.input.is_empty() {
+                    tx.input.push(TxIn::default());
+                }
+                for input in &mut tx.input {
+                    input.witness.clear();
+                }
+            }
+            let decoded = BlockWithWtxids::from(block.clone());
+            prop_assert_eq!(
+                compute_merkle_root(decoded.wtxids()).ok(),
+                block.compute_merkle_root()
+            );
         }
 
         /// Bitcoin's own tree duplicates the last node of an odd-sized level. That duplication is
@@ -441,8 +461,8 @@ mod tests {
             block.txdata[idx.index(tx_count)].input[0].witness.push(witness_item);
 
             prop_assert_eq!(
-                compute_merkle_root(&block).unwrap(),
-                block.header.merkle_root,
+                block.compute_merkle_root(),
+                Some(block.header.merkle_root),
                 "witness edits must not change the txid merkle root"
             );
 
