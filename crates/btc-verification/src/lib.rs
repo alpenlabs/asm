@@ -25,9 +25,10 @@ mod ssz_delegate;
 #[cfg(test)]
 mod test_utils;
 mod timestamp_store;
+mod tx_scanner;
 mod work;
 
-pub use block::BlockWithWtxids;
+pub use block::ScannedBlock;
 pub use body_verification::check_block_integrity;
 pub use errors::{L1BodyError, L1VerificationError, MerkleRootError};
 pub use hash::{compute_block_hash, compute_txid, compute_wtxid};

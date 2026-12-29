@@ -7,7 +7,7 @@ use strata_asm_common::{
     AnchorState, AsmError, AsmManifest, AsmResult, AsmSpec, AuxData, ChainViewState,
     VerifiedAuxData,
 };
-use strata_btc_verification::{BlockWithWtxids, TxidInclusionProof, check_block_integrity};
+use strata_btc_verification::{ScannedBlock, TxidInclusionProof, check_block_integrity};
 
 use crate::{
     group_txs_by_subprotocol,
@@ -26,7 +26,7 @@ use crate::{
 pub fn compute_asm_transition<S: AsmSpec>(
     spec: &S,
     pre_state: &AnchorState,
-    block: &BlockWithWtxids,
+    block: &ScannedBlock,
     aux_data: &AuxData,
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> AsmResult<AsmStfOutput> {
@@ -41,7 +41,7 @@ pub fn compute_asm_transition<S: AsmSpec>(
     // This ensures the block header follows proper Bitcoin consensus rules and chain continuity.
     let (mut pow_state, mut history_accumulator) = pre_state.chain_view.clone().into_parts();
     pow_state
-        .check_and_update(&block.header)
+        .check_and_update(block.header())
         .map_err(AsmError::InvalidL1Header)?;
 
     let verified_aux_data =
@@ -53,7 +53,7 @@ pub fn compute_asm_transition<S: AsmSpec>(
     let current_l1ref = &pow_state.last_verified_block;
 
     // 3. Restructure the raw input to be formatted according to what we want.
-    let protocol_txs = group_txs_by_subprotocol(pre_state.magic(), block);
+    let protocol_txs = group_txs_by_subprotocol(pre_state.magic(), block.tag_candidates());
 
     let mut manager = SubprotoManager::new();
 

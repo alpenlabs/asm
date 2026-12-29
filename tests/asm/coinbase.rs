@@ -30,7 +30,7 @@ use strata_asm_proto_bridge_txs::{
 use strata_asm_spec::{construct_genesis_state, StrataAsmSpec, StrataAsmSpecV1};
 use strata_asm_stf::{compute_asm_transition, pre_process_asm};
 use strata_btc_types::BlockHashExt;
-use strata_btc_verification::{compute_block_hash, BlockWithWtxids, L1Anchor};
+use strata_btc_verification::{compute_block_hash, L1Anchor, ScannedBlock};
 use strata_identifiers::L1BlockCommitment;
 use strata_l1_txfmt::ParseConfig;
 use strata_test_utils_arb::ArbitraryGenerator;
@@ -62,7 +62,7 @@ fn genesis_state(parent: BlockHash) -> AnchorState {
 }
 
 /// Mines a child of `parent` carrying `coinbase` as its only transaction.
-fn mine_child_block(parent: BlockHash, coinbase: Transaction) -> BlockWithWtxids {
+fn mine_child_block(parent: BlockHash, coinbase: Transaction) -> Block {
     assert!(coinbase.is_coinbase(), "txdata[0] must be a real coinbase");
 
     let mut block = Block {
@@ -87,7 +87,7 @@ fn mine_child_block(parent: BlockHash, coinbase: Transaction) -> BlockWithWtxids
     {
         block.header.nonce = block.header.nonce.wrapping_add(1);
     }
-    block.into()
+    block
 }
 
 /// A plain coinbase: null prevout on input 0, no SPS-50 tag.
@@ -136,7 +136,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     let output = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &untagged,
+        &ScannedBlock::from_block(&untagged),
         &AuxData::default(),
         None,
     )
@@ -151,7 +151,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
         compute_asm_transition(
             &StrataAsmSpec,
             &unsupported,
-            &untagged,
+            &ScannedBlock::from_block(&untagged),
             &AuxData::default(),
             None,
         )
@@ -177,7 +177,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     let output = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &malicious,
+        &ScannedBlock::from_block(&malicious),
         &AuxData::default(),
         None,
     )
@@ -210,15 +210,17 @@ where
     );
     let old_snapshot = old.clone();
     let block = mine_child_block(parent, untagged_coinbase());
+    let decoded = ScannedBlock::from_block(&block);
     for source in [&old, &direct] {
         let prepared = successor.prepare(source);
         assert_eq!(successor.prepare(&prepared), prepared);
         let preprocessed = pre_process_asm(&successor, source, &block).unwrap();
         assert!(preprocessed.aux_requests.bitcoin_txs().is_empty());
         let output =
-            compute_asm_transition(&successor, source, &block, &AuxData::default(), None).unwrap();
+            compute_asm_transition(&successor, source, &decoded, &AuxData::default(), None)
+                .unwrap();
         let baseline =
-            compute_asm_transition(&StrataAsmSpec, &old, &block, &AuxData::default(), None)
+            compute_asm_transition(&StrataAsmSpec, &old, &decoded, &AuxData::default(), None)
                 .unwrap();
         assert_eq!(output.state.spec_id, S::ID);
         assert_eq!(output.state.sections, baseline.state.sections);

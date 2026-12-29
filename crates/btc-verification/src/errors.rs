@@ -28,10 +28,6 @@ pub enum L1VerificationError {
 /// Errors that can occur during block body verification.
 #[derive(Debug, Error)]
 pub enum L1BodyError {
-    /// The block contains no transactions.
-    #[error("block has no transactions")]
-    EmptyBlock,
-
     /// The first transaction is not a coinbase transaction.
     #[error("first transaction is not a coinbase")]
     NotCoinbase,

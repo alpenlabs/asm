@@ -26,13 +26,13 @@
 //! them.
 
 use bitcoin::{
-    Block, Transaction, TxMerkleNode, WitnessCommitment, WitnessMerkleNode, Wtxid,
-    consensus::Encodable, hashes::Hash, io::Write,
+    Transaction, TxMerkleNode, WitnessCommitment, WitnessMerkleNode, Wtxid, consensus::Encodable,
+    hashes::Hash, io::Write,
 };
 use strata_identifiers::Buf32;
 
 use crate::{
-    BlockWithWtxids, compute_txid,
+    ScannedBlock,
     errors::{L1BodyError, MerkleRootError},
     hash::Sha256dWriter,
     inclusion_proof::TxidInclusionProof,
@@ -70,15 +70,11 @@ use crate::{
 ///
 /// Returns a [`L1BodyError`] if any of the integrity checks fail.
 pub fn check_block_integrity(
-    block: &BlockWithWtxids,
+    block: &ScannedBlock,
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> Result<Buf32, L1BodyError> {
-    let Block { header, txdata } = &**block;
-    if txdata.is_empty() {
-        return Err(L1BodyError::EmptyBlock);
-    }
-
-    let coinbase = &txdata[0];
+    let header = block.header();
+    let coinbase = block.coinbase();
     if !coinbase.is_coinbase() {
         return Err(L1BodyError::NotCoinbase);
     }
@@ -121,7 +117,7 @@ pub fn check_block_integrity(
         if !proof.verify(
             coinbase,
             header.merkle_root.to_byte_array().into(),
-            txdata.len(),
+            block.wtxids().len(),
         ) {
             return Err(L1BodyError::InvalidInclusionProof);
         }
@@ -132,17 +128,16 @@ pub fn check_block_integrity(
         // witness attached to a commitment-free block. Enforce the BIP141 rule explicitly: reject
         // any block that omits the commitment yet carries witness data. Without this, a tampered
         // witness-free block could smuggle arbitrary uncommitted witness past body verification.
-        let has_witness = txdata
-            .iter()
-            .any(|tx| tx.input.iter().any(|input| !input.witness.is_empty()));
-        if has_witness {
+        if block.has_witness() {
             return Err(L1BodyError::UncommittedWitnessData);
         }
 
         // No witness commitment in the coinbase. Per BIP141 the commitment may be omitted only
         // when *no* transaction carries witness data, so validate the header's merkle root against
-        // the txids.
-        if compute_merkle_root(block)? != header.merkle_root {
+        // the txids. Without witness data they equal the wtxids. The one exception is a transaction
+        // with no inputs, which is always encoded with the segwit marker. Bitcoin rejects such a
+        // transaction, and a block with one fails here.
+        if compute_merkle_root(block.wtxids())? != header.merkle_root {
             return Err(L1BodyError::MerkleRootMismatch);
         }
 
@@ -150,22 +145,22 @@ pub fn check_block_integrity(
     }
 }
 
-/// Computes the transaction merkle root.
+/// Computes the transaction merkle root of a block with no witness data, whose wtxids are also its
+/// txids.
 ///
-/// Equivalent to [`compute_merkle_root`](Block::compute_merkle_root), except that it rejects
-/// ambiguous transaction lists, which `bitcoin` 0.32 does not. See [`merkle_root`].
-pub(crate) fn compute_merkle_root(block: &Block) -> Result<TxMerkleNode, MerkleRootError> {
-    let txids = block
-        .txdata
+/// Equivalent to [`compute_merkle_root`](bitcoin::Block::compute_merkle_root), except that it
+/// rejects ambiguous transaction lists, which `bitcoin` 0.32 does not. See [`merkle_root`].
+fn compute_merkle_root(wtxids: &[Wtxid]) -> Result<TxMerkleNode, MerkleRootError> {
+    let leaves = wtxids
         .iter()
-        .map(|tx| Buf32::from(compute_txid(tx).to_byte_array()))
+        .map(|wtxid| Buf32::from(wtxid.to_byte_array()))
         .collect();
-    merkle_root(txids).map(|root| TxMerkleNode::from_byte_array(root.0))
+    merkle_root(leaves).map(|root| TxMerkleNode::from_byte_array(root.0))
 }
 
 /// Computes the witness root of a block from the wtxids of its transactions, in block order.
 ///
-/// Equivalent to [`witness_root`](Block::witness_root), except that it rejects ambiguous
+/// Equivalent to [`witness_root`](bitcoin::Block::witness_root), except that it rejects ambiguous
 /// transaction lists, which `bitcoin` 0.32 does not. See [`merkle_root`].
 ///
 /// Two transactions that share a txid but not a wtxid are different leaves here, so they are not
@@ -218,16 +213,26 @@ pub(crate) fn witness_commitment_from_coinbase(
 
 #[cfg(test)]
 mod tests {
-    use bitcoin::Witness;
+    use bitcoin::{Block, TxIn, Witness};
     use proptest::{prelude::*, sample::Index};
     use strata_test_utils_btc::BtcMainnetSegment;
 
     use super::*;
-    use crate::test_utils::{arb_bytes, arb_distinct_txs};
+    use crate::{
+        compute_txid,
+        test_utils::{arb_bytes, arb_distinct_txs},
+    };
+
+    fn check_block_integrity(
+        block: &Block,
+        coinbase_inclusion_proof: Option<&TxidInclusionProof>,
+    ) -> Result<Buf32, L1BodyError> {
+        super::check_block_integrity(&ScannedBlock::from_block(block), coinbase_inclusion_proof)
+    }
 
     #[test]
     fn test_block_with_valid_witness() {
-        let block = BlockWithWtxids::from(BtcMainnetSegment::load_full_block());
+        let block = BtcMainnetSegment::load_full_block();
         let coinbase_inclusion_proof =
             TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
         check_block_integrity(&block, Some(&coinbase_inclusion_proof)).unwrap();
@@ -235,14 +240,14 @@ mod tests {
 
     #[test]
     fn test_block_with_invalid_coinbase_inclusion_proof() {
-        let block = BlockWithWtxids::from(BtcMainnetSegment::load_full_block());
+        let block = BtcMainnetSegment::load_full_block();
         let err = check_block_integrity(&block, None).unwrap_err();
         assert!(matches!(err, L1BodyError::MissingInclusionProof));
     }
 
     #[test]
     fn test_block_with_valid_inclusion_proof_of_other_tx() {
-        let block = BlockWithWtxids::from(BtcMainnetSegment::load_full_block());
+        let block = BtcMainnetSegment::load_full_block();
         let non_coinbase_inclusion_proof =
             TxidInclusionProof::generate(&block.txdata, 1).expect("valid index");
         let err = check_block_integrity(&block, Some(&non_coinbase_inclusion_proof)).unwrap_err();
@@ -261,7 +266,7 @@ mod tests {
             }
         }
 
-        assert!(check_block_integrity(&block.into(), None).is_err());
+        assert!(check_block_integrity(&block, None).is_err());
     }
 
     #[test]
@@ -278,13 +283,13 @@ mod tests {
 
         let valid_inclusion_proof =
             TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
-        assert!(check_block_integrity(&block.into(), Some(&valid_inclusion_proof)).is_err());
+        assert!(check_block_integrity(&block, Some(&valid_inclusion_proof)).is_err());
     }
 
     #[test]
     fn test_block_without_witness_data() {
         let btc_chain = BtcMainnetSegment::load();
-        let block = BlockWithWtxids::from(btc_chain.get_block_at(40321).unwrap());
+        let block = btc_chain.get_block_at(40321).unwrap();
 
         // Verify with an empty inclusion proof.
         check_block_integrity(&block, None).unwrap();
@@ -329,7 +334,7 @@ mod tests {
     /// path needs a block built by hand.
     fn legacy_block(tx_count: usize) -> Block {
         use bitcoin::{
-            Amount, OutPoint, ScriptBuf, Sequence, TxIn, TxOut, Witness,
+            Amount, OutPoint, ScriptBuf, Sequence, TxOut,
             absolute::LockTime,
             block::{Header, Version},
             transaction,
@@ -384,9 +389,24 @@ mod tests {
         fn roots_match_bitcoin(txdata in arb_distinct_txs(1..20)) {
             let mut block = legacy_block(1);
             block.txdata = txdata;
-            prop_assert_eq!(compute_merkle_root(&block).ok(), block.compute_merkle_root());
-            let block = BlockWithWtxids::from(block);
-            prop_assert_eq!(compute_witness_root(block.wtxids()).ok(), block.witness_root());
+            let decoded = ScannedBlock::from_block(&block);
+            prop_assert_eq!(compute_witness_root(decoded.wtxids()).ok(), block.witness_root());
+
+            // The wtxids equal the txids only without witness data. A transaction with no inputs
+            // is always encoded with the segwit marker, so its ids differ even then.
+            for tx in &mut block.txdata {
+                if tx.input.is_empty() {
+                    tx.input.push(TxIn::default());
+                }
+                for input in &mut tx.input {
+                    input.witness.clear();
+                }
+            }
+            let decoded = ScannedBlock::from_block(&block);
+            prop_assert_eq!(
+                compute_merkle_root(decoded.wtxids()).ok(),
+                block.compute_merkle_root()
+            );
         }
 
         /// Bitcoin's own tree duplicates the last node of an odd-sized level. That duplication is
@@ -394,7 +414,7 @@ mod tests {
         /// ordinary mainnet blocks, which is worse than the bug this check exists to catch.
         #[test]
         fn honest_legacy_block_is_accepted(tx_count in 1..100usize) {
-            let block = BlockWithWtxids::from(legacy_block(tx_count));
+            let block = legacy_block(tx_count);
             let root = check_block_integrity(&block, None).expect("the honest block verifies");
             prop_assert_eq!(root.0, block.header.merkle_root.to_byte_array());
         }
@@ -419,7 +439,7 @@ mod tests {
             );
 
             // Which leaves the duplicate check as the only thing that can reject it.
-            let err = check_block_integrity(&mutated.into(), None).unwrap_err();
+            let err = check_block_integrity(&mutated, None).unwrap_err();
             prop_assert!(
                 matches!(err, L1BodyError::MerkleRoot(MerkleRootError::EqualSiblings)),
                 "{}",
@@ -441,12 +461,12 @@ mod tests {
             block.txdata[idx.index(tx_count)].input[0].witness.push(witness_item);
 
             prop_assert_eq!(
-                compute_merkle_root(&block).unwrap(),
-                block.header.merkle_root,
+                block.compute_merkle_root(),
+                Some(block.header.merkle_root),
                 "witness edits must not change the txid merkle root"
             );
 
-            let err = check_block_integrity(&block.into(), None).unwrap_err();
+            let err = check_block_integrity(&block, None).unwrap_err();
             prop_assert!(matches!(err, L1BodyError::UncommittedWitnessData), "{}", err);
         }
     }
@@ -458,7 +478,7 @@ mod tests {
     /// only thing standing between the ASM and a body Bitcoin would reject.
     #[test]
     fn test_merkle_mutation_rejected_segwit() {
-        let block = BlockWithWtxids::from(BtcMainnetSegment::load_full_block());
+        let block = BtcMainnetSegment::load_full_block();
         let proof = TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
         check_block_integrity(&block, Some(&proof)).expect("the honest block verifies");
 
@@ -477,7 +497,7 @@ mod tests {
             "the mutated body must still satisfy the coinbase inclusion proof"
         );
 
-        let err = check_block_integrity(&mutated.into(), Some(&proof)).unwrap_err();
+        let err = check_block_integrity(&mutated, Some(&proof)).unwrap_err();
         assert!(
             matches!(err, L1BodyError::MerkleRoot(MerkleRootError::EqualSiblings)),
             "{err}"
@@ -508,7 +528,7 @@ mod tests {
             "the proof must verify against the header, or this test proves nothing"
         );
 
-        let err = check_block_integrity(&block.into(), Some(&proof)).unwrap_err();
+        let err = check_block_integrity(&block, Some(&proof)).unwrap_err();
         assert!(matches!(err, L1BodyError::InvalidInclusionProof), "{err}");
     }
 }

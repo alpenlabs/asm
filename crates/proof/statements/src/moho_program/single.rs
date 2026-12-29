@@ -9,7 +9,7 @@ use moho_types::{ExportState, InnerStateCommitment, StateReference};
 use ssz_derive::{Decode, Encode};
 use strata_asm_common::{AnchorState, AsmSpec, AuxData};
 use strata_asm_stf::{compute_asm_transition, AsmBlockInput, AsmStfOutput};
-use strata_btc_verification::{compute_block_hash, BlockWithWtxids, TxidInclusionProof};
+use strata_btc_verification::{compute_block_hash, ScannedBlock, TxidInclusionProof};
 use strata_predicate::PredicateKey;
 
 use super::{
@@ -23,8 +23,8 @@ use super::{
 /// transition.
 #[derive(Clone, Debug, PartialEq, Encode, Decode)]
 pub struct AsmStepInput {
-    /// The Bitcoin block and its wtxids, SSZ-encoded as the block's consensus bytes.
-    block: BlockWithWtxids,
+    /// The Bitcoin block, SSZ-encoded as the block's consensus bytes.
+    block: ScannedBlock,
     /// SSZ-encoded auxiliary data required to run the ASM STF.
     aux_data: AuxData,
     /// Optional txid inclusion proof for the coinbase transaction.
@@ -39,14 +39,14 @@ impl AsmStepInput {
         coinbase_inclusion_proof: Option<TxidInclusionProof>,
     ) -> Self {
         Self {
-            block: block.into(),
+            block: ScannedBlock::from_block(&block),
             aux_data,
             coinbase_inclusion_proof,
         }
     }
 
-    /// Returns the block being processed, with its wtxids.
-    pub fn block(&self) -> &BlockWithWtxids {
+    /// Returns the block being processed.
+    pub fn block(&self) -> &ScannedBlock {
         &self.block
     }
 
@@ -59,7 +59,7 @@ impl AsmStepInput {
     ///
     /// In concrete terms, this just computes the blkid/blockhash.
     pub fn compute_ref(&self) -> StateReference {
-        let raw_ref = compute_block_hash(&self.block.header);
+        let raw_ref = compute_block_hash(self.block.header());
         StateReference::new(raw_ref.to_byte_array())
     }
 
@@ -68,7 +68,7 @@ impl AsmStepInput {
     /// In concrete terms, this just extracts the parent blkid from the block's
     /// header.
     pub fn compute_prev_ref(&self) -> StateReference {
-        let parent_ref = self.block.header.prev_blockhash.to_byte_array();
+        let parent_ref = self.block.header().prev_blockhash.to_byte_array();
         StateReference::new(parent_ref)
     }
 
