@@ -15,6 +15,7 @@ use crate::{
     group_txs_by_subprotocol,
     manager::SubprotoManager,
     stage::{FinishStage, LoaderStage, ProcessStage},
+    tx_filter::can_carry_tag,
     types::{AsmBlockInput, AsmStfBatchOutput, AsmStfOutput},
 };
 
@@ -37,7 +38,7 @@ pub fn compute_asm_transition<S: AsmSpec>(
 
     // 1. Scan the block, then validate that the block body merkle is consistent with the header.
     // Returns the witness txids root (segwit) or txids root (legacy) for use below.
-    let block = &ScannedBlock::scan(block)?;
+    let block = &ScannedBlock::scan(block, can_carry_tag)?;
     let wtxids_root = check_block_integrity(block, coinbase_inclusion_proof)?;
 
     // 2. Validate and update PoW header continuity for the new block.
@@ -56,7 +57,7 @@ pub fn compute_asm_transition<S: AsmSpec>(
     let current_l1ref = &pow_state.last_verified_block;
 
     // 3. Restructure the raw input to be formatted according to what we want.
-    let protocol_txs = group_txs_by_subprotocol(pre_state.magic(), block.tag_candidates());
+    let protocol_txs = group_txs_by_subprotocol(pre_state.magic(), block.selected_txs());
 
     let mut manager = SubprotoManager::new();
 

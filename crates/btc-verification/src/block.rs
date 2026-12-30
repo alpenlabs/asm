@@ -1,10 +1,10 @@
 //! Reads an encoded block without decoding all of it.
 //!
 //! [`EncodedBlock`] is a block that nothing has looked at yet. [`ScannedBlock`] checks and hashes
-//! every transaction in one, but decodes only those the ASM reads.
+//! every transaction in one, but decodes only those the caller asks for.
 
 use bitcoin::{
-    Block, Transaction,
+    Block, Script, Transaction,
     block::Header,
     consensus::{
         Decodable,
@@ -70,11 +70,11 @@ impl Decode for EncodedBlock {
     }
 }
 
-/// A block scanned for the parts the ASM reads.
+/// A block scanned for the parts its caller reads.
 ///
-/// Those are the header, the coinbase, the wtxid of each transaction, and the transactions that
-/// can carry an SPS-50 tag, which have an `OP_RETURN` first output. Decoding the rest is most of
-/// the cost of reading a block in the guest, so they are only checked and hashed.
+/// Those are the header, the coinbase, the wtxid of each transaction, and the transactions the
+/// caller selects. Decoding the rest is most of the cost of reading a block in the guest, so they
+/// are only checked and hashed.
 ///
 /// It can only be built from an [`EncodedBlock`], so all parts always match. The native worker and
 /// the guest both build it this way.
@@ -82,13 +82,16 @@ impl Decode for EncodedBlock {
 pub struct ScannedBlock {
     header: Header,
     coinbase: Transaction,
-    tag_candidates: Vec<Transaction>,
+    selected_txs: Vec<Transaction>,
     wtxids: Vec<Digest>,
     has_witness: bool,
 }
 
 impl ScannedBlock {
-    /// Scans `block`.
+    /// Scans `block`, and decodes the transactions whose first output script `select` accepts.
+    ///
+    /// The coinbase is always decoded and never selected. A transaction with no outputs is not
+    /// selected either.
     ///
     /// Accepts exactly the bytes [`bitcoin::consensus::deserialize`] accepts, except that a block
     /// with no transactions is rejected, since every block has a coinbase. Each wtxid is the
@@ -100,11 +103,14 @@ impl ScannedBlock {
     ///
     /// Returns [`L1BodyError::Malformed`](crate::L1BodyError::Malformed) if `block` is not a valid
     /// encoding.
-    pub fn scan(block: &EncodedBlock) -> Result<Self, L1BodyError> {
-        Ok(Self::scan_bytes(&block.bytes)?)
+    pub fn scan(
+        block: &EncodedBlock,
+        select: impl Fn(&Script) -> bool,
+    ) -> Result<Self, L1BodyError> {
+        Ok(Self::scan_bytes(&block.bytes, select)?)
     }
 
-    fn scan_bytes(bytes: &[u8]) -> Result<Self, EncodeError> {
+    fn scan_bytes(bytes: &[u8], select: impl Fn(&Script) -> bool) -> Result<Self, EncodeError> {
         let mut body = bytes;
         let header = Header::consensus_decode_from_finite_reader(&mut body)?;
         let tx_count = VarInt::consensus_decode_from_finite_reader(&mut body)?.0;
@@ -123,13 +129,13 @@ impl ScannedBlock {
         let mut has_witness = coinbase.has_witness;
         let coinbase = deserialize(coinbase.bytes)?;
 
-        let mut tag_candidates = Vec::new();
+        let mut selected_txs = Vec::new();
         for _ in 1..tx_count {
             let tx = scanner.scan_tx()?;
             wtxids.push(hasher.hash(tx.bytes));
             has_witness |= tx.has_witness;
-            if tx.starts_with_op_return {
-                tag_candidates.push(deserialize(tx.bytes)?);
+            if tx.first_output_script.is_some_and(&select) {
+                selected_txs.push(deserialize(tx.bytes)?);
             }
         }
         if !scanner.remaining().is_empty() {
@@ -141,7 +147,7 @@ impl ScannedBlock {
         Ok(Self {
             header,
             coinbase,
-            tag_candidates,
+            selected_txs,
             wtxids,
             has_witness,
         })
@@ -157,12 +163,9 @@ impl ScannedBlock {
         &self.coinbase
     }
 
-    /// Returns the transactions that can carry an SPS-50 tag, in block order.
-    ///
-    /// These are the ones whose first output script starts with `OP_RETURN`. The coinbase is left
-    /// out even if it has one.
-    pub fn tag_candidates(&self) -> &[Transaction] {
-        &self.tag_candidates
+    /// Returns the transactions that the scan selected, in block order.
+    pub fn selected_txs(&self) -> &[Transaction] {
+        &self.selected_txs
     }
 
     /// Returns the wtxid of each transaction, in block order.
@@ -198,10 +201,13 @@ mod tests {
     /// both accept or both reject, and agree on every part of the block. A block with no
     /// transactions is the one case where only rust-bitcoin accepts.
     fn assert_decodes_like_rust_bitcoin(bytes: &[u8]) -> bool {
-        match (ScannedBlock::scan_bytes(bytes), deserialize::<Block>(bytes)) {
+        match (
+            ScannedBlock::scan_bytes(bytes, Script::is_op_return),
+            deserialize::<Block>(bytes),
+        ) {
             (Ok(ours), Ok(theirs)) => {
                 let txs = &theirs.txdata;
-                let tag_candidates: Vec<_> = txs
+                let selected_txs: Vec<_> = txs
                     .iter()
                     .skip(1)
                     .filter(|tx| starts_with_op_return(tx))
@@ -213,7 +219,7 @@ mod tests {
                     .any(|input| !input.witness.is_empty());
                 assert_eq!(ours.header(), &theirs.header);
                 assert_eq!(ours.coinbase(), &txs[0]);
-                assert_eq!(ours.tag_candidates(), tag_candidates);
+                assert_eq!(ours.selected_txs(), selected_txs);
                 assert_eq!(
                     ours.wtxids(),
                     txs.iter()

@@ -1,8 +1,16 @@
 use std::collections::BTreeMap;
 
-use bitcoin::Transaction;
+use bitcoin::{Script, Transaction};
 use strata_asm_common::{SubprotocolId, TxInputRef};
 use strata_l1_txfmt::{MagicBytes, ParseConfig};
+
+/// Returns whether a transaction can carry an SPS-50 tag, given the script of its first output.
+///
+/// This is only a cheap filter for the block scan. [`group_txs_by_subprotocol`] parses the tag, and
+/// must never find one in a transaction that this rejects.
+pub(crate) fn can_carry_tag(first_output_script: &Script) -> bool {
+    first_output_script.is_op_return()
+}
 
 /// Groups the SPS-50 tagged transactions in `txs` by the subprotocol they
 /// target.

@@ -1,8 +1,8 @@
 //! Proptest strategies shared by the tests in this crate.
 
 use bitcoin::{
-    Amount, Block, BlockHash, CompactTarget, OutPoint, ScriptBuf, Sequence, Transaction, TxIn,
-    TxMerkleNode, TxOut, Txid, Witness,
+    Amount, Block, BlockHash, CompactTarget, OutPoint, Script, ScriptBuf, Sequence, Transaction,
+    TxIn, TxMerkleNode, TxOut, Txid, Witness,
     absolute::LockTime,
     block::{Header, Version as BlockVersion},
     hashes::Hash,
@@ -39,7 +39,7 @@ prop_compose! {
     }
 }
 
-/// Often starts with `OP_RETURN`, as the output of a tagged transaction does.
+/// Often starts with `OP_RETURN`, which is what [`scan`] selects.
 fn arb_script_pubkey() -> impl Strategy<Value = Vec<u8>> {
     (any::<bool>(), arb_bytes()).prop_map(|(op_return, mut script)| {
         if op_return {
@@ -141,9 +141,10 @@ prop_compose! {
     }
 }
 
-/// Encodes and scans `block`, as the STF does.
+/// Encodes and scans `block`, selecting the transactions with an `OP_RETURN` first output.
 pub(crate) fn scan(block: &Block) -> ScannedBlock {
-    ScannedBlock::scan(&EncodedBlock::new(block)).expect("the block can be scanned")
+    ScannedBlock::scan(&EncodedBlock::new(block), Script::is_op_return)
+        .expect("the block can be scanned")
 }
 
 /// One way to damage encoded bytes.

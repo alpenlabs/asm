@@ -1,12 +1,12 @@
 //! A parser that walks consensus-encoded transactions without building them.
 
 use bitcoin::{
+    Script,
     consensus::{
         Decodable,
         encode::{Error as EncodeError, MAX_VEC_SIZE, VarInt},
     },
     io::ErrorKind,
-    opcodes::all::OP_RETURN,
 };
 
 /// What [`TxScanner::scan_tx`] learns about a transaction.
@@ -16,8 +16,8 @@ pub(crate) struct ScannedTx<'a> {
     pub(crate) bytes: &'a [u8],
     /// Whether any input has a non-empty witness.
     pub(crate) has_witness: bool,
-    /// Whether the first output's script starts with `OP_RETURN`.
-    pub(crate) starts_with_op_return: bool,
+    /// The first output's script, if there are any outputs.
+    pub(crate) first_output_script: Option<&'a Script>,
 }
 
 /// Walks consecutive consensus-encoded transactions.
@@ -66,12 +66,12 @@ impl<'a> TxScanner<'a> {
         }
 
         let output_count = self.read_var_int()?;
-        let mut starts_with_op_return = false;
+        let mut first_output_script = None;
         for i in 0..output_count {
             self.take(8)?; // value
             let script_pubkey = self.take_var_bytes()?;
             if i == 0 {
-                starts_with_op_return = script_pubkey.first() == Some(&OP_RETURN.to_u8());
+                first_output_script = Some(Script::from_bytes(script_pubkey));
             }
         }
 
@@ -91,7 +91,7 @@ impl<'a> TxScanner<'a> {
         Ok(ScannedTx {
             bytes: &self.bytes[start..self.pos],
             has_witness,
-            starts_with_op_return,
+            first_output_script,
         })
     }
 
@@ -169,7 +169,7 @@ mod tests {
     use strata_test_utils_btc::BtcMainnetSegment;
 
     use super::*;
-    use crate::test_utils::{arb_damage, arb_small_tx, arb_tx, starts_with_op_return};
+    use crate::test_utils::{arb_damage, arb_small_tx, arb_tx};
 
     /// Scans `bytes` and decodes it with rust-bitcoin, and checks that both accept or both reject,
     /// and agree on the transaction. Returns whether they accept.
@@ -180,7 +180,10 @@ mod tests {
                 let expected = ScannedTx {
                     bytes: &bytes[..consumed],
                     has_witness: tx.input.iter().any(|input| !input.witness.is_empty()),
-                    starts_with_op_return: starts_with_op_return(&tx),
+                    first_output_script: tx
+                        .output
+                        .first()
+                        .map(|output| output.script_pubkey.as_script()),
                 };
                 assert_eq!(scanned, expected);
                 true
@@ -208,10 +211,6 @@ mod tests {
         for tx in &block.txdata {
             assert!(assert_scans_like_rust_bitcoin(&serialize(tx)));
         }
-        assert!(
-            block.txdata.iter().any(starts_with_op_return),
-            "the fixture has an OP_RETURN transaction"
-        );
     }
 
     /// The witness limit counts each element's length prefix, which is 5 bytes for the long
