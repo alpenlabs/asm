@@ -67,7 +67,7 @@ pub fn compute_block_hash(header: &Header) -> BlockHash {
 /// Writes `tx` without its witness data, which is the encoding a txid hashes.
 ///
 /// `writer` must not fail. The ones here write to memory or to a hasher.
-fn encode_without_witness(tx: &Transaction, writer: &mut impl Write) {
+pub(crate) fn encode_without_witness(tx: &Transaction, writer: &mut impl Write) {
     tx.version.consensus_encode(writer).unwrap();
     tx.input.consensus_encode(writer).unwrap();
     tx.output.consensus_encode(writer).unwrap();

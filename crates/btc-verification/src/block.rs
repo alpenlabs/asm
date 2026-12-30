@@ -4,87 +4,162 @@
 //! every transaction in one, but decodes only those the caller asks for.
 
 use bitcoin::{
-    Block, Script, Transaction,
+    Block, Script, Transaction, Witness,
     block::Header,
     consensus::{
-        Decodable,
+        Decodable, Encodable,
         encode::{Error as EncodeError, VarInt, deserialize, serialize},
     },
 };
-use ssz::{Decode, DecodeError, Encode};
+use ssz::{Decode, DecodeError};
+use ssz_derive::{Decode, Encode};
 use strata_btc_sha256d::{Digest, Sha256d};
+use strata_identifiers::Buf32;
 
-use crate::{errors::L1BodyError, tx_scanner::TxScanner};
+use crate::{
+    errors::L1BodyError, hash::encode_without_witness, merkle::shared_merkle_proof,
+    tx_scanner::TxScanner,
+};
 
 /// The smallest encoding of a transaction, with one input, one output, and empty scripts.
 const MIN_TX_SIZE: usize = 60;
 
-/// A block in its consensus encoding.
+/// A block with only the witness data that its reader needs.
 ///
-/// This is the form a block has before anything looks inside it, so it may hold any bytes.
-/// [`ScannedBlock::scan`] is what rejects malformed ones.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// That is the witness data of the coinbase and of the transactions the reader selects. Witness
+/// data is about half of a full block, so leaving the rest out spares the guest from hashing it.
+///
+/// Nothing in here is trusted. [`ScannedBlock::scan`] rejects a malformed block, and
+/// [`check_block_integrity`](crate::check_block_integrity) checks the content against the header.
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct EncodedBlock {
-    bytes: Vec<u8>,
+    /// The block's consensus encoding, with every transaction encoded without witness data.
+    pub(crate) stripped_block: RawBytes,
+    /// `None` if no transaction has witness data.
+    pub(crate) witness: Option<EncodedWitness>,
 }
 
-impl EncodedBlock {
-    /// Encodes `block`.
-    pub fn new(block: &Block) -> Self {
-        Self {
-            bytes: serialize(block),
-        }
-    }
-
-    /// Decodes the block header, and nothing after it.
-    pub fn header(&self) -> Result<Header, EncodeError> {
-        Header::consensus_decode_from_finite_reader(&mut self.bytes.as_slice())
-    }
+/// The witness data in an [`EncodedBlock`], with its proof.
+///
+/// A transaction's witness data is the consensus encoding of each input's witness, in order.
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
+pub(crate) struct EncodedWitness {
+    /// The root of the block's wtxid tree.
+    pub(crate) root: Buf32,
+    pub(crate) coinbase: RawBytes,
+    /// The witness data of each selected transaction, in block order.
+    pub(crate) selected: Vec<RawBytes>,
+    /// One Merkle proof for all selected transactions.
+    pub(crate) siblings: Vec<Buf32>,
 }
 
-/// Encodes as the block's consensus bytes, with no length prefix.
-impl Encode for EncodedBlock {
-    fn is_ssz_fixed_len() -> bool {
-        false
-    }
+/// Bytes that encode in SSZ like a `Vec<u8>`, but decode with one copy.
+///
+/// A `Vec<u8>` decodes one byte at a time, which is slow in the guest.
+#[derive(Clone, Debug, PartialEq, Eq, Encode)]
+#[ssz(struct_behaviour = "transparent")]
+pub(crate) struct RawBytes(pub(crate) Vec<u8>);
 
-    fn ssz_bytes_len(&self) -> usize {
-        self.bytes.len()
-    }
-
-    fn ssz_append(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(&self.bytes);
-    }
-}
-
-/// Accepts any bytes, since only a scan checks them.
-impl Decode for EncodedBlock {
+impl Decode for RawBytes {
     fn is_ssz_fixed_len() -> bool {
         false
     }
 
     fn from_ssz_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
-        Ok(Self {
-            bytes: bytes.to_vec(),
-        })
+        Ok(Self(bytes.to_vec()))
     }
 }
 
 /// A block scanned for the parts its caller reads.
 ///
-/// Those are the header, the coinbase, the wtxid of each transaction, and the transactions the
+/// Those are the header, the coinbase, the txid of each transaction, and the transactions the
 /// caller selects. Decoding the rest is most of the cost of reading a block in the guest, so they
 /// are only checked and hashed.
 ///
-/// It can only be built from an [`EncodedBlock`], so all parts always match. The native worker and
-/// the guest both build it this way.
+/// It can only be built from an [`EncodedBlock`]. The native worker and the guest both build it
+/// this way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScannedBlock {
     header: Header,
     coinbase: Transaction,
     selected_txs: Vec<Transaction>,
-    wtxids: Vec<Digest>,
-    has_witness: bool,
+    txids: Vec<Digest>,
+    witness_proof: Option<WitnessProof>,
+}
+
+/// What ties the witness data in a [`ScannedBlock`] to the witness commitment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WitnessProof {
+    /// The claimed root of the block's wtxid tree.
+    pub(crate) root: Buf32,
+    /// The index of each selected transaction in the block. The scan finds these, so the encoding
+    /// does not have them.
+    pub(crate) positions: Vec<usize>,
+    /// The claimed proof that the selected transactions are in that tree.
+    pub(crate) siblings: Vec<Buf32>,
+}
+
+impl EncodedBlock {
+    /// Encodes `block`, with the witness data of the coinbase and of each transaction whose first
+    /// output script `select` accepts.
+    ///
+    /// `select` must be the rule that the block is later scanned with. The block is rejected if the
+    /// two select different transactions.
+    ///
+    /// This computes the witness root from all of the block's witness data. So
+    /// [`check_block_integrity`](crate::check_block_integrity) rejects the result if any of it is
+    /// wrong, not only the parts that are kept.
+    pub fn new(block: &Block, select: impl Fn(&Script) -> bool) -> Self {
+        let mut stripped_block = serialize(&block.header);
+        VarInt::from(block.txdata.len())
+            .consensus_encode(&mut stripped_block)
+            .expect("writing to a Vec cannot fail");
+        for tx in &block.txdata {
+            encode_without_witness(tx, &mut stripped_block);
+        }
+
+        Self {
+            stripped_block: RawBytes(stripped_block),
+            witness: block
+                .txdata
+                .iter()
+                .any(has_witness)
+                .then(|| EncodedWitness::new(&block.txdata, select)),
+        }
+    }
+
+    /// Decodes the block header, and nothing after it.
+    pub fn header(&self) -> Result<Header, EncodeError> {
+        Header::consensus_decode_from_finite_reader(&mut self.stripped_block.0.as_slice())
+    }
+}
+
+impl EncodedWitness {
+    /// # Panics
+    ///
+    /// Panics if `txs` is empty.
+    fn new(txs: &[Transaction], select: impl Fn(&Script) -> bool) -> Self {
+        let mut hasher = Sha256d::new();
+        let mut wtxids: Vec<_> = txs.iter().map(|tx| hasher.hash(&serialize(tx))).collect();
+        // BIP141: the coinbase counts as zero, since it holds the commitment to this tree.
+        wtxids[0] = [0; 32].into();
+
+        let (positions, selected) = txs
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, tx)| first_output_script(tx).is_some_and(&select))
+            .map(|(position, tx)| (position, RawBytes(encode_witness(tx))))
+            .unzip();
+        let (root, siblings) = shared_merkle_proof(wtxids, positions);
+
+        Self {
+            root: root.to_bytes().into(),
+            coinbase: RawBytes(encode_witness(&txs[0])),
+            selected,
+            siblings,
+        }
+    }
 }
 
 impl ScannedBlock {
@@ -93,63 +168,47 @@ impl ScannedBlock {
     /// The coinbase is always decoded and never selected. A transaction with no outputs is not
     /// selected either.
     ///
-    /// Accepts exactly the bytes [`bitcoin::consensus::deserialize`] accepts, except that a block
-    /// with no transactions is rejected, since every block has a coinbase. Each wtxid is the
-    /// double SHA-256 of the transaction's own bytes in `block`. That equals
-    /// [`compute_wtxid`](crate::compute_wtxid), since every encoding the scan accepts is the one
-    /// it re-encodes to.
-    ///
     /// # Errors
     ///
-    /// Returns [`L1BodyError::Malformed`](crate::L1BodyError::Malformed) if `block` is not a valid
-    /// encoding.
+    /// Returns an error if the block or its witness data is malformed, or if the witness data is
+    /// not for as many transactions as `select` accepts.
     pub fn scan(
         block: &EncodedBlock,
         select: impl Fn(&Script) -> bool,
     ) -> Result<Self, L1BodyError> {
-        Ok(Self::scan_bytes(&block.bytes, select)?)
-    }
+        let StrippedBlock {
+            header,
+            mut coinbase,
+            mut selected_txs,
+            positions,
+            txids,
+        } = scan_stripped_block(&block.stripped_block.0, select)?;
 
-    fn scan_bytes(bytes: &[u8], select: impl Fn(&Script) -> bool) -> Result<Self, EncodeError> {
-        let mut body = bytes;
-        let header = Header::consensus_decode_from_finite_reader(&mut body)?;
-        let tx_count = VarInt::consensus_decode_from_finite_reader(&mut body)?.0;
-
-        if tx_count == 0 {
-            return Err(EncodeError::ParseFailed("block has no transactions"));
-        }
-
-        let mut scanner = TxScanner::new(body);
-        let mut hasher = Sha256d::new();
-        // The count is not checked yet, so cap it by what fits in `body`.
-        let mut wtxids = Vec::with_capacity((tx_count as usize).min(body.len() / MIN_TX_SIZE));
-
-        let coinbase = scanner.scan_tx()?;
-        wtxids.push(hasher.hash(coinbase.bytes));
-        let mut has_witness = coinbase.has_witness;
-        let coinbase = deserialize(coinbase.bytes)?;
-
-        let mut selected_txs = Vec::new();
-        for _ in 1..tx_count {
-            let tx = scanner.scan_tx()?;
-            wtxids.push(hasher.hash(tx.bytes));
-            has_witness |= tx.has_witness;
-            if tx.first_output_script.is_some_and(&select) {
-                selected_txs.push(deserialize(tx.bytes)?);
+        let mut witness_proof = None;
+        if let Some(witness) = &block.witness {
+            if witness.selected.len() != selected_txs.len() {
+                return Err(L1BodyError::WitnessCountMismatch {
+                    expected: selected_txs.len(),
+                    found: witness.selected.len(),
+                });
             }
-        }
-        if !scanner.remaining().is_empty() {
-            return Err(EncodeError::ParseFailed(
-                "data not consumed entirely when explicitly deserializing",
-            ));
+            decode_witness(&mut coinbase, &witness.coinbase.0)?;
+            for (tx, bytes) in selected_txs.iter_mut().zip(&witness.selected) {
+                decode_witness(tx, &bytes.0)?;
+            }
+            witness_proof = Some(WitnessProof {
+                root: witness.root,
+                positions,
+                siblings: witness.siblings.clone(),
+            });
         }
 
         Ok(Self {
             header,
             coinbase,
             selected_txs,
-            wtxids,
-            has_witness,
+            txids,
+            witness_proof,
         })
     }
 
@@ -164,188 +223,307 @@ impl ScannedBlock {
     }
 
     /// Returns the transactions that the scan selected, in block order.
+    ///
+    /// Their witness data is only trusted after
+    /// [`check_block_integrity`](crate::check_block_integrity).
     pub fn selected_txs(&self) -> &[Transaction] {
         &self.selected_txs
     }
 
-    /// Returns the wtxid of each transaction, in block order.
-    pub(crate) fn wtxids(&self) -> &[Digest] {
-        &self.wtxids
+    /// Returns the txid of each transaction, in block order.
+    pub(crate) fn txids(&self) -> &[Digest] {
+        &self.txids
     }
 
-    /// Returns whether any transaction has witness data.
-    pub fn has_witness(&self) -> bool {
-        self.has_witness
+    /// Returns the proof for the block's witness data, or `None` if it came without any.
+    pub(crate) fn witness_proof(&self) -> Option<&WitnessProof> {
+        self.witness_proof.as_ref()
     }
+}
+
+/// What a scan finds in [`EncodedBlock::stripped_block`].
+struct StrippedBlock {
+    header: Header,
+    coinbase: Transaction,
+    selected_txs: Vec<Transaction>,
+    /// The index of each selected transaction in the block.
+    positions: Vec<usize>,
+    txids: Vec<Digest>,
+}
+
+/// Scans a block whose transactions are encoded without witness data.
+///
+/// Each txid is the double SHA-256 of the transaction's own bytes in `bytes`. That equals
+/// [`compute_txid`](crate::compute_txid), since every encoding the scanner accepts is the one the
+/// transaction encodes to.
+fn scan_stripped_block(
+    bytes: &[u8],
+    select: impl Fn(&Script) -> bool,
+) -> Result<StrippedBlock, EncodeError> {
+    let mut body = bytes;
+    let header = Header::consensus_decode_from_finite_reader(&mut body)?;
+    let tx_count = VarInt::consensus_decode_from_finite_reader(&mut body)?.0;
+
+    if tx_count == 0 {
+        return Err(EncodeError::ParseFailed("block has no transactions"));
+    }
+
+    let mut scanner = TxScanner::new(body);
+    let mut hasher = Sha256d::new();
+    // The count is not checked yet, so cap it by what fits in `body`.
+    let mut txids = Vec::with_capacity((tx_count as usize).min(body.len() / MIN_TX_SIZE));
+
+    let coinbase = scanner.scan_tx()?;
+    txids.push(hasher.hash(coinbase.bytes));
+    let coinbase = deserialize(coinbase.bytes)?;
+
+    let mut selected_txs = Vec::new();
+    let mut positions = Vec::new();
+    for _ in 1..tx_count {
+        let tx = scanner.scan_tx()?;
+        if tx.first_output_script.is_some_and(&select) {
+            selected_txs.push(deserialize(tx.bytes)?);
+            positions.push(txids.len());
+        }
+        txids.push(hasher.hash(tx.bytes));
+    }
+    if !scanner.remaining().is_empty() {
+        return Err(EncodeError::ParseFailed(
+            "data not consumed entirely when explicitly deserializing",
+        ));
+    }
+
+    Ok(StrippedBlock {
+        header,
+        coinbase,
+        selected_txs,
+        positions,
+        txids,
+    })
+}
+
+fn first_output_script(tx: &Transaction) -> Option<&Script> {
+    tx.output
+        .first()
+        .map(|output| output.script_pubkey.as_script())
+}
+
+fn has_witness(tx: &Transaction) -> bool {
+    tx.input.iter().any(|input| !input.witness.is_empty())
+}
+
+fn encode_witness(tx: &Transaction) -> Vec<u8> {
+    tx.input
+        .iter()
+        .flat_map(|input| serialize(&input.witness))
+        .collect()
+}
+
+/// Sets the witness of each input of `tx` from the encoding [`encode_witness`] gives.
+fn decode_witness(tx: &mut Transaction, mut bytes: &[u8]) -> Result<(), EncodeError> {
+    for input in &mut tx.input {
+        input.witness = Witness::consensus_decode_from_finite_reader(&mut bytes)?;
+    }
+    if !bytes.is_empty() {
+        return Err(EncodeError::ParseFailed("witness data has trailing bytes"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use bitcoin::{
-        Amount, ScriptBuf, TxIn, TxOut, Witness,
-        absolute::LockTime,
-        consensus::{deserialize, serialize},
-        hashes::Hash,
-        transaction::Version,
-    };
+    use bitcoin::hashes::Hash;
     use proptest::prelude::*;
+    use ssz::Encode;
     use strata_test_utils_btc::BtcMainnetSegment;
 
     use super::*;
     use crate::{
-        compute_wtxid,
-        test_utils::{arb_block, arb_damage, starts_with_op_return},
+        compute_txid,
+        test_utils::{arb_block, arb_damage, encode, scan, starts_with_op_return},
     };
 
-    /// Decodes `bytes` with [`ScannedBlock::scan`] and with rust-bitcoin, and checks that
-    /// both accept or both reject, and agree on every part of the block. A block with no
-    /// transactions is the one case where only rust-bitcoin accepts.
-    fn assert_decodes_like_rust_bitcoin(bytes: &[u8]) -> bool {
-        match (
-            ScannedBlock::scan_bytes(bytes, Script::is_op_return),
-            deserialize::<Block>(bytes),
-        ) {
-            (Ok(ours), Ok(theirs)) => {
-                let txs = &theirs.txdata;
-                let selected_txs: Vec<_> = txs
-                    .iter()
-                    .skip(1)
-                    .filter(|tx| starts_with_op_return(tx))
-                    .cloned()
-                    .collect();
-                let has_witness = txs
-                    .iter()
-                    .flat_map(|tx| &tx.input)
-                    .any(|input| !input.witness.is_empty());
-                assert_eq!(ours.header(), &theirs.header);
-                assert_eq!(ours.coinbase(), &txs[0]);
-                assert_eq!(ours.selected_txs(), selected_txs);
-                assert_eq!(
-                    ours.wtxids(),
-                    txs.iter()
-                        .map(|tx| compute_wtxid(tx).to_byte_array().into())
-                        .collect::<Vec<Digest>>()
-                );
-                assert_eq!(ours.has_witness(), has_witness);
-                true
-            }
-            (Err(_), Err(_)) => false,
-            (Err(_), Ok(theirs)) if theirs.txdata.is_empty() => false,
-            (ours, theirs) => panic!("decoders disagree: {ours:?} vs {theirs:?}"),
+    fn without_witness(block: &Block) -> Block {
+        let mut block = block.clone();
+        for input in block.txdata.iter_mut().flat_map(|tx| &mut tx.input) {
+            input.witness.clear();
         }
+        block
     }
 
-    fn block_bytes(header: &Header, tx_count: &[u8], txs: &[&[u8]]) -> Vec<u8> {
-        let mut bytes = serialize(header);
-        bytes.extend_from_slice(tx_count);
-        for tx in txs {
-            bytes.extend_from_slice(tx);
-        }
-        bytes
-    }
+    /// Checks every part of the scanned block against the block it came from.
+    fn assert_scans(block: &Block) {
+        let scanned = scan(block);
+        let txs = &block.txdata;
+        let (positions, selected): (Vec<_>, Vec<_>) = txs
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, tx)| starts_with_op_return(tx))
+            .map(|(position, tx)| (position, tx.clone()))
+            .unzip();
+        let txids: Vec<Digest> = txs
+            .iter()
+            .map(|tx| compute_txid(tx).to_byte_array().into())
+            .collect();
 
-    fn tx(input: Vec<TxIn>) -> Transaction {
-        Transaction {
-            version: Version::TWO,
-            lock_time: LockTime::ZERO,
-            input,
-            output: vec![TxOut {
-                value: Amount::from_sat(1),
-                script_pubkey: ScriptBuf::new(),
-            }],
+        assert_eq!(scanned.header(), &block.header);
+        assert_eq!(scanned.coinbase(), &txs[0]);
+        assert_eq!(scanned.selected_txs(), selected);
+        assert_eq!(scanned.txids(), txids);
+        assert_eq!(
+            scanned.witness_proof().is_some(),
+            txs.iter().any(has_witness)
+        );
+        if let Some(proof) = scanned.witness_proof() {
+            let root = block.witness_root().expect("the block has transactions");
+            assert_eq!(proof.root.0, root.to_byte_array());
+            assert_eq!(proof.positions, positions);
         }
     }
 
     #[test]
-    fn test_scanned_block() {
+    fn test_mainnet_blocks_scan() {
         let block = BtcMainnetSegment::load_full_block();
-        let header = block.header;
-        let bytes = serialize(&block);
-        assert!(assert_decodes_like_rust_bitcoin(&bytes));
+        let scanned = scan(&block);
+        assert!(scanned.selected_txs().iter().any(has_witness));
+        assert!(
+            encode(&block).ssz_bytes_len() < block.total_size() * 6 / 10,
+            "most witness data is left out"
+        );
+        assert_scans(&block);
+        assert_scans(&without_witness(&block));
+        assert_scans(&BtcMainnetSegment::load_blocks()[&40_321]);
+    }
 
-        let mut trailing = bytes.clone();
-        trailing.push(0);
-        assert!(!assert_decodes_like_rust_bitcoin(&trailing));
-        assert!(!assert_decodes_like_rust_bitcoin(&bytes[..bytes.len() - 1]));
+    /// The guest reads this encoding, so a change here needs a new guest.
+    #[test]
+    fn test_encoding_layout() {
+        let block = BtcMainnetSegment::load_full_block();
+        let encoded = encode(&block);
+        let bytes = encoded.as_ssz_bytes();
+        let stripped = serialize(&without_witness(&block));
+        assert_eq!(encoded.stripped_block.0, stripped);
 
-        // The second one has a transaction after a count of zero.
-        let first_tx = serialize(&block.txdata[0]);
-        assert!(!assert_decodes_like_rust_bitcoin(&block_bytes(
-            &header,
-            &[0],
-            &[]
-        )));
-        assert!(!assert_decodes_like_rust_bitcoin(&block_bytes(
-            &header,
-            &[0],
-            &[&first_tx]
-        )));
+        let witness_at = 8 + stripped.len();
+        assert_eq!(bytes[..4], 8u32.to_le_bytes());
+        assert_eq!(bytes[4..8], (witness_at as u32).to_le_bytes());
+        assert_eq!(bytes[8..witness_at], stripped);
+        // The option's tag, then the root.
+        assert_eq!(bytes[witness_at], 1);
+        assert_eq!(
+            bytes[witness_at + 1..][..32],
+            block.witness_root().unwrap().to_byte_array()
+        );
 
-        let zero_inputs = serialize(&tx(vec![]));
-        assert!(assert_decodes_like_rust_bitcoin(&block_bytes(
-            &header,
-            &[1],
-            &[&zero_inputs]
-        )));
+        // Without witness data, only the option's tag follows the block.
+        let bytes = encode(&without_witness(&block)).as_ssz_bytes();
+        assert_eq!(bytes[8..], [stripped.as_slice(), &[0]].concat());
+    }
 
-        let empty_witness_element = serialize(&tx(vec![TxIn {
-            witness: Witness::from_slice(&[Vec::<u8>::new()]),
-            ..TxIn::default()
-        }]));
-        assert!(assert_decodes_like_rust_bitcoin(&block_bytes(
-            &header,
-            &[1],
-            &[&empty_witness_element]
-        )));
+    fn scan_encoded(encoded: &EncodedBlock) -> Result<ScannedBlock, L1BodyError> {
+        ScannedBlock::scan(encoded, Script::is_op_return)
+    }
 
-        let legacy = serialize(&tx(vec![TxIn::default()]));
-        assert!(!assert_decodes_like_rust_bitcoin(&block_bytes(
-            &header,
-            &[0xfd, 1, 0],
-            &[&legacy]
-        )));
+    #[test]
+    fn test_malformed_blocks_are_rejected() {
+        let block = BtcMainnetSegment::load_full_block();
+        let stripped = encode(&block).stripped_block.0;
+        let rejects = |stripped_block: Vec<u8>| {
+            let witness = None;
+            assert!(
+                scan_encoded(&EncodedBlock {
+                    stripped_block: RawBytes(stripped_block),
+                    witness
+                })
+                .is_err()
+            );
+        };
 
-        let mut unsupported_flag = zero_inputs;
-        unsupported_flag[5] = 2;
-        assert!(!assert_decodes_like_rust_bitcoin(&block_bytes(
-            &header,
-            &[1],
-            &[&unsupported_flag]
-        )));
+        rejects([stripped.as_slice(), &[0]].concat());
+        rejects(stripped[..stripped.len() - 1].to_vec());
+        rejects(serialize(&block)); // still has witness data
+        rejects([&stripped[..80], &[0]].concat()); // no transactions
+        let first_tx = {
+            let mut bytes = Vec::new();
+            encode_without_witness(&block.txdata[0], &mut bytes);
+            bytes
+        };
+        rejects([&stripped[..80], &[0], first_tx.as_slice()].concat());
+        // A count that is not minimal.
+        rejects([&stripped[..80], &[0xfd, 1, 0], first_tx.as_slice()].concat());
+        assert!(
+            scan_encoded(&EncodedBlock {
+                stripped_block: RawBytes([&stripped[..80], &[1], first_tx.as_slice()].concat()),
+                witness: None,
+            })
+            .is_ok()
+        );
+    }
 
-        // Marker and flag inserted after the version, then one empty witness per input.
-        let mut flag_without_witness = legacy[..4].to_vec();
-        flag_without_witness.extend_from_slice(&[0, 1]);
-        flag_without_witness.extend_from_slice(&legacy[4..legacy.len() - 4]);
-        flag_without_witness.push(0);
-        flag_without_witness.extend_from_slice(&legacy[legacy.len() - 4..]);
-        assert!(!assert_decodes_like_rust_bitcoin(&block_bytes(
-            &header,
-            &[1],
-            &[&flag_without_witness]
-        )));
+    #[test]
+    fn test_malformed_witness_data_is_rejected() {
+        let block = BtcMainnetSegment::load_full_block();
+        let rejects = |tamper: fn(&mut EncodedWitness)| {
+            let mut encoded = encode(&block);
+            tamper(encoded.witness.as_mut().expect("segwit block"));
+            assert!(scan_encoded(&encoded).is_err());
+        };
+
+        rejects(|witness| drop(witness.selected.pop()));
+        rejects(|witness| witness.selected.push(RawBytes(vec![0])));
+        rejects(|witness| witness.coinbase.0.push(0));
+        rejects(|witness| witness.coinbase.0.clear());
+        rejects(|witness| witness.selected[0].0.push(0));
+        rejects(|witness| witness.selected[0].0.clear());
     }
 
     proptest! {
         #[test]
-        fn ssz_roundtrips_as_the_consensus_encoding(block in arb_block()) {
-            let consensus_bytes = serialize(&block);
-            let header = block.header;
-            let block = EncodedBlock::new(&block);
-
-            prop_assert_eq!(block.ssz_bytes_len(), consensus_bytes.len());
-            prop_assert_eq!(&block.as_ssz_bytes(), &consensus_bytes);
-            prop_assert_eq!(block.header().unwrap(), header);
-            prop_assert_eq!(EncodedBlock::from_ssz_bytes(&consensus_bytes).unwrap(), block);
+        fn arbitrary_blocks_scan(block in arb_block()) {
+            assert_scans(&block);
         }
 
-        /// Some damaged blocks still decode, for example when only a script byte changed. Both
-        /// decoders have to agree either way.
         #[test]
-        fn damaged_block_decodes_like_rust_bitcoin(block in arb_block(), damage in arb_damage()) {
-            let mut bytes = serialize(&block);
-            damage.apply(&mut bytes);
-            assert_decodes_like_rust_bitcoin(&bytes);
+        fn ssz_roundtrips(block in arb_block()) {
+            let header = block.header;
+            let block = encode(&block);
+            let bytes = block.as_ssz_bytes();
+            prop_assert_eq!(block.ssz_bytes_len(), bytes.len());
+            prop_assert_eq!(block.header().unwrap(), header);
+            prop_assert_eq!(EncodedBlock::from_ssz_bytes(&bytes).unwrap(), block);
+        }
+
+        /// The scan must agree with rust-bitcoin on damaged blocks too, whether or not they still
+        /// decode. A transaction with a zero input count is the one case where only rust-bitcoin
+        /// may accept, since it takes the zero for the segwit marker.
+        #[test]
+        fn damaged_block_scans_like_rust_bitcoin(block in arb_block(), damage in arb_damage()) {
+            let mut stripped_block = encode(&block).stripped_block.0;
+            damage.apply(&mut stripped_block);
+            let theirs = deserialize::<Block>(&stripped_block);
+            match scan_stripped_block(&stripped_block, Script::is_op_return) {
+                Ok(ours) => {
+                    let theirs = theirs.expect("rust-bitcoin accepts what the scan accepts");
+                    prop_assert_eq!(serialize(&theirs), stripped_block);
+                    prop_assert_eq!(ours.header, theirs.header);
+                    let txids: Vec<Digest> = theirs
+                        .txdata
+                        .iter()
+                        .map(|tx| compute_txid(tx).to_byte_array().into())
+                        .collect();
+                    prop_assert_eq!(ours.txids, txids);
+                }
+                Err(err) => {
+                    let is_ours_alone = matches!(
+                        err,
+                        EncodeError::ParseFailed(
+                            "transaction has no inputs" | "block has no transactions"
+                        )
+                    );
+                    prop_assert!(theirs.is_err() || is_ours_alone, "{}", err);
+                }
+            }
         }
     }
 }

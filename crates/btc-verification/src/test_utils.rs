@@ -135,16 +135,31 @@ prop_compose! {
 }
 
 prop_compose! {
-    /// A block that encodes and decodes but breaks consensus rules, such as the merkle root.
-    pub(crate) fn arb_block()(header in arb_header(), txdata in vec(arb_tx(), 1..5)) -> Block {
+    /// A block that can be scanned but breaks consensus rules, such as the merkle root.
+    pub(crate) fn arb_block()(
+        header in arb_header(),
+        mut txdata in vec(arb_tx(), 1..5),
+    ) -> Block {
+        add_missing_inputs(&mut txdata);
         Block { header, txdata }
     }
 }
 
-/// Encodes and scans `block`, selecting the transactions with an `OP_RETURN` first output.
+/// Gives an input to each transaction that has none, since a block with one cannot be scanned.
+pub(crate) fn add_missing_inputs(txs: &mut [Transaction]) {
+    for tx in txs.iter_mut().filter(|tx| tx.input.is_empty()) {
+        tx.input.push(TxIn::default());
+    }
+}
+
+/// Encodes `block`, selecting the transactions with an `OP_RETURN` first output.
+pub(crate) fn encode(block: &Block) -> EncodedBlock {
+    EncodedBlock::new(block, Script::is_op_return)
+}
+
+/// Encodes and scans `block`, with the same rule as [`encode`].
 pub(crate) fn scan(block: &Block) -> ScannedBlock {
-    ScannedBlock::scan(&EncodedBlock::new(block), Script::is_op_return)
-        .expect("the block can be scanned")
+    ScannedBlock::scan(&encode(block), Script::is_op_return).expect("the block can be scanned")
 }
 
 /// One way to damage encoded bytes.

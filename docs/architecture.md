@@ -52,8 +52,10 @@ The entry point is `compute_asm_transition` in
 
 1. Calls `AsmSpec::prepare` to get a working copy of the parent state. This is where a new
    spec migrates sections it changed.
-2. Scans the encoded block, then checks its body against the header: merkle root and witness
-   commitment. The guest gets the block as bytes too, so it decodes the anchor state first.
+2. Scans the encoded block, then checks its body against the header. The guest gets the block as
+   bytes too, so it decodes the anchor state first. The merkle root covers all transactions. The
+   witness commitment covers the witness data that subprotocols can read. The guest gets no other
+   witness data.
 3. Checks the header against the header verification state and advances it.
 4. Verifies the aux data against the history accumulator.
 5. Groups the tagged transactions by subprotocol ID, as described in

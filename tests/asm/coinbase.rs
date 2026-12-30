@@ -231,8 +231,8 @@ fn body_not_committed_by_the_header_is_rejected() {
     );
 }
 
-/// The witness commitment does not cover the coinbase itself, so in a segwit block only the
-/// inclusion proof ties the coinbase to the header.
+/// The witness commitment does not cover the coinbase itself, so in a segwit block only the merkle
+/// root ties the coinbase to the header.
 #[test]
 fn segwit_coinbase_not_committed_by_the_header_is_rejected() {
     let parent = BlockHash::all_zeros();
@@ -256,7 +256,7 @@ fn segwit_coinbase_not_committed_by_the_header_is_rejected() {
     assert!(
         matches!(
             err,
-            AsmError::InvalidL1Body(L1BodyError::InvalidInclusionProof)
+            AsmError::InvalidL1Body(L1BodyError::MerkleRootMismatch)
         ),
         "{err}"
     );

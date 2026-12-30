@@ -28,9 +28,14 @@ pub enum L1VerificationError {
 /// Errors that can occur during block body verification.
 #[derive(Debug, Error)]
 pub enum L1BodyError {
-    /// The bytes are not the encoding of a block with at least one transaction.
+    /// The bytes are not the encoding of a block with at least one transaction, or of its witness
+    /// data.
     #[error("malformed block: {0}")]
     Malformed(#[from] EncodeError),
+
+    /// The witness data is not for as many transactions as the scan selected.
+    #[error("block has witness data for {found} selected transactions, expected {expected}")]
+    WitnessCountMismatch { expected: usize, found: usize },
 
     /// The first transaction is not a coinbase transaction.
     #[error("first transaction is not a coinbase")]
@@ -41,6 +46,10 @@ pub enum L1BodyError {
     #[error("invalid transaction merkle tree: {0}")]
     MerkleRoot(#[from] MerkleRootError),
 
+    /// The coinbase has a witness commitment, but the block came without witness data.
+    #[error("coinbase has a witness commitment but the block has no witness data")]
+    MissingWitnessData,
+
     /// A witness commitment exists but no coinbase inclusion proof was provided.
     #[error("missing coinbase inclusion proof for segwit block")]
     MissingInclusionProof,
@@ -49,9 +58,13 @@ pub enum L1BodyError {
     #[error("invalid coinbase witness data")]
     InvalidCoinbaseWitness,
 
-    /// The computed witness commitment does not match the one in the coinbase.
+    /// The coinbase's witness commitment is not for this witness root and reserved value.
     #[error("witness commitment mismatch")]
     WitnessCommitmentMismatch,
+
+    /// The witness root does not commit to the witness data of the selected transactions.
+    #[error("witness data does not match the witness root")]
+    InvalidWitnessProof,
 
     /// The coinbase inclusion proof is not for leaf 0 or does not verify against the header's
     /// merkle root.

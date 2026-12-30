@@ -13,9 +13,10 @@ pub(crate) fn can_carry_tag(first_output_script: &Script) -> bool {
     first_output_script.is_op_return()
 }
 
-/// Encodes `block` in the form [`compute_asm_transition`](crate::compute_asm_transition) takes.
+/// Encodes `block` in the form [`compute_asm_transition`](crate::compute_asm_transition) takes,
+/// with only the witness data it reads.
 pub fn encode_block(block: &Block) -> EncodedBlock {
-    EncodedBlock::new(block)
+    EncodedBlock::new(block, can_carry_tag)
 }
 
 /// Groups the SPS-50 tagged transactions in `txs` by the subprotocol they

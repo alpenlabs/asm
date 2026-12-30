@@ -138,10 +138,6 @@ pub fn merkle_root_from_path(
 /// # Panics
 ///
 /// Panics if `leaves` is empty or a position is out of bounds.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the block encoding uses it in the next commit")
-)]
 pub(crate) fn shared_merkle_proof(
     mut leaves: Vec<Digest>,
     mut positions: Vec<usize>,
@@ -176,10 +172,6 @@ pub(crate) fn shared_merkle_proof(
 /// repeats, and in bounds. The caller has to get all of that from a trusted source. If the result
 /// is then the tree's root, each node is the leaf at its position. The walk always goes up the full
 /// depth of the tree, so an inner node cannot pass as a leaf (CVE-2017-12842).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the block encoding uses it in the next commit")
-)]
 pub(crate) fn merkle_root_from_shared_proof(
     leaf_count: usize,
     mut nodes: Vec<(usize, Digest)>,
