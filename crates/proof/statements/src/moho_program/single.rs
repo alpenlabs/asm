@@ -142,10 +142,51 @@ impl<S: AsmSpec> MohoProgram for AsmStfProgram<S> {
 
 #[cfg(test)]
 mod tests {
+    use bitcoin::hashes::sha256;
     use ssz::{Decode, Encode};
     use strata_test_utils_btc::BtcMainnetSegment;
 
     use super::*;
+    use crate::test_utils::create_asm_step_input;
+
+    /// Released guests read this encoding, so it cannot change.
+    #[test]
+    fn encoding_is_the_one_released_guests_read() {
+        let block = BtcMainnetSegment::load_blocks()
+            .remove(&40_321)
+            .expect("fixture block");
+        let proof = TxidInclusionProof::generate(&block.txdata, 0);
+        let input = AsmStepInput::new(block, AuxData::default(), proof);
+        let expected = concat!(
+            // Offsets of the three fields.
+            "0c000000e4000000ec000000",
+            // The block.
+            "0100000045720d24eae33ade0d10397a2e02989edef834701b965a9b161e864500000000",
+            "993239a44a83d5c427fd3d7902789ea1a4d66a37d5848c7477a7cf47c2b071cd7690784b",
+            "5746651c3af7ca0301010000000100000000000000000000000000000000000000000000",
+            "00000000000000000000ffffffff08045746651c02db00ffffffff0100f2052a01000000",
+            "434104c9f513361104db6a84fb6d5b364ba57a27cd19bd051239bf750d8999c6b437220d",
+            "f8fea6b932a248df3cad1fdebb501791e02b7b893a44718d696542ba92a0acac00000000",
+            // Empty aux data.
+            "0800000008000000",
+            // The coinbase proof: present, at position 0, with no siblings.
+            "010000000008000000",
+        );
+        let hex: String = input
+            .as_ssz_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(hex, expected);
+
+        // A full segwit block, whose proof has siblings.
+        let bytes = create_asm_step_input().as_ssz_bytes();
+        assert_eq!(bytes.len(), 1_586_846);
+        assert_eq!(
+            sha256::Hash::hash(&bytes).to_string(),
+            "b5a9cb1ce597d6d46d1c83d2e0553de7395930d6998a219d745eac8bcef725ee"
+        );
+    }
 
     #[test]
     fn test_ssz_roundtrip() {
