@@ -373,12 +373,19 @@ impl BatchPlanner {
     ///
     /// Only the Moho proof at the highest batch end is enqueued. The cascade
     /// pulls in the rest.
+    ///
+    /// A `tip` at or below the genesis height needs no proofs, so nothing is
+    /// planned. The Moho worker commits such blocks when the proving genesis is
+    /// above the ASM genesis.
     async fn replan<S: PlanStore + Sync>(
         &mut self,
         store: &S,
         queue: &mut PendingProofQueue,
         tip: L1BlockCommitment,
     ) -> ProverResult<()> {
+        if tip.height() <= self.genesis.height() {
+            return Ok(());
+        }
         let mut unplanned = Vec::new();
         let mut cursor = tip;
         while cursor != self.genesis && !store.is_proven(cursor).await? {
@@ -813,6 +820,38 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(sealed(&planner), vec![range(101, 103, 1)]);
+    }
+
+    /// Blocks up to the genesis are committed too when the proving genesis is
+    /// above the ASM genesis. They are skipped, and planning starts with the
+    /// first block above it.
+    #[tokio::test]
+    async fn blocks_up_to_genesis_are_not_planned() {
+        let store = FakeStore::default()
+            .chain(blk(GENESIS - 2, 0), 0, GENESIS - 1, GENESIS)
+            .chain(blk(GENESIS, 0), 1, 101, 101);
+        let mut planner = planner();
+        let mut queue = PendingProofQueue::new();
+
+        for height in [GENESIS - 1, GENESIS] {
+            let block = blk(height, 0);
+            planner
+                .plan_commit(&store, &mut queue, block)
+                .await
+                .unwrap();
+            planner
+                .recover(&store, &mut queue, Some(block))
+                .await
+                .unwrap();
+        }
+        assert!(queue.is_empty());
+        assert!(sealed(&planner).is_empty());
+
+        planner
+            .plan_commit(&store, &mut queue, blk(101, 1))
+            .await
+            .unwrap();
+        assert_eq!(sealed(&planner), vec![single(101, 1)]);
     }
 
     /// A walk that reaches the genesis height on another branch fails instead
