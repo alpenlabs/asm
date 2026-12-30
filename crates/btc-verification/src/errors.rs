@@ -1,4 +1,4 @@
-use bitcoin::BlockHash;
+use bitcoin::{BlockHash, consensus::encode::Error as EncodeError};
 use strata_identifiers::L1BlockId;
 use thiserror::Error;
 
@@ -28,6 +28,10 @@ pub enum L1VerificationError {
 /// Errors that can occur during block body verification.
 #[derive(Debug, Error)]
 pub enum L1BodyError {
+    /// The bytes are not the encoding of a block with at least one transaction.
+    #[error("malformed block: {0}")]
+    Malformed(#[from] EncodeError),
+
     /// The first transaction is not a coinbase transaction.
     #[error("first transaction is not a coinbase")]
     NotCoinbase,

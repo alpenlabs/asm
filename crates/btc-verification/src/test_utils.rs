@@ -15,6 +15,8 @@ use proptest::{
     sample::{Index, select},
 };
 
+use crate::{EncodedBlock, ScannedBlock};
+
 /// Goes past 252 bytes, where the length prefix grows from one byte to three.
 pub(crate) fn arb_bytes() -> impl Strategy<Value = Vec<u8>> {
     vec(any::<u8>(), 0..300)
@@ -137,6 +139,11 @@ prop_compose! {
     pub(crate) fn arb_block()(header in arb_header(), txdata in vec(arb_tx(), 1..5)) -> Block {
         Block { header, txdata }
     }
+}
+
+/// Encodes and scans `block`, as the STF does.
+pub(crate) fn scan(block: &Block) -> ScannedBlock {
+    ScannedBlock::scan(&EncodedBlock::new(block)).expect("the block can be scanned")
 }
 
 /// One way to damage encoded bytes.

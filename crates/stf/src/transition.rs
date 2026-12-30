@@ -7,7 +7,9 @@ use strata_asm_common::{
     AnchorState, AsmError, AsmManifest, AsmResult, AsmSpec, AuxData, ChainViewState,
     VerifiedAuxData,
 };
-use strata_btc_verification::{ScannedBlock, TxidInclusionProof, check_block_integrity};
+use strata_btc_verification::{
+    EncodedBlock, ScannedBlock, TxidInclusionProof, check_block_integrity,
+};
 
 use crate::{
     group_txs_by_subprotocol,
@@ -26,15 +28,16 @@ use crate::{
 pub fn compute_asm_transition<S: AsmSpec>(
     spec: &S,
     pre_state: &AnchorState,
-    block: &ScannedBlock,
+    block: &EncodedBlock,
     aux_data: &AuxData,
     coinbase_inclusion_proof: Option<&TxidInclusionProof>,
 ) -> AsmResult<AsmStfOutput> {
     // 0. Prepare compatible working state before loading subprotocols, preserving the parent.
     let pre_state = spec.prepare(pre_state);
 
-    // 1. Validate that the block body merkle is consistent with the header.
+    // 1. Scan the block, then validate that the block body merkle is consistent with the header.
     // Returns the witness txids root (segwit) or txids root (legacy) for use below.
+    let block = &ScannedBlock::scan(block)?;
     let wtxids_root = check_block_integrity(block, coinbase_inclusion_proof)?;
 
     // 2. Validate and update PoW header continuity for the new block.

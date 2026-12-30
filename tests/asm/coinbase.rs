@@ -31,7 +31,7 @@ use strata_asm_spec::{construct_genesis_state, StrataAsmSpec, StrataAsmSpecV1};
 use strata_asm_stf::{compute_asm_transition, pre_process_asm};
 use strata_btc_types::BlockHashExt;
 use strata_btc_verification::{
-    compute_block_hash, L1Anchor, L1BodyError, ScannedBlock, TxidInclusionProof,
+    compute_block_hash, EncodedBlock, L1Anchor, L1BodyError, TxidInclusionProof,
 };
 use strata_identifiers::L1BlockCommitment;
 use strata_l1_txfmt::ParseConfig;
@@ -154,7 +154,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     let output = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &ScannedBlock::from_block(&untagged),
+        &EncodedBlock::new(&untagged),
         &AuxData::default(),
         None,
     )
@@ -169,7 +169,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
         compute_asm_transition(
             &StrataAsmSpec,
             &unsupported,
-            &ScannedBlock::from_block(&untagged),
+            &EncodedBlock::new(&untagged),
             &AuxData::default(),
             None,
         )
@@ -195,7 +195,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     let output = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &ScannedBlock::from_block(&malicious),
+        &EncodedBlock::new(&malicious),
         &AuxData::default(),
         None,
     )
@@ -219,7 +219,7 @@ fn body_not_committed_by_the_header_is_rejected() {
     let err = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &ScannedBlock::from_block(&block),
+        &EncodedBlock::new(&block),
         &AuxData::default(),
         None,
     )
@@ -245,7 +245,7 @@ fn segwit_coinbase_not_committed_by_the_header_is_rejected() {
         compute_asm_transition(
             &StrataAsmSpec,
             &genesis,
-            &ScannedBlock::from_block(block),
+            &EncodedBlock::new(block),
             &AuxData::default(),
             Some(&proof),
         )
@@ -285,17 +285,17 @@ where
     );
     let old_snapshot = old.clone();
     let block = mine_child_block(parent, untagged_coinbase());
-    let decoded = ScannedBlock::from_block(&block);
+    let encoded = EncodedBlock::new(&block);
     for source in [&old, &direct] {
         let prepared = successor.prepare(source);
         assert_eq!(successor.prepare(&prepared), prepared);
         let preprocessed = pre_process_asm(&successor, source, &block).unwrap();
         assert!(preprocessed.aux_requests.bitcoin_txs().is_empty());
         let output =
-            compute_asm_transition(&successor, source, &decoded, &AuxData::default(), None)
+            compute_asm_transition(&successor, source, &encoded, &AuxData::default(), None)
                 .unwrap();
         let baseline =
-            compute_asm_transition(&StrataAsmSpec, &old, &decoded, &AuxData::default(), None)
+            compute_asm_transition(&StrataAsmSpec, &old, &encoded, &AuxData::default(), None)
                 .unwrap();
         assert_eq!(output.state.spec_id, S::ID);
         assert_eq!(output.state.sections, baseline.state.sections);

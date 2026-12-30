@@ -4,13 +4,13 @@
 //! [`AsmStepBatch`].
 use std::marker::PhantomData;
 
-use bitcoin::hashes::Hash;
+use bitcoin::{block::Header, hashes::Hash};
 use moho_runtime_interface::MohoProgram;
 use moho_types::{ExportState, InnerStateCommitment, StateReference};
 use ssz_derive::{Decode, Encode};
 use strata_asm_common::{AnchorState, AsmManifest, AsmSpec, AuxData};
 use strata_asm_stf::{compute_asm_batch_transition, AsmBlockInput, AsmStfBatchOutput};
-use strata_btc_verification::{compute_block_hash, ScannedBlock, TxidInclusionProof};
+use strata_btc_verification::{compute_block_hash, EncodedBlock, TxidInclusionProof};
 use strata_predicate::PredicateKey;
 
 use super::{
@@ -22,7 +22,7 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Encode, Decode)]
 pub struct BatchStepInput {
     /// The Bitcoin block, SSZ-encoded as the block's consensus bytes.
-    block: ScannedBlock,
+    block: EncodedBlock,
     /// Auxiliary data required to run the ASM STF.
     aux_data: AuxData,
     /// Txid inclusion proof for the coinbase transaction.
@@ -32,7 +32,7 @@ pub struct BatchStepInput {
 impl From<&AsmStepInput> for BatchStepInput {
     fn from(input: &AsmStepInput) -> Self {
         Self {
-            block: ScannedBlock::from_block(input.block()),
+            block: EncodedBlock::new(input.block()),
             aux_data: input.aux_data().clone(),
             coinbase_inclusion_proof: TxidInclusionProof::generate(&input.block().txdata, 0),
         }
@@ -40,6 +40,10 @@ impl From<&AsmStepInput> for BatchStepInput {
 }
 
 impl BatchStepInput {
+    fn header(&self) -> Header {
+        self.block.header().expect("block has a valid header")
+    }
+
     /// Borrows this input in the form the STF takes.
     pub fn as_block_input(&self) -> AsmBlockInput<'_> {
         AsmBlockInput {
@@ -52,8 +56,8 @@ impl BatchStepInput {
 
 /// Private input for one batched ASM STF step: consecutive L1 blocks, oldest first.
 ///
-/// Nothing here checks that the batch is non-empty or that its blocks are consecutive.
-/// The STF rejects both, so a decoded batch needs no checks of its own.
+/// Nothing here checks that the batch is non-empty, or that its blocks are well formed and
+/// consecutive. The STF rejects all of those, so a decoded batch needs no checks of its own.
 #[derive(Clone, Debug, PartialEq, Encode, Decode)]
 pub struct AsmStepBatch {
     steps: Vec<BatchStepInput>,
@@ -76,20 +80,20 @@ impl AsmStepBatch {
     ///
     /// # Panics
     ///
-    /// Panics if the batch is empty.
+    /// Panics if the batch is empty, or if the block has no valid header.
     pub fn compute_ref(&self) -> StateReference {
         let last = self.steps.last().expect("batch has a last block");
-        StateReference::new(compute_block_hash(last.block.header()).to_byte_array())
+        StateReference::new(compute_block_hash(&last.header()).to_byte_array())
     }
 
     /// Computes the parent reference of the first block.
     ///
     /// # Panics
     ///
-    /// Panics if the batch is empty.
+    /// Panics if the batch is empty, or if the block has no valid header.
     pub fn compute_prev_ref(&self) -> StateReference {
         let first = self.steps.first().expect("batch has a first block");
-        StateReference::new(first.block.header().prev_blockhash.to_byte_array())
+        StateReference::new(first.header().prev_blockhash.to_byte_array())
     }
 }
 
@@ -184,14 +188,14 @@ mod tests {
     use bitcoin::{Block, Network};
     use moho_runtime_impl::{compute_moho_attestation, RuntimeInput};
     use moho_types::{MohoState, StepMohoAttestation};
-    use ssz::Encode;
+    use ssz::{Decode, Encode};
     use strata_asm_common::{AsmError, AsmLogEntry, AuxData};
     use strata_asm_logs::{AsmStfUpdate, ExportExtraDataUpdate, NewExportEntry};
     use strata_asm_params::AsmGenesisParams;
     use strata_asm_spec::{construct_genesis_state, StrataAsmSpec};
     use strata_asm_stf::AsmStfOutput;
     use strata_btc_types::BlockHashExt;
-    use strata_btc_verification::{L1Anchor, L1VerificationError};
+    use strata_btc_verification::{L1Anchor, L1BodyError, L1VerificationError};
     use strata_identifiers::{L1BlockCommitment, L1BlockId, L1Height, WtxidsRoot};
     use strata_test_utils_btc::BtcMainnetSegment;
 
@@ -355,6 +359,29 @@ mod tests {
         assert!(
             matches!(err, AsmError::EmptyBatch),
             "unexpected error: {err:?}"
+        );
+    }
+
+    /// Decoding a batch does not look inside its blocks, so the STF has to reject bad ones.
+    #[test]
+    fn batch_transition_rejects_malformed_block() {
+        let mut block = step_inputs(&[40_321])[0].block().clone();
+        let pre_anchor = anchor_state(&block);
+        block.txdata.clear();
+        let step = AsmStepInput::new(block, AuxData::default());
+        let bytes = AsmStepBatch::new(&[step]).as_ssz_bytes();
+        let batch = AsmStepBatch::from_ssz_bytes(&bytes).expect("only the block is malformed");
+
+        let err = compute_asm_batch_transition(
+            &StrataAsmSpec,
+            &pre_anchor,
+            &[batch.steps()[0].as_block_input()],
+        )
+        .unwrap_err();
+
+        assert!(
+            matches!(err, AsmError::InvalidL1Body(L1BodyError::Malformed(_))),
+            "{err}"
         );
     }
 

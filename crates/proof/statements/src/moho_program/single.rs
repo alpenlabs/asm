@@ -9,7 +9,7 @@ use moho_types::{ExportState, InnerStateCommitment, StateReference};
 use ssz_derive::{Decode, Encode};
 use strata_asm_common::{AnchorState, AsmSpec, AuxData};
 use strata_asm_stf::{compute_asm_transition, AsmStfOutput};
-use strata_btc_verification::{compute_block_hash, ScannedBlock, TxidInclusionProof};
+use strata_btc_verification::{compute_block_hash, EncodedBlock, TxidInclusionProof};
 use strata_predicate::PredicateKey;
 
 use super::{
@@ -146,7 +146,7 @@ impl<S: AsmSpec> MohoProgram for AsmStfProgram<S> {
         spec: &S,
         input: &SingleStepInput,
     ) -> AsmStfOutput {
-        let block = ScannedBlock::from_block(&input.block);
+        let block = EncodedBlock::new(&input.block);
         compute_asm_transition(
             spec,
             pre_state,

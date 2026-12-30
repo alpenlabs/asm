@@ -1,6 +1,7 @@
 //! Reads an encoded block without decoding all of it.
 //!
-//! [`ScannedBlock`] checks and hashes every transaction, but decodes only the ones the ASM reads.
+//! [`EncodedBlock`] is a block that nothing has looked at yet. [`ScannedBlock`] checks and hashes
+//! every transaction in one, but decodes only those the ASM reads.
 
 use bitcoin::{
     Block, Transaction,
@@ -13,10 +14,61 @@ use bitcoin::{
 use ssz::{Decode, DecodeError, Encode};
 use strata_btc_sha256d::{Digest, Sha256d};
 
-use crate::tx_scanner::TxScanner;
+use crate::{errors::L1BodyError, tx_scanner::TxScanner};
 
 /// The smallest encoding of a transaction, with one input, one output, and empty scripts.
 const MIN_TX_SIZE: usize = 60;
+
+/// A block in its consensus encoding.
+///
+/// This is the form a block has before anything looks inside it, so it may hold any bytes.
+/// [`ScannedBlock::scan`] is what rejects malformed ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EncodedBlock {
+    bytes: Vec<u8>,
+}
+
+impl EncodedBlock {
+    /// Encodes `block`.
+    pub fn new(block: &Block) -> Self {
+        Self {
+            bytes: serialize(block),
+        }
+    }
+
+    /// Decodes the block header, and nothing after it.
+    pub fn header(&self) -> Result<Header, EncodeError> {
+        Header::consensus_decode_from_finite_reader(&mut self.bytes.as_slice())
+    }
+}
+
+/// Encodes as the block's consensus bytes, with no length prefix.
+impl Encode for EncodedBlock {
+    fn is_ssz_fixed_len() -> bool {
+        false
+    }
+
+    fn ssz_bytes_len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    fn ssz_append(&self, buf: &mut Vec<u8>) {
+        buf.extend_from_slice(&self.bytes);
+    }
+}
+
+/// Accepts any bytes, since only a scan checks them.
+impl Decode for EncodedBlock {
+    fn is_ssz_fixed_len() -> bool {
+        false
+    }
+
+    fn from_ssz_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            bytes: bytes.to_vec(),
+        })
+    }
+}
 
 /// A block scanned for the parts the ASM reads.
 ///
@@ -24,11 +76,10 @@ const MIN_TX_SIZE: usize = 60;
 /// can carry an SPS-50 tag, which have an `OP_RETURN` first output. Decoding the rest is most of
 /// the cost of reading a block in the guest, so they are only checked and hashed.
 ///
-/// It can only be built from a block's consensus encoding, so all parts always match. The native
-/// worker and the guest both build it this way.
+/// It can only be built from an [`EncodedBlock`], so all parts always match. The native worker and
+/// the guest both build it this way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScannedBlock {
-    bytes: Vec<u8>,
     header: Header,
     coinbase: Transaction,
     tag_candidates: Vec<Transaction>,
@@ -37,14 +88,23 @@ pub struct ScannedBlock {
 }
 
 impl ScannedBlock {
-    /// Decodes a consensus-encoded block.
+    /// Scans `block`.
     ///
     /// Accepts exactly the bytes [`bitcoin::consensus::deserialize`] accepts, except that a block
     /// with no transactions is rejected, since every block has a coinbase. Each wtxid is the
-    /// double SHA-256 of the transaction's own bytes in `bytes`. That equals
-    /// [`compute_wtxid`](crate::compute_wtxid), since every encoding the decoder accepts is the one
+    /// double SHA-256 of the transaction's own bytes in `block`. That equals
+    /// [`compute_wtxid`](crate::compute_wtxid), since every encoding the scan accepts is the one
     /// it re-encodes to.
-    pub fn decode(bytes: &[u8]) -> Result<Self, EncodeError> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`L1BodyError::Malformed`](crate::L1BodyError::Malformed) if `block` is not a valid
+    /// encoding.
+    pub fn scan(block: &EncodedBlock) -> Result<Self, L1BodyError> {
+        Ok(Self::scan_bytes(&block.bytes)?)
+    }
+
+    fn scan_bytes(bytes: &[u8]) -> Result<Self, EncodeError> {
         let mut body = bytes;
         let header = Header::consensus_decode_from_finite_reader(&mut body)?;
         let tx_count = VarInt::consensus_decode_from_finite_reader(&mut body)?.0;
@@ -79,28 +139,12 @@ impl ScannedBlock {
         }
 
         Ok(Self {
-            bytes: bytes.to_vec(),
             header,
             coinbase,
             tag_candidates,
             wtxids,
             has_witness,
         })
-    }
-
-    /// Encodes `block` and decodes the result.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `block` has no transactions, or a witness over the decoder's 4 MB limit. Neither
-    /// happens for a block from a Bitcoin node.
-    pub fn from_block(block: &Block) -> Self {
-        Self::decode(&serialize(block)).expect("the block has a coinbase and decodable witnesses")
-    }
-
-    /// Decodes every transaction and returns the full block.
-    pub fn to_block(&self) -> Block {
-        deserialize(&self.bytes).expect("the bytes were checked when this was built")
     }
 
     /// Returns the block header.
@@ -132,33 +176,6 @@ impl ScannedBlock {
     }
 }
 
-/// Encodes as the block's consensus bytes. The other fields are left out, since decoding computes
-/// them.
-impl Encode for ScannedBlock {
-    fn is_ssz_fixed_len() -> bool {
-        false
-    }
-
-    fn ssz_bytes_len(&self) -> usize {
-        self.bytes.len()
-    }
-
-    fn ssz_append(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(&self.bytes);
-    }
-}
-
-/// Decodes with [`ScannedBlock::decode`].
-impl Decode for ScannedBlock {
-    fn is_ssz_fixed_len() -> bool {
-        false
-    }
-
-    fn from_ssz_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
-        Self::decode(bytes).map_err(|err| DecodeError::BytesInvalid(err.to_string()))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use bitcoin::{
@@ -177,11 +194,11 @@ mod tests {
         test_utils::{arb_block, arb_damage, starts_with_op_return},
     };
 
-    /// Decodes `bytes` with [`ScannedBlock::decode`] and with rust-bitcoin, and checks that
+    /// Decodes `bytes` with [`ScannedBlock::scan`] and with rust-bitcoin, and checks that
     /// both accept or both reject, and agree on every part of the block. A block with no
     /// transactions is the one case where only rust-bitcoin accepts.
     fn assert_decodes_like_rust_bitcoin(bytes: &[u8]) -> bool {
-        match (ScannedBlock::decode(bytes), deserialize::<Block>(bytes)) {
+        match (ScannedBlock::scan_bytes(bytes), deserialize::<Block>(bytes)) {
             (Ok(ours), Ok(theirs)) => {
                 let txs = &theirs.txdata;
                 let tag_candidates: Vec<_> = txs
@@ -204,7 +221,6 @@ mod tests {
                         .collect::<Vec<Digest>>()
                 );
                 assert_eq!(ours.has_witness(), has_witness);
-                assert_eq!(ours.to_block(), theirs);
                 true
             }
             (Err(_), Err(_)) => false,
@@ -235,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn test_scanned_block_decode() {
+    fn test_scanned_block() {
         let block = BtcMainnetSegment::load_full_block();
         let header = block.header;
         let bytes = serialize(&block);
@@ -308,11 +324,13 @@ mod tests {
         #[test]
         fn ssz_roundtrips_as_the_consensus_encoding(block in arb_block()) {
             let consensus_bytes = serialize(&block);
-            let block = ScannedBlock::from_block(&block);
+            let header = block.header;
+            let block = EncodedBlock::new(&block);
 
             prop_assert_eq!(block.ssz_bytes_len(), consensus_bytes.len());
             prop_assert_eq!(&block.as_ssz_bytes(), &consensus_bytes);
-            prop_assert_eq!(ScannedBlock::from_ssz_bytes(&consensus_bytes).unwrap(), block);
+            prop_assert_eq!(block.header().unwrap(), header);
+            prop_assert_eq!(EncodedBlock::from_ssz_bytes(&consensus_bytes).unwrap(), block);
         }
 
         /// Some damaged blocks still decode, for example when only a script byte changed. Both
