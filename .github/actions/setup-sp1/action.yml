@@ -25,6 +25,9 @@ runs:
       shell: bash
       env:
         LOCKFILE: ${{ inputs.lockfile }}
+        # sp1up looks up the toolchain release through the GitHub API. Without a
+        # token it shares the runner IP's anonymous rate limit and fails with 403.
+        SP1UP_TOKEN: ${{ github.token }}
       # The only env-file write appends a fixed, trusted dir ($HOME/.sp1/bin) to
       # PATH; persisting PATH across steps requires $GITHUB_PATH and there is no
       # user input, so the github-env finding is a false positive.
@@ -33,7 +36,7 @@ runs:
         VER="$(awk -F'"' '/^name = "sp1-build"$/{f=1;next} f&&/^version = /{print $2;exit}' "$LOCKFILE")"
         test -n "$VER" || { echo "::error::could not determine sp1-build version from $LOCKFILE"; exit 1; }
         curl -fsSL --proto '=https' --tlsv1.2 https://sp1.succinct.xyz | bash
-        ~/.sp1/bin/sp1up -v "v$VER"
+        GITHUB_TOKEN="$SP1UP_TOKEN" ~/.sp1/bin/sp1up -v "v$VER"
         echo "$HOME/.sp1/bin" >> "$GITHUB_PATH"
         echo "version=v$VER" >> "$GITHUB_OUTPUT"
 
