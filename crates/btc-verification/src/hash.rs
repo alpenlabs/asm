@@ -64,6 +64,16 @@ pub fn compute_block_hash(header: &Header) -> BlockHash {
     BlockHash::from_byte_array(Sha256d::new().hash(&buf).to_bytes())
 }
 
+/// Writes `tx` without its witness data, which is the encoding a txid hashes.
+///
+/// `writer` must not fail. The ones here write to memory or to a hasher.
+fn encode_without_witness(tx: &Transaction, writer: &mut impl Write) {
+    tx.version.consensus_encode(writer).unwrap();
+    tx.input.consensus_encode(writer).unwrap();
+    tx.output.consensus_encode(writer).unwrap();
+    tx.lock_time.consensus_encode(writer).unwrap();
+}
+
 /// Computes the [`Txid`] of `tx`.
 ///
 /// Equivalent to [`Transaction::compute_txid`], but uses [`sha2`] so the guest can use SP1's
@@ -74,12 +84,7 @@ pub fn compute_block_hash(header: &Header) -> BlockHash {
 /// segwit data, this will be equal to [`compute_wtxid`].
 pub fn compute_txid(tx: &Transaction) -> Txid {
     let mut writer = Sha256dWriter::new();
-
-    tx.version.consensus_encode(&mut writer).unwrap();
-    tx.input.consensus_encode(&mut writer).unwrap();
-    tx.output.consensus_encode(&mut writer).unwrap();
-    tx.lock_time.consensus_encode(&mut writer).unwrap();
-
+    encode_without_witness(tx, &mut writer);
     Txid::from_byte_array(writer.finalize_double().0)
 }
 
