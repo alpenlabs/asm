@@ -3,9 +3,7 @@ use strata_asm_common::{AnchorState, AuxData, HeaderVerificationState};
 use strata_asm_logs::extract_next_predicate_from_logs;
 use strata_asm_stf::AsmStfOutput;
 use strata_btc_types::BlockHashExt;
-use strata_btc_verification::{
-    TxidInclusionProof, compute_block_hash, get_relative_difficulty_adjustment_height,
-};
+use strata_btc_verification::{compute_block_hash, get_relative_difficulty_adjustment_height};
 use strata_identifiers::L1BlockCommitment;
 use strata_predicate::PredicateKey;
 use strata_service::ServiceState;
@@ -189,17 +187,8 @@ where
         let stf_span = tracing::debug_span!("asm.stf.process");
         let _stf_guard = stf_span.enter();
 
-        // The block comes from our own L1 source, so it has a coinbase and this is `Some`. It is
-        // `None` only for a block with no transactions, and the transition panics on one.
-        let coinbase_inclusion_proof = TxidInclusionProof::generate(&block.txdata, 0);
-
         target
-            .transition(
-                cur_state,
-                block,
-                &aux_data,
-                coinbase_inclusion_proof.as_ref(),
-            )
+            .transition(cur_state, block, &aux_data)
             .map(|output| (output, aux_data))
             .map_err(WorkerError::AsmError)
     }

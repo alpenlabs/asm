@@ -12,7 +12,7 @@ use strata_asm_common::{AnchorState, AsmManifest, AsmSpec, AuxData};
 use strata_asm_stf::{
     compute_asm_batch_transition, encode_block, AsmBlockInput, AsmStfBatchOutput,
 };
-use strata_btc_verification::{compute_block_hash, EncodedBlock, TxidInclusionProof};
+use strata_btc_verification::{compute_block_hash, EncodedBlock};
 use strata_predicate::PredicateKey;
 
 use super::{
@@ -27,8 +27,6 @@ pub struct BatchStepInput {
     block: EncodedBlock,
     /// Auxiliary data required to run the ASM STF.
     aux_data: AuxData,
-    /// Txid inclusion proof for the coinbase transaction.
-    coinbase_inclusion_proof: Option<TxidInclusionProof>,
 }
 
 impl From<&AsmStepInput> for BatchStepInput {
@@ -36,7 +34,6 @@ impl From<&AsmStepInput> for BatchStepInput {
         Self {
             block: encode_block(input.block()),
             aux_data: input.aux_data().clone(),
-            coinbase_inclusion_proof: TxidInclusionProof::generate(&input.block().txdata, 0),
         }
     }
 }
@@ -51,7 +48,6 @@ impl BatchStepInput {
         AsmBlockInput {
             block: &self.block,
             aux_data: &self.aux_data,
-            coinbase_inclusion_proof: self.coinbase_inclusion_proof.as_ref(),
         }
     }
 }

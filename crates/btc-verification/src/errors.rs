@@ -50,10 +50,6 @@ pub enum L1BodyError {
     #[error("coinbase has a witness commitment but the block has no witness data")]
     MissingWitnessData,
 
-    /// A witness commitment exists but no coinbase inclusion proof was provided.
-    #[error("missing coinbase inclusion proof for segwit block")]
-    MissingInclusionProof,
-
     /// The coinbase witness data is malformed (expected exactly one 32-byte element).
     #[error("invalid coinbase witness data")]
     InvalidCoinbaseWitness,
@@ -65,11 +61,6 @@ pub enum L1BodyError {
     /// The witness root does not commit to the witness data of the selected transactions.
     #[error("witness data does not match the witness root")]
     InvalidWitnessProof,
-
-    /// The coinbase inclusion proof is not for leaf 0 or does not verify against the header's
-    /// merkle root.
-    #[error("invalid coinbase inclusion proof")]
-    InvalidInclusionProof,
 
     /// The merkle root in the header does not match the computed merkle root.
     #[error("merkle root mismatch")]

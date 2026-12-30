@@ -47,7 +47,8 @@ impl AsmStepInput {
 
 /// Private input for a single ASM STF step.
 ///
-/// Released guests read this encoding, so it cannot change.
+/// Released guests read this encoding, so it cannot change. That is why it has the whole block and
+/// a proof for the coinbase. Those guests need both, but the current STF needs neither.
 #[derive(Clone, Debug, PartialEq, Encode, Decode)]
 pub struct SingleStepInput {
     /// The Bitcoin block, SSZ-encoded as the block's consensus bytes.
@@ -147,14 +148,8 @@ impl<S: AsmSpec> MohoProgram for AsmStfProgram<S> {
         input: &SingleStepInput,
     ) -> AsmStfOutput {
         let block = encode_block(&input.block);
-        compute_asm_transition(
-            spec,
-            pre_state,
-            &block,
-            &input.aux_data,
-            input.coinbase_inclusion_proof.as_ref(),
-        )
-        .unwrap_or_else(|e| panic!("asm: compute transition failed: {e}"))
+        compute_asm_transition(spec, pre_state, &block, &input.aux_data)
+            .unwrap_or_else(|e| panic!("asm: compute transition failed: {e}"))
     }
 
     fn extract_post_state(output: &Self::StepOutput) -> &Self::State {

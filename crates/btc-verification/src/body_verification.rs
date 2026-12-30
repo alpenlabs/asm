@@ -42,7 +42,6 @@ use crate::{
     ScannedBlock,
     block::WitnessProof,
     errors::L1BodyError,
-    inclusion_proof::TxidInclusionProof,
     merkle::{digest_merkle_root, merkle_root_from_shared_proof},
 };
 
@@ -50,8 +49,7 @@ use crate::{
 ///
 /// The txids of all transactions must give the header's merkle root. That covers everything but
 /// witness data. If the coinbase has a witness commitment, the witness data in `block` is checked
-/// against it, and `coinbase_inclusion_proof` must be valid. If it has none, there must be no
-/// witness data.
+/// against it. If it has none, there must be no witness data.
 ///
 /// # Returns
 ///
@@ -62,10 +60,7 @@ use crate::{
 /// # Errors
 ///
 /// Returns a [`L1BodyError`] if any of the integrity checks fail.
-pub fn check_block_integrity(
-    block: &ScannedBlock,
-    coinbase_inclusion_proof: Option<&TxidInclusionProof>,
-) -> Result<Buf32, L1BodyError> {
+pub fn check_block_integrity(block: &ScannedBlock) -> Result<Buf32, L1BodyError> {
     let coinbase = block.coinbase();
     if !coinbase.is_coinbase() {
         return Err(L1BodyError::NotCoinbase);
@@ -82,7 +77,6 @@ pub fn check_block_integrity(
     ) {
         (Some(commitment), Some(proof)) => {
             check_witness_data(block, commitment, proof)?;
-            check_coinbase_inclusion(block, coinbase_inclusion_proof)?;
             Ok(proof.root)
         }
         (Some(_), None) => Err(L1BodyError::MissingWitnessData),
@@ -90,19 +84,6 @@ pub fn check_block_integrity(
         (None, Some(_)) => Err(L1BodyError::UncommittedWitnessData),
         (None, None) => Ok(merkle_root.into()),
     }
-}
-
-/// Checks that `proof` puts the coinbase of `block` at leaf 0 of the header's merkle tree.
-fn check_coinbase_inclusion(
-    block: &ScannedBlock,
-    proof: Option<&TxidInclusionProof>,
-) -> Result<(), L1BodyError> {
-    let proof = proof.ok_or(L1BodyError::MissingInclusionProof)?;
-    let root = block.header().merkle_root.to_byte_array().into();
-    if proof.position() != 0 || !proof.verify(block.coinbase(), root, block.txids().len()) {
-        return Err(L1BodyError::InvalidInclusionProof);
-    }
-    Ok(())
 }
 
 /// Checks the witness data in `block` against `commitment`, which must come from its coinbase.
@@ -193,8 +174,7 @@ mod tests {
     };
 
     fn check_block_integrity(block: &Block) -> Result<Buf32, L1BodyError> {
-        let proof = TxidInclusionProof::generate(&block.txdata, 0);
-        super::check_block_integrity(&scan(block), proof.as_ref())
+        super::check_block_integrity(&scan(block))
     }
 
     #[test]
@@ -202,17 +182,6 @@ mod tests {
         let block = BtcMainnetSegment::load_full_block();
         let root = check_block_integrity(&block).unwrap();
         assert_eq!(root.0, block.witness_root().unwrap().to_byte_array());
-    }
-
-    #[test]
-    fn test_bad_coinbase_inclusion_proof_is_rejected() {
-        let block = BtcMainnetSegment::load_full_block();
-        let err = super::check_block_integrity(&scan(&block), None).unwrap_err();
-        assert!(matches!(err, L1BodyError::MissingInclusionProof), "{err}");
-
-        let other_tx = TxidInclusionProof::generate(&block.txdata, 1);
-        let err = super::check_block_integrity(&scan(&block), other_tx.as_ref()).unwrap_err();
-        assert!(matches!(err, L1BodyError::InvalidInclusionProof), "{err}");
     }
 
     /// Returns the mainnet block after `tamper` edits it.
@@ -231,11 +200,9 @@ mod tests {
 
     /// Checks the mainnet block as a dishonest prover would encode it.
     fn check_forged(tamper: impl FnOnce(&mut EncodedWitness)) -> Result<Buf32, L1BodyError> {
-        let block = BtcMainnetSegment::load_full_block();
-        let proof = TxidInclusionProof::generate(&block.txdata, 0);
-        let mut encoded = encode(&block);
+        let mut encoded = encode(&BtcMainnetSegment::load_full_block());
         tamper(encoded.witness.as_mut().expect("segwit block"));
-        super::check_block_integrity(&scan_encoded(&encoded), proof.as_ref())
+        super::check_block_integrity(&scan_encoded(&encoded))
     }
 
     fn scan_encoded(encoded: &EncodedBlock) -> ScannedBlock {
@@ -301,7 +268,7 @@ mod tests {
     fn test_missing_witness_data_is_rejected() {
         let mut encoded = encode(&BtcMainnetSegment::load_full_block());
         encoded.witness = None;
-        let err = super::check_block_integrity(&scan_encoded(&encoded), None).unwrap_err();
+        let err = super::check_block_integrity(&scan_encoded(&encoded)).unwrap_err();
         assert!(matches!(err, L1BodyError::MissingWitnessData), "{err}");
     }
 
