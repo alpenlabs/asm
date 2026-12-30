@@ -5,8 +5,10 @@ use std::fmt::Debug;
 use bitcoin::Block;
 use strata_asm_common::{AnchorState, AsmManifest, AsmResult, AsmSpec, AuxData, SpecId};
 use strata_asm_logs::extract_next_predicate_from_logs;
-use strata_asm_stf::{AsmPreProcessOutput, AsmStfOutput, compute_asm_transition, pre_process_asm};
-use strata_btc_verification::{EncodedBlock, TxidInclusionProof};
+use strata_asm_stf::{
+    AsmPreProcessOutput, AsmStfOutput, compute_asm_transition, encode_block, pre_process_asm,
+};
+use strata_btc_verification::TxidInclusionProof;
 use strata_identifiers::L1BlockCommitment;
 use strata_predicate::PredicateKey;
 
@@ -50,7 +52,7 @@ impl<S: AsmSpec + Debug + Send + Sync> AsmExecutor for S {
         aux: &AuxData,
         coinbase: Option<&TxidInclusionProof>,
     ) -> AsmResult<AsmStfOutput> {
-        compute_asm_transition(self, state, &EncodedBlock::new(block), aux, coinbase)
+        compute_asm_transition(self, state, &encode_block(block), aux, coinbase)
     }
 }
 

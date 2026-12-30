@@ -28,11 +28,9 @@ use strata_asm_proto_bridge_txs::{
     BRIDGE_SUBPROTOCOL_ID,
 };
 use strata_asm_spec::{construct_genesis_state, StrataAsmSpec, StrataAsmSpecV1};
-use strata_asm_stf::{compute_asm_transition, pre_process_asm};
+use strata_asm_stf::{compute_asm_transition, encode_block, pre_process_asm};
 use strata_btc_types::BlockHashExt;
-use strata_btc_verification::{
-    compute_block_hash, EncodedBlock, L1Anchor, L1BodyError, TxidInclusionProof,
-};
+use strata_btc_verification::{compute_block_hash, L1Anchor, L1BodyError, TxidInclusionProof};
 use strata_identifiers::L1BlockCommitment;
 use strata_l1_txfmt::ParseConfig;
 use strata_test_utils_arb::ArbitraryGenerator;
@@ -154,7 +152,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     let output = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &EncodedBlock::new(&untagged),
+        &encode_block(&untagged),
         &AuxData::default(),
         None,
     )
@@ -169,7 +167,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
         compute_asm_transition(
             &StrataAsmSpec,
             &unsupported,
-            &EncodedBlock::new(&untagged),
+            &encode_block(&untagged),
             &AuxData::default(),
             None,
         )
@@ -195,7 +193,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     let output = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &EncodedBlock::new(&malicious),
+        &encode_block(&malicious),
         &AuxData::default(),
         None,
     )
@@ -219,7 +217,7 @@ fn body_not_committed_by_the_header_is_rejected() {
     let err = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &EncodedBlock::new(&block),
+        &encode_block(&block),
         &AuxData::default(),
         None,
     )
@@ -245,7 +243,7 @@ fn segwit_coinbase_not_committed_by_the_header_is_rejected() {
         compute_asm_transition(
             &StrataAsmSpec,
             &genesis,
-            &EncodedBlock::new(block),
+            &encode_block(block),
             &AuxData::default(),
             Some(&proof),
         )
@@ -285,7 +283,7 @@ where
     );
     let old_snapshot = old.clone();
     let block = mine_child_block(parent, untagged_coinbase());
-    let encoded = EncodedBlock::new(&block);
+    let encoded = encode_block(&block);
     for source in [&old, &direct] {
         let prepared = successor.prepare(source);
         assert_eq!(successor.prepare(&prepared), prepared);

@@ -22,9 +22,9 @@ use strata_asm_proof_impl::{
     test_utils::create_moho_state,
 };
 use strata_asm_spec::StrataAsmSpec;
-use strata_asm_stf::compute_asm_transition;
+use strata_asm_stf::{compute_asm_transition, encode_block};
 use strata_asm_worker::WorkerError;
-use strata_btc_verification::{EncodedBlock, TxidInclusionProof};
+use strata_btc_verification::TxidInclusionProof;
 use strata_predicate::PredicateKey;
 
 /// Verifies ASM predicate updates emit an `AsmStfUpdate` log in the manifest after activation.
@@ -152,7 +152,7 @@ async fn test_proof_program_reflects_predicate_update() {
     let stf_output = compute_asm_transition(
         &StrataAsmSpec,
         &pre_anchor_state,
-        &EncodedBlock::new(step_input.block()),
+        &encode_block(step_input.block()),
         step_input.aux_data(),
         Some(&coinbase_inclusion_proof),
     )

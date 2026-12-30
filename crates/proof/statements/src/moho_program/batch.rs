@@ -9,7 +9,9 @@ use moho_runtime_interface::MohoProgram;
 use moho_types::{ExportState, InnerStateCommitment, StateReference};
 use ssz_derive::{Decode, Encode};
 use strata_asm_common::{AnchorState, AsmManifest, AsmSpec, AuxData};
-use strata_asm_stf::{compute_asm_batch_transition, AsmBlockInput, AsmStfBatchOutput};
+use strata_asm_stf::{
+    compute_asm_batch_transition, encode_block, AsmBlockInput, AsmStfBatchOutput,
+};
 use strata_btc_verification::{compute_block_hash, EncodedBlock, TxidInclusionProof};
 use strata_predicate::PredicateKey;
 
@@ -21,7 +23,7 @@ use super::{
 /// One block of an [`AsmStepBatch`].
 #[derive(Clone, Debug, PartialEq, Encode, Decode)]
 pub struct BatchStepInput {
-    /// The Bitcoin block, SSZ-encoded as the block's consensus bytes.
+    /// The Bitcoin block, without the witness data the STF ignores.
     block: EncodedBlock,
     /// Auxiliary data required to run the ASM STF.
     aux_data: AuxData,
@@ -32,7 +34,7 @@ pub struct BatchStepInput {
 impl From<&AsmStepInput> for BatchStepInput {
     fn from(input: &AsmStepInput) -> Self {
         Self {
-            block: EncodedBlock::new(input.block()),
+            block: encode_block(input.block()),
             aux_data: input.aux_data().clone(),
             coinbase_inclusion_proof: TxidInclusionProof::generate(&input.block().txdata, 0),
         }

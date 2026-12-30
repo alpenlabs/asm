@@ -20,9 +20,9 @@ use strata_asm_proof_impl::{
     test_utils::create_moho_state,
 };
 use strata_asm_spec::StrataAsmSpec;
-use strata_asm_stf::compute_asm_transition;
+use strata_asm_stf::{compute_asm_transition, encode_block};
 use strata_asm_worker::ManifestMmrStore;
-use strata_btc_verification::{EncodedBlock, TxidInclusionProof};
+use strata_btc_verification::TxidInclusionProof;
 use strata_predicate::PredicateKey;
 
 /// A manifest hash whose MMR proof does not verify against the proven history
@@ -54,7 +54,7 @@ async fn test_forged_manifest_hash_is_rejected() {
     let block_hash = harness.mine_block(None).await.unwrap();
     let block = harness.get_block(block_hash).await.unwrap();
     let coinbase_proof = TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
-    let encoded_block = EncodedBlock::new(&block);
+    let encoded_block = encode_block(&block);
 
     let genuine = AuxData::new(
         vec![VerifiableManifestHash::new(genuine_hash, proof.clone())],
