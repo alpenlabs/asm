@@ -11,7 +11,10 @@ use zkaleido::{
 use zkaleido_native_adapter::NativeHost;
 
 use crate::{
-    moho_program::{batch::AsmStepBatch, single::AsmStepInput},
+    moho_program::{
+        batch::AsmStepBatch,
+        single::{AsmStepInput, SingleStepInput},
+    },
     statements::{process_asm_stf, process_asm_stf_batch},
 };
 
@@ -45,10 +48,10 @@ impl AsmStepFormat {
     }
 
     /// Encodes the blocks' inputs as the step payload of a runtime input.
-    fn encode_steps(self, steps: &AsmStepBatch) -> Vec<u8> {
+    fn encode_steps(self, steps: &[AsmStepInput]) -> Vec<u8> {
         match self {
-            Self::Single => steps.steps()[0].as_ssz_bytes(),
-            Self::Batch => steps.as_ssz_bytes(),
+            Self::Single => SingleStepInput::from(&steps[0]).as_ssz_bytes(),
+            Self::Batch => AsmStepBatch::new(steps).as_ssz_bytes(),
         }
     }
 }
@@ -63,7 +66,7 @@ pub struct AsmStfProofInput {
     format: AsmStepFormat,
     moho_pre_state: MohoState,
     anchor_pre_state: AnchorState,
-    steps: AsmStepBatch,
+    steps: Vec<AsmStepInput>,
 }
 
 impl AsmStfProofInput {
@@ -89,7 +92,7 @@ impl AsmStfProofInput {
             format,
             moho_pre_state,
             anchor_pre_state,
-            steps: AsmStepBatch::new(steps),
+            steps,
         }
     }
 
@@ -221,7 +224,7 @@ mod tests {
     /// from the same pre-state.
     fn create_proof_inputs<const N: usize>(formats: [AsmStepFormat; N]) -> [AsmStfProofInput; N] {
         let step_input = create_asm_step_input();
-        let inner_pre_state = create_genesis_anchor_state(&step_input.block().to_block());
+        let inner_pre_state = create_genesis_anchor_state(step_input.block());
         let moho_pre_state = create_moho_state(&inner_pre_state, PredicateKey::always_accept());
         formats.map(|format| {
             AsmStfProofInput::new(
@@ -254,7 +257,7 @@ mod tests {
     #[should_panic(expected = "cannot carry 2 blocks")]
     fn single_step_input_rejects_a_second_block() {
         let step_input = create_asm_step_input();
-        let inner_pre_state = create_genesis_anchor_state(&step_input.block().to_block());
+        let inner_pre_state = create_genesis_anchor_state(step_input.block());
         let moho_pre_state = create_moho_state(&inner_pre_state, PredicateKey::always_accept());
 
         AsmStfProofInput::new(

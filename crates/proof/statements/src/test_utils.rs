@@ -10,7 +10,7 @@ use strata_asm_common::{AnchorState, AuxData};
 use strata_asm_params::AsmGenesisParams;
 use strata_asm_spec::construct_genesis_state;
 use strata_btc_types::BlockHashExt;
-use strata_btc_verification::{L1Anchor, TxidInclusionProof};
+use strata_btc_verification::L1Anchor;
 use strata_identifiers::L1BlockCommitment;
 use strata_predicate::PredicateKey;
 use strata_test_utils_arb::ArbitraryGenerator;
@@ -18,11 +18,9 @@ use strata_test_utils_btc::BtcMainnetSegment;
 
 use crate::moho_program::{compute_anchor_state_commitment, single::AsmStepInput};
 
-/// Creates a single-step input from a fixed test Bitcoin block.
+/// Creates the input for one block from a fixed test Bitcoin block.
 pub fn create_asm_step_input() -> AsmStepInput {
-    let block = BtcMainnetSegment::load_full_block();
-    let coinbase_inclusion_proof = TxidInclusionProof::generate(&block.txdata, 0);
-    AsmStepInput::new(block, AuxData::default(), coinbase_inclusion_proof)
+    AsmStepInput::new(BtcMainnetSegment::load_full_block(), AuxData::default())
 }
 
 /// Builds an [`L1Anchor`] whose tip is the parent of `block`.

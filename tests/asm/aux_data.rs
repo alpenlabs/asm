@@ -94,7 +94,7 @@ async fn test_forged_manifest_hash_is_rejected() {
         "unexpected error: {err:?}"
     );
 
-    let step_input = AsmStepInput::new(block, forged, Some(coinbase_proof));
+    let step_input = AsmStepInput::new(block, forged);
     let input = AsmStfProofInput::new(
         AsmStepFormat::Single,
         create_moho_state(&pre_state, PredicateKey::always_accept()),

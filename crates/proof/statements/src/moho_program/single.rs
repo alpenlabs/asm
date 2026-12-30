@@ -1,6 +1,6 @@
 //! Single-block ASM STF program for the Moho runtime.
 //!
-//! [`AsmStfProgram`] proves one L1 block per step, reading an [`AsmStepInput`].
+//! [`AsmStfProgram`] proves one L1 block per step, reading a [`SingleStepInput`].
 use std::marker::PhantomData;
 
 use bitcoin::{hashes::Hash, Block};
@@ -8,7 +8,7 @@ use moho_runtime_interface::MohoProgram;
 use moho_types::{ExportState, InnerStateCommitment, StateReference};
 use ssz_derive::{Decode, Encode};
 use strata_asm_common::{AnchorState, AsmSpec, AuxData};
-use strata_asm_stf::{compute_asm_transition, AsmBlockInput, AsmStfOutput};
+use strata_asm_stf::{compute_asm_transition, AsmStfOutput};
 use strata_btc_verification::{compute_block_hash, ScannedBlock, TxidInclusionProof};
 use strata_predicate::PredicateKey;
 
@@ -17,36 +17,25 @@ use super::{
     extract_next_predicate_from_logs,
 };
 
-/// Private input for a single ASM STF step.
+/// The input for one L1 block, as the host builds it.
 ///
-/// Contains the full L1 Bitcoin block and auxiliary data required to execute the state
-/// transition.
-#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+/// It has no encoding of its own, since guests read different ones. A single-block guest reads a
+/// [`SingleStepInput`], and a batch guest reads a
+/// [`BatchStepInput`](super::batch::BatchStepInput) for each block.
+#[derive(Clone, Debug, PartialEq)]
 pub struct AsmStepInput {
-    /// The Bitcoin block, SSZ-encoded as the block's consensus bytes.
-    block: ScannedBlock,
-    /// SSZ-encoded auxiliary data required to run the ASM STF.
+    block: Block,
     aux_data: AuxData,
-    /// Optional txid inclusion proof for the coinbase transaction.
-    coinbase_inclusion_proof: Option<TxidInclusionProof>,
 }
 
 impl AsmStepInput {
-    /// Creates a new Moho step input.
-    pub fn new(
-        block: Block,
-        aux_data: AuxData,
-        coinbase_inclusion_proof: Option<TxidInclusionProof>,
-    ) -> Self {
-        Self {
-            block: ScannedBlock::from_block(&block),
-            aux_data,
-            coinbase_inclusion_proof,
-        }
+    /// Creates the input for `block`.
+    pub fn new(block: Block, aux_data: AuxData) -> Self {
+        Self { block, aux_data }
     }
 
     /// Returns the block being processed.
-    pub fn block(&self) -> &ScannedBlock {
+    pub fn block(&self) -> &Block {
         &self.block
     }
 
@@ -54,35 +43,71 @@ impl AsmStepInput {
     pub fn aux_data(&self) -> &AuxData {
         &self.aux_data
     }
+}
 
-    /// Computes the state reference.
-    ///
-    /// In concrete terms, this just computes the blkid/blockhash.
-    pub fn compute_ref(&self) -> StateReference {
-        let raw_ref = compute_block_hash(self.block.header());
-        StateReference::new(raw_ref.to_byte_array())
+/// Private input for a single ASM STF step.
+///
+/// Released guests read this encoding, so it cannot change.
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub struct SingleStepInput {
+    /// The Bitcoin block, SSZ-encoded as the block's consensus bytes.
+    #[ssz(with = "block_ssz")]
+    block: Block,
+    /// Auxiliary data required to run the ASM STF.
+    aux_data: AuxData,
+    /// Txid inclusion proof for the coinbase transaction.
+    coinbase_inclusion_proof: Option<TxidInclusionProof>,
+}
+
+impl From<&AsmStepInput> for SingleStepInput {
+    fn from(input: &AsmStepInput) -> Self {
+        Self {
+            block: input.block.clone(),
+            aux_data: input.aux_data.clone(),
+            coinbase_inclusion_proof: TxidInclusionProof::generate(&input.block.txdata, 0),
+        }
+    }
+}
+
+#[expect(unreachable_pub, reason = "used by ssz_derive field adapters")]
+mod block_ssz {
+    pub mod encode {
+        use bitcoin::{consensus::Encodable, Block};
+        use ssz::BYTES_PER_LENGTH_OFFSET;
+
+        pub fn is_ssz_fixed_len() -> bool {
+            false
+        }
+
+        pub fn ssz_fixed_len() -> usize {
+            BYTES_PER_LENGTH_OFFSET
+        }
+
+        pub fn ssz_bytes_len(block: &Block) -> usize {
+            block.total_size()
+        }
+
+        pub fn ssz_append(block: &Block, buf: &mut Vec<u8>) {
+            block
+                .consensus_encode(buf)
+                .expect("writing to a Vec cannot fail");
+        }
     }
 
-    /// Computes the previous state reference from the input.
-    ///
-    /// In concrete terms, this just extracts the parent blkid from the block's
-    /// header.
-    pub fn compute_prev_ref(&self) -> StateReference {
-        let parent_ref = self.block.header().prev_blockhash.to_byte_array();
-        StateReference::new(parent_ref)
-    }
+    pub mod decode {
+        use bitcoin::{consensus::deserialize, Block};
+        use ssz::{DecodeError, BYTES_PER_LENGTH_OFFSET};
 
-    /// Returns the optional coinbase inclusion proof.
-    pub fn coinbase_inclusion_proof(&self) -> Option<&TxidInclusionProof> {
-        self.coinbase_inclusion_proof.as_ref()
-    }
+        pub fn is_ssz_fixed_len() -> bool {
+            false
+        }
 
-    /// Borrows this input in the form the STF takes.
-    pub fn as_block_input(&self) -> AsmBlockInput<'_> {
-        AsmBlockInput {
-            block: &self.block,
-            aux_data: &self.aux_data,
-            coinbase_inclusion_proof: self.coinbase_inclusion_proof.as_ref(),
+        pub fn ssz_fixed_len() -> usize {
+            BYTES_PER_LENGTH_OFFSET
+        }
+
+        pub fn from_ssz_bytes(bytes: &[u8]) -> Result<Block, DecodeError> {
+            deserialize(bytes).map_err(|err| DecodeError::BytesInvalid(err.to_string()))
         }
     }
 }
@@ -98,31 +123,36 @@ pub struct AsmStfProgram<S>(PhantomData<S>);
 impl<S: AsmSpec> MohoProgram for AsmStfProgram<S> {
     type State = AnchorState;
 
-    type StepInput = AsmStepInput;
+    type StepInput = SingleStepInput;
 
     type Spec = S;
 
     type StepOutput = AsmStfOutput;
 
-    fn compute_input_reference(input: &AsmStepInput) -> StateReference {
-        input.compute_ref()
+    fn compute_input_reference(input: &SingleStepInput) -> StateReference {
+        StateReference::new(compute_block_hash(&input.block.header).to_byte_array())
     }
 
     fn extract_prev_reference(input: &Self::StepInput) -> StateReference {
-        input.compute_prev_ref()
+        StateReference::new(input.block.header.prev_blockhash.to_byte_array())
     }
 
     fn compute_state_commitment(state: &AnchorState) -> InnerStateCommitment {
         compute_anchor_state_commitment(state)
     }
 
-    fn process_transition(pre_state: &AnchorState, spec: &S, input: &AsmStepInput) -> AsmStfOutput {
+    fn process_transition(
+        pre_state: &AnchorState,
+        spec: &S,
+        input: &SingleStepInput,
+    ) -> AsmStfOutput {
+        let block = ScannedBlock::from_block(&input.block);
         compute_asm_transition(
             spec,
             pre_state,
-            input.block(),
-            input.aux_data(),
-            input.coinbase_inclusion_proof(),
+            &block,
+            &input.aux_data,
+            input.coinbase_inclusion_proof.as_ref(),
         )
         .unwrap_or_else(|e| panic!("asm: compute transition failed: {e}"))
     }
@@ -155,8 +185,7 @@ mod tests {
         let block = BtcMainnetSegment::load_blocks()
             .remove(&40_321)
             .expect("fixture block");
-        let proof = TxidInclusionProof::generate(&block.txdata, 0);
-        let input = AsmStepInput::new(block, AuxData::default(), proof);
+        let input = SingleStepInput::from(&AsmStepInput::new(block, AuxData::default()));
         let expected = concat!(
             // Offsets of the three fields.
             "0c000000e4000000ec000000",
@@ -180,7 +209,7 @@ mod tests {
         assert_eq!(hex, expected);
 
         // A full segwit block, whose proof has siblings.
-        let bytes = create_asm_step_input().as_ssz_bytes();
+        let bytes = SingleStepInput::from(&create_asm_step_input()).as_ssz_bytes();
         assert_eq!(bytes.len(), 1_586_846);
         assert_eq!(
             sha256::Hash::hash(&bytes).to_string(),
@@ -189,14 +218,10 @@ mod tests {
     }
 
     #[test]
-    fn test_ssz_roundtrip() {
-        let block = BtcMainnetSegment::load_full_block();
-        let input = AsmStepInput::new(block, AuxData::new(vec![], vec![]), None);
-
-        let serialized = input.as_ssz_bytes();
-        let decoded = AsmStepInput::from_ssz_bytes(&serialized).unwrap();
-
-        assert_eq!(input.block(), decoded.block());
-        assert_eq!(input.aux_data(), decoded.aux_data());
+    fn ssz_roundtrip() {
+        let input = SingleStepInput::from(&create_asm_step_input());
+        let bytes = input.as_ssz_bytes();
+        assert_eq!(bytes.len(), input.ssz_bytes_len());
+        assert_eq!(SingleStepInput::from_ssz_bytes(&bytes).unwrap(), input);
     }
 }
