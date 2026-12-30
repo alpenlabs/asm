@@ -7,6 +7,7 @@ use std::marker::PhantomData;
 use bitcoin::{hashes::Hash, Block};
 use moho_runtime_interface::MohoProgram;
 use moho_types::{ExportState, InnerStateCommitment, StateReference};
+use ssz::{view::DecodeView, Decode, DecodeError};
 use ssz_derive::{Decode, Encode};
 use strata_asm_common::{AnchorState, AsmSpec, AuxData};
 use strata_asm_stf::{compute_asm_transition, AsmBlockInput, AsmStfOutput};
@@ -64,6 +65,13 @@ pub struct ScannedStepInput {
     coinbase_inclusion_proof: Option<TxidInclusionProof>,
 }
 
+/// Nothing is left to borrow, since the block is scanned while it is decoded.
+impl<'a> DecodeView<'a> for ScannedStepInput {
+    fn from_ssz_bytes(bytes: &'a [u8]) -> Result<Self, DecodeError> {
+        Decode::from_ssz_bytes(bytes)
+    }
+}
+
 impl ScannedStepInput {
     /// Returns the block being processed.
     pub fn block(&self) -> &ScannedBlock {
@@ -118,7 +126,7 @@ pub struct AsmStfProgram<S>(PhantomData<S>);
 impl<S: AsmSpec> MohoProgram for AsmStfProgram<S> {
     type State = AnchorState;
 
-    type StepInput = ScannedStepInput;
+    type StepInput<'a> = ScannedStepInput;
 
     type Spec = S;
 
@@ -128,7 +136,7 @@ impl<S: AsmSpec> MohoProgram for AsmStfProgram<S> {
         input.compute_ref()
     }
 
-    fn extract_prev_reference(input: &Self::StepInput) -> StateReference {
+    fn extract_prev_reference(input: &ScannedStepInput) -> StateReference {
         input.compute_prev_ref()
     }
 
@@ -191,7 +199,7 @@ mod block_ssz {
 
 #[cfg(test)]
 mod tests {
-    use ssz::{Decode, Encode};
+    use ssz::Encode;
 
     use super::*;
     use crate::test_utils::create_asm_step_input;
@@ -202,7 +210,7 @@ mod tests {
         let bytes = input.as_ssz_bytes();
         assert_eq!(bytes.len(), input.ssz_bytes_len());
 
-        let decoded = ScannedStepInput::from_ssz_bytes(&bytes).unwrap();
+        let decoded = <ScannedStepInput as Decode>::from_ssz_bytes(&bytes).unwrap();
 
         assert_eq!(decoded.block(), &ScannedBlock::from_block(input.block()));
         assert_eq!(decoded.aux_data, input.aux_data);

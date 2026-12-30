@@ -6,6 +6,7 @@ use std::marker::PhantomData;
 
 use moho_runtime_interface::MohoProgram;
 use moho_types::{ExportState, InnerStateCommitment, StateReference};
+use ssz::{view::DecodeView, Decode, DecodeError};
 use ssz_derive::{Decode, Encode};
 use strata_asm_common::{AnchorState, AsmManifest, AsmSpec};
 use strata_asm_stf::{compute_asm_batch_transition, AsmStfBatchOutput};
@@ -45,6 +46,13 @@ impl AsmStepBatch {
 #[derive(Clone, Debug, PartialEq, Decode)]
 pub struct ScannedStepBatch {
     steps: Vec<ScannedStepInput>,
+}
+
+/// Nothing is left to borrow, since the block is scanned while it is decoded.
+impl<'a> DecodeView<'a> for ScannedStepBatch {
+    fn from_ssz_bytes(bytes: &'a [u8]) -> Result<Self, DecodeError> {
+        Decode::from_ssz_bytes(bytes)
+    }
 }
 
 impl ScannedStepBatch {
@@ -91,7 +99,7 @@ pub struct AsmStfBatchProgram<S>(PhantomData<S>);
 impl<S: AsmSpec> MohoProgram for AsmStfBatchProgram<S> {
     type State = AnchorState;
 
-    type StepInput = ScannedStepBatch;
+    type StepInput<'a> = ScannedStepBatch;
 
     type Spec = S;
 
@@ -169,7 +177,7 @@ mod tests {
     use bitcoin::{Block, Network};
     use moho_runtime_impl::{compute_moho_attestation, RuntimeInputRef};
     use moho_types::{MohoState, StepMohoAttestation};
-    use ssz::{Decode, Encode};
+    use ssz::Encode;
     use strata_asm_common::{AsmError, AsmLogEntry, AuxData};
     use strata_asm_logs::{AsmStfUpdate, ExportExtraDataUpdate, NewExportEntry};
     use strata_asm_params::AsmGenesisParams;
@@ -233,7 +241,7 @@ mod tests {
 
     /// Decodes `step` the way the program does.
     fn scan(step: &AsmStepInput) -> ScannedStepInput {
-        ScannedStepInput::from_ssz_bytes(&step.as_ssz_bytes()).unwrap()
+        <ScannedStepInput as Decode>::from_ssz_bytes(&step.as_ssz_bytes()).unwrap()
     }
 
     fn attest_batch(
