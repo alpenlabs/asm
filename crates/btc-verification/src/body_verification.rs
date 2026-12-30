@@ -207,60 +207,46 @@ mod tests {
         test_utils::{arb_bytes, arb_distinct_txs, scan},
     };
 
-    fn check_block_integrity(
-        block: &Block,
-        coinbase_inclusion_proof: Option<&TxidInclusionProof>,
-    ) -> Result<Buf32, L1BodyError> {
-        super::check_block_integrity(&scan(block), coinbase_inclusion_proof)
+    fn check_block_integrity(block: &Block) -> Result<Buf32, L1BodyError> {
+        let proof = TxidInclusionProof::generate(&block.txdata, 0);
+        super::check_block_integrity(&scan(block), proof.as_ref())
     }
 
     #[test]
     fn test_block_with_valid_witness() {
         let block = BtcMainnetSegment::load_full_block();
-        let coinbase_inclusion_proof =
-            TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
-        check_block_integrity(&block, Some(&coinbase_inclusion_proof)).unwrap();
+        let root = check_block_integrity(&block).unwrap();
+        assert_eq!(root.0, block.witness_root().unwrap().to_byte_array());
     }
 
     #[test]
-    fn test_block_with_invalid_coinbase_inclusion_proof() {
+    fn test_bad_coinbase_inclusion_proof_is_rejected() {
         let block = BtcMainnetSegment::load_full_block();
-        let err = check_block_integrity(&block, None).unwrap_err();
-        assert!(matches!(err, L1BodyError::MissingInclusionProof));
+        let err = super::check_block_integrity(&scan(&block), None).unwrap_err();
+        assert!(matches!(err, L1BodyError::MissingInclusionProof), "{err}");
+
+        let other_tx = TxidInclusionProof::generate(&block.txdata, 1);
+        let err = super::check_block_integrity(&scan(&block), other_tx.as_ref()).unwrap_err();
+        assert!(matches!(err, L1BodyError::InvalidInclusionProof), "{err}");
     }
 
-    #[test]
-    fn test_block_with_valid_inclusion_proof_of_other_tx() {
-        let block = BtcMainnetSegment::load_full_block();
-        let non_coinbase_inclusion_proof =
-            TxidInclusionProof::generate(&block.txdata, 1).expect("valid index");
-        let err = check_block_integrity(&block, Some(&non_coinbase_inclusion_proof)).unwrap_err();
-        assert!(matches!(err, L1BodyError::InvalidInclusionProof));
-    }
-
-    /// Returns the mainnet block and its coinbase proof after `tamper` edits the block.
+    /// Returns the mainnet block after `tamper` edits it.
     ///
-    /// `tamper` may change only witnesses. Txids do not cover those, so the proof must still
-    /// verify, which leaves the witness checks as the only ones that can reject the block.
-    fn block_with_tampered_witness(tamper: impl FnOnce(&mut Block)) -> (Block, TxidInclusionProof) {
+    /// `tamper` may change only witnesses. Txids do not cover those, so the merkle root must still
+    /// match, which leaves the witness checks as the only ones that can reject the block.
+    fn block_with_tampered_witness(tamper: impl FnOnce(&mut Block)) -> Block {
         let mut block = BtcMainnetSegment::load_full_block();
         tamper(&mut block);
-
-        let proof = TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
         assert!(
-            proof.verify(
-                &block.txdata[0],
-                block.header.merkle_root.to_byte_array().into(),
-                block.txdata.len(),
-            ),
-            "the header must still commit to the coinbase, or this test proves nothing"
+            block.check_merkle_root(),
+            "the header must still commit to the txids, or this test proves nothing"
         );
-        (block, proof)
+        block
     }
 
     #[test]
     fn test_changed_witness_is_rejected() {
-        let (block, proof) = block_with_tampered_witness(|block| {
+        let block = block_with_tampered_witness(|block| {
             let input = block.txdata[1..]
                 .iter_mut()
                 .flat_map(|tx| &mut tx.input)
@@ -269,7 +255,7 @@ mod tests {
             input.witness.push([0]);
         });
 
-        let err = check_block_integrity(&block, Some(&proof)).unwrap_err();
+        let err = check_block_integrity(&block).unwrap_err();
         assert!(
             matches!(err, L1BodyError::WitnessCommitmentMismatch),
             "{err}"
@@ -280,14 +266,14 @@ mod tests {
     /// reserved value.
     #[test]
     fn test_changed_reserved_value_is_rejected() {
-        let (block, proof) = block_with_tampered_witness(|block| {
+        let block = block_with_tampered_witness(|block| {
             let witness = &mut block.txdata[0].input[0].witness;
             let mut reserved_value = witness.nth(0).expect("reserved value").to_vec();
             reserved_value[0] ^= 1;
             *witness = Witness::from_slice(&[reserved_value]);
         });
 
-        let err = check_block_integrity(&block, Some(&proof)).unwrap_err();
+        let err = check_block_integrity(&block).unwrap_err();
         assert!(
             matches!(err, L1BodyError::WitnessCommitmentMismatch),
             "{err}"
@@ -298,11 +284,11 @@ mod tests {
     fn test_malformed_coinbase_witness_is_rejected() {
         let cases: [&[&[u8]]; 4] = [&[], &[&[0; 32], &[0; 32]], &[&[0; 31]], &[&[0; 33]]];
         for items in cases {
-            let (block, proof) = block_with_tampered_witness(|block| {
+            let block = block_with_tampered_witness(|block| {
                 block.txdata[0].input[0].witness = Witness::from_slice(items);
             });
 
-            let err = check_block_integrity(&block, Some(&proof)).unwrap_err();
+            let err = check_block_integrity(&block).unwrap_err();
             assert!(
                 matches!(err, L1BodyError::InvalidCoinbaseWitness),
                 "items={items:?}: {err}"
@@ -318,7 +304,7 @@ mod tests {
         let proof = TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
         block.txdata[0].output[0].value += bitcoin::Amount::ONE_SAT;
 
-        let err = check_block_integrity(&block, Some(&proof)).unwrap_err();
+        let err = super::check_block_integrity(&scan(&block), Some(&proof)).unwrap_err();
         assert!(matches!(err, L1BodyError::InvalidInclusionProof), "{err}");
     }
 
@@ -327,7 +313,7 @@ mod tests {
         let mut block = BtcMainnetSegment::load_full_block();
         block.txdata.remove(0);
 
-        let err = check_block_integrity(&block, None).unwrap_err();
+        let err = check_block_integrity(&block).unwrap_err();
         assert!(matches!(err, L1BodyError::NotCoinbase), "{err}");
     }
 
@@ -362,13 +348,8 @@ mod tests {
         let btc_chain = BtcMainnetSegment::load();
         let block = btc_chain.get_block_at(40321).unwrap();
 
-        // Verify with an empty inclusion proof.
-        check_block_integrity(&block, None).unwrap();
-
-        // Verify with a valid inclusion proof.
-        let valid_inclusion_proof =
-            TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
-        check_block_integrity(&block, Some(&valid_inclusion_proof)).unwrap();
+        let root = check_block_integrity(&block).unwrap();
+        assert_eq!(root.0, block.header.merkle_root.to_byte_array());
     }
 
     /// Number of trailing transactions to repeat so that the merkle root does not change.
@@ -486,7 +467,7 @@ mod tests {
         #[test]
         fn honest_legacy_block_is_accepted(tx_count in 1..100usize) {
             let block = legacy_block(tx_count);
-            let root = check_block_integrity(&block, None).expect("the honest block verifies");
+            let root = check_block_integrity(&block).expect("the honest block verifies");
             prop_assert_eq!(root.0, block.header.merkle_root.to_byte_array());
         }
 
@@ -496,7 +477,7 @@ mod tests {
             let mut block = legacy_block(tx_count);
             block.txdata[idx.index(tx_count)].output[0].value += bitcoin::Amount::ONE_SAT;
 
-            let err = check_block_integrity(&block, None).unwrap_err();
+            let err = check_block_integrity(&block).unwrap_err();
             prop_assert!(matches!(err, L1BodyError::MerkleRootMismatch), "{}", err);
         }
 
@@ -520,7 +501,7 @@ mod tests {
             );
 
             // Which leaves the duplicate check as the only thing that can reject it.
-            let err = check_block_integrity(&mutated, None).unwrap_err();
+            let err = check_block_integrity(&mutated).unwrap_err();
             prop_assert!(
                 matches!(err, L1BodyError::MerkleRoot(MerkleRootError::EqualSiblings)),
                 "{}",
@@ -547,38 +528,25 @@ mod tests {
                 "witness edits must not change the txid merkle root"
             );
 
-            let err = check_block_integrity(&block, None).unwrap_err();
+            let err = check_block_integrity(&block).unwrap_err();
             prop_assert!(matches!(err, L1BodyError::UncommittedWitnessData), "{}", err);
         }
     }
 
-    /// The same mutation on the segwit path, which never compares the txid merkle root directly.
-    ///
-    /// Every other check still passes on the mutated body — the witness commitment matches and the
-    /// coinbase inclusion proof verifies against the real header — so the duplicate check is the
-    /// only thing standing between the ASM and a body Bitcoin would reject.
+    /// The same mutation on a block with a witness commitment.
     #[test]
     fn test_merkle_mutation_rejected_segwit() {
         let block = BtcMainnetSegment::load_full_block();
-        let proof = TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
-        check_block_integrity(&block, Some(&proof)).expect("the honest block verifies");
+        check_block_integrity(&block).expect("the honest block verifies");
 
         let mutated = mutate(&block);
         assert!(mutated.txdata.len() > block.txdata.len(), "the body grew");
-
-        // The coinbase inclusion proof is unchanged and still verifies at the new transaction
-        // count: the mutation leaves the tree depth alone, because an odd node count is never a
-        // power of two.
         assert!(
-            proof.verify(
-                &mutated.txdata[0],
-                mutated.header.merkle_root.to_byte_array().into(),
-                mutated.txdata.len(),
-            ),
-            "the mutated body must still satisfy the coinbase inclusion proof"
+            mutated.check_merkle_root(),
+            "the mutation must not change the merkle root, or this test proves nothing"
         );
 
-        let err = check_block_integrity(&mutated, Some(&proof)).unwrap_err();
+        let err = check_block_integrity(&mutated).unwrap_err();
         assert!(
             matches!(err, L1BodyError::MerkleRoot(MerkleRootError::EqualSiblings)),
             "{err}"
@@ -609,7 +577,7 @@ mod tests {
             "the proof must verify against the header, or this test proves nothing"
         );
 
-        let err = check_block_integrity(&block, Some(&proof)).unwrap_err();
+        let err = super::check_block_integrity(&scan(&block), Some(&proof)).unwrap_err();
         assert!(matches!(err, L1BodyError::InvalidInclusionProof), "{err}");
     }
 }
