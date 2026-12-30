@@ -145,7 +145,8 @@ pub fn check_block_integrity(
 /// rejects ambiguous transaction lists, which `bitcoin` 0.32 does not. See
 /// [`merkle_root`](crate::merkle_root).
 fn compute_merkle_root(wtxids: &[Digest]) -> Result<TxMerkleNode, MerkleRootError> {
-    digest_merkle_root(wtxids.to_vec()).map(|root| TxMerkleNode::from_byte_array(root.to_bytes()))
+    let (&coinbase, rest) = wtxids.split_first().ok_or(MerkleRootError::NoLeaves)?;
+    digest_merkle_root(coinbase, rest).map(|root| TxMerkleNode::from_byte_array(root.to_bytes()))
 }
 
 /// Computes the witness root of a block from the wtxids of its transactions, in block order.
@@ -159,11 +160,10 @@ fn compute_merkle_root(wtxids: &[Digest]) -> Result<TxMerkleNode, MerkleRootErro
 pub(crate) fn compute_witness_root(
     wtxids: &[Digest],
 ) -> Result<WitnessMerkleNode, MerkleRootError> {
-    let mut leaves = wtxids.to_vec();
-    if let Some(coinbase) = leaves.first_mut() {
-        *coinbase = [0; 32].into();
-    }
-    digest_merkle_root(leaves).map(|root| WitnessMerkleNode::from_byte_array(root.to_bytes()))
+    // The coinbase leaf is always zero.
+    let (_, rest) = wtxids.split_first().ok_or(MerkleRootError::NoLeaves)?;
+    digest_merkle_root([0; 32].into(), rest)
+        .map(|root| WitnessMerkleNode::from_byte_array(root.to_bytes()))
 }
 
 /// Scans the given coinbase transaction for a witness commitment and returns it if found.
