@@ -228,7 +228,7 @@ mod tests {
         let (bound, calls) = counting_host(3);
         let input = |predicate| {
             let step = create_asm_step_input();
-            let anchor_pre_state = create_genesis_anchor_state(&step.block().to_block());
+            let anchor_pre_state = create_genesis_anchor_state(step.block());
             let moho_pre_state = create_moho_state(&anchor_pre_state, predicate);
             UnboundAsmProofInput::new(moho_pre_state, anchor_pre_state, vec![step])
         };
@@ -250,7 +250,7 @@ mod tests {
     async fn single_block_host_never_receives_a_range() {
         let (bound, calls) = counting_host(4);
         let step = create_asm_step_input();
-        let anchor_pre_state = create_genesis_anchor_state(&step.block().to_block());
+        let anchor_pre_state = create_genesis_anchor_state(step.block());
         let moho_pre_state =
             create_moho_state(&anchor_pre_state, bound.descriptor().predicate().clone());
         let input =

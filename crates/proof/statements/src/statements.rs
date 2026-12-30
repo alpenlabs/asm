@@ -1,8 +1,8 @@
 //! ASM STF proof statements.
 
-use moho_runtime_impl::{compute_moho_attestation, RuntimeInput};
+use moho_runtime_impl::{compute_moho_attestation, RuntimeInputRef};
 use moho_runtime_interface::MohoProgram;
-use ssz::{Decode, Encode};
+use ssz::{view::DecodeView, Encode};
 use strata_asm_common::AsmSpec;
 use zkaleido::ZkVmEnv;
 
@@ -33,7 +33,7 @@ pub fn process_asm_stf_batch<S: AsmSpec>(zkvm: &impl ZkVmEnv, spec: &S) {
 
 fn process_step<P: MohoProgram>(zkvm: &impl ZkVmEnv, spec: &P::Spec) {
     let runtime_input_bytes = zkvm.read_buf();
-    let runtime_input = RuntimeInput::from_ssz_bytes(&runtime_input_bytes)
+    let runtime_input = RuntimeInputRef::from_ssz_bytes(&runtime_input_bytes)
         .expect("failed to deserialize runtime input for SSZ bytes");
 
     let attestation = compute_moho_attestation::<P>(runtime_input, spec);

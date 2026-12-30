@@ -978,7 +978,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 [[package]]
 name = "moho-runtime-impl"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?rev=8175ec4160758c8f4b4617a2aa81c429960235f0#8175ec4160758c8f4b4617a2aa81c429960235f0"
+source = "git+https://github.com/alpenlabs/moho?rev=7ad4ad8fb56b2d29ec0f9ea82dc88746870ea37f#7ad4ad8fb56b2d29ec0f9ea82dc88746870ea37f"
 dependencies = [
  "moho-runtime-interface",
  "moho-types",
@@ -989,7 +989,7 @@ dependencies = [
 [[package]]
 name = "moho-runtime-interface"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?rev=8175ec4160758c8f4b4617a2aa81c429960235f0#8175ec4160758c8f4b4617a2aa81c429960235f0"
+source = "git+https://github.com/alpenlabs/moho?rev=7ad4ad8fb56b2d29ec0f9ea82dc88746870ea37f#7ad4ad8fb56b2d29ec0f9ea82dc88746870ea37f"
 dependencies = [
  "moho-types",
  "ssz",
@@ -999,7 +999,7 @@ dependencies = [
 [[package]]
 name = "moho-types"
 version = "0.6.0"
-source = "git+https://github.com/alpenlabs/moho?rev=8175ec4160758c8f4b4617a2aa81c429960235f0#8175ec4160758c8f4b4617a2aa81c429960235f0"
+source = "git+https://github.com/alpenlabs/moho?rev=7ad4ad8fb56b2d29ec0f9ea82dc88746870ea37f#7ad4ad8fb56b2d29ec0f9ea82dc88746870ea37f"
 dependencies = [
  "hex",
  "sha2 0.11.0",
