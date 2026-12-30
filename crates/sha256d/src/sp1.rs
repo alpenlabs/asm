@@ -81,6 +81,9 @@ pub struct Sha256d {
     /// The schedule of the second SHA-256. Its input is always one hash, so the padding words are
     /// set once.
     outer: Schedule,
+    /// The last one or two blocks of a message, as little-endian words. It keeps old words between
+    /// hashes, since clearing it each time costs more than overwriting the words a hash uses.
+    tail: [u64; 16],
 }
 
 impl Sha256d {
@@ -92,6 +95,7 @@ impl Sha256d {
         Self {
             message: [0; 64],
             outer,
+            tail: [0; 16],
         }
     }
 
@@ -99,46 +103,61 @@ impl Sha256d {
     pub fn hash(&mut self, message: &[u8]) -> Digest {
         // SAFETY: any bit pattern is a valid `u64`.
         let (prefix, words, suffix) = unsafe { message.align_to::<u64>() };
-        assert!(prefix.len() < WORD_SIZE, "the words must be aligned");
+        assert!(
+            prefix.len() < WORD_SIZE && suffix.len() < WORD_SIZE,
+            "the words must be aligned"
+        );
 
         let mut state = INITIAL_STATE;
         let (blocks, rest) = words.as_chunks::<8>();
 
-        // What is left after the full blocks: up to 7 words, plus fewer than 8 bytes on each side.
-        let mut tail = Tail::default();
-        if prefix.is_empty() {
+        // The suffix has at most 7 bytes, so the 0x80 byte that starts the padding always fits
+        // after it. That makes it one more word of input.
+        let last_word = le_word(suffix) | (0x80 << (8 * suffix.len()));
+        // Joining the last word to the prefix can spill into a second word.
+        let spill = if prefix.is_empty() {
             for block in blocks {
-                self.compress(&mut state, block.iter().map(|&word| u64::from_le(word)));
+                let block = block.iter().map(|&word| u64::from_le(word));
+                compress(&mut self.message, &mut state, block);
             }
-            for &word in rest {
-                tail.push_word(u64::from_le(word));
+            for (slot, &word) in self.tail.iter_mut().zip(rest) {
+                *slot = u64::from_le(word);
             }
+            self.tail[rest.len()] = last_word;
+            0
         } else {
             // Each output word joins the end of one aligned word to the start of the next.
             let low_bits = 8 * prefix.len() as u32;
-            let mut carry = 0;
-            for (i, &byte) in prefix.iter().enumerate() {
-                carry |= u64::from(byte) << (8 * i);
-            }
+            let mut carry = le_word(prefix);
             let mut join = |word: u64| {
-                let word = u64::from_le(word);
                 let joined = carry | (word << low_bits);
                 carry = word >> (64 - low_bits);
                 joined
             };
             for block in blocks {
-                self.compress(&mut state, block.iter().map(|&word| join(word)));
+                let block = block.iter().map(|&word| join(u64::from_le(word)));
+                compress(&mut self.message, &mut state, block);
             }
-            for &word in rest {
-                tail.push_word(join(word));
+            for (slot, &word) in self.tail.iter_mut().zip(rest) {
+                *slot = join(u64::from_le(word));
             }
-            tail.push_bytes(&carry.to_le_bytes()[..prefix.len()]);
-        }
-        tail.push_bytes(suffix);
+            self.tail[rest.len()] = join(last_word);
+            carry
+        };
+        self.tail[rest.len() + 1] = spill;
 
-        let bit_len = 8 * message.len() as u64;
-        for block in tail.pad(bit_len) {
-            self.compress(&mut state, block.iter().copied());
+        // The padding is at least the 0x80 byte and the 8-byte length.
+        let tail_len = message.len() - BLOCK_SIZE * blocks.len();
+        let block_count = (tail_len + 1 + WORD_SIZE).div_ceil(BLOCK_SIZE);
+        let length_idx = 8 * block_count - 1;
+        for idx in rest.len() + 2..length_idx {
+            self.tail[idx] = 0;
+        }
+        // If this overwrites the spill, the spill is zero, since the padding fits before it.
+        self.tail[length_idx] = (8 * message.len() as u64).swap_bytes();
+
+        for block in &self.tail.as_chunks::<8>().0[..block_count] {
+            compress(&mut self.message, &mut state, block.iter().copied());
         }
         self.hash_state(&state)
     }
@@ -159,19 +178,6 @@ impl Sha256d {
         self.hash_state(&state)
     }
 
-    /// Runs one message block, given as 8 little-endian words.
-    #[inline(always)]
-    fn compress(&mut self, state: &mut State, block: impl Iterator<Item = u64>) {
-        for (pair, word) in self.message.as_chunks_mut::<2>().0.iter_mut().zip(block) {
-            *pair = to_be_words(word);
-        }
-        // SAFETY: both pointers are to live values of the right type.
-        unsafe {
-            syscall_sha256_extend(&mut self.message);
-            syscall_sha256_compress(&mut self.message, state);
-        }
-    }
-
     /// Runs the second SHA-256, on the result of the first.
     #[inline(always)]
     fn hash_state(&mut self, inner: &State) -> Digest {
@@ -186,41 +192,27 @@ impl Sha256d {
     }
 }
 
-/// The end of a message, which does not fill a block yet.
-///
-/// Words hold the bytes in little-endian order. Unused bytes are zero.
-#[derive(Debug, Default)]
-struct Tail {
-    words: [u64; 16],
-    len: usize,
+/// Runs one message block, given as 8 little-endian words. `schedule` is only scratch space.
+#[inline(always)]
+fn compress(schedule: &mut Schedule, state: &mut State, block: impl Iterator<Item = u64>) {
+    for (pair, word) in schedule.as_chunks_mut::<2>().0.iter_mut().zip(block) {
+        *pair = to_be_words(word);
+    }
+    // SAFETY: both pointers are to live values of the right type.
+    unsafe {
+        syscall_sha256_extend(schedule);
+        syscall_sha256_compress(schedule, state);
+    }
 }
 
-impl Tail {
-    /// Appends 8 bytes. Must come before any [`Self::push_bytes`], so that it starts a new word.
-    #[inline(always)]
-    fn push_word(&mut self, word: u64) {
-        self.words[self.len / WORD_SIZE] = word;
-        self.len += WORD_SIZE;
+/// Reads fewer than 8 bytes as the low bytes of a little-endian word.
+#[inline(always)]
+fn le_word(bytes: &[u8]) -> u64 {
+    let mut word = 0;
+    for (i, &byte) in bytes.iter().enumerate() {
+        word |= u64::from(byte) << (8 * i);
     }
-
-    #[inline(always)]
-    fn push_bytes(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.words[self.len / WORD_SIZE] |= u64::from(byte) << (8 * (self.len % WORD_SIZE));
-            self.len += 1;
-        }
-    }
-
-    /// Adds the padding and returns the one or two blocks this makes. `bit_len` is the length of
-    /// the whole message.
-    #[inline(always)]
-    fn pad(&mut self, bit_len: u64) -> &[[u64; 8]] {
-        // The padding is at least a 0x80 byte and the 8-byte length.
-        let block_count = (self.len + 1 + WORD_SIZE).div_ceil(BLOCK_SIZE);
-        self.push_bytes(&[0x80]);
-        self.words[8 * block_count - 1] = bit_len.swap_bytes();
-        &self.words.as_chunks().0[..block_count]
-    }
+    word
 }
 
 /// Splits 8 bytes, given as a little-endian word, into two big-endian 32-bit words.

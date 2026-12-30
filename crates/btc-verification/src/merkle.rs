@@ -34,27 +34,57 @@ use crate::errors::MerkleRootError;
 /// Returns [`MerkleRootError::NoLeaves`] if `leaves` is empty, or
 /// [`MerkleRootError::EqualSiblings`] if two sibling nodes are equal at any level.
 pub fn merkle_root(leaves: Vec<Buf32>) -> Result<Buf32, MerkleRootError> {
-    digest_merkle_root(to_digests(leaves)).map(|root| root.to_bytes().into())
+    let leaves = to_digests(leaves);
+    let (&first, rest) = leaves.split_first().ok_or(MerkleRootError::NoLeaves)?;
+    digest_merkle_root(first, rest).map(|root| root.to_bytes().into())
 }
 
 /// Same as [`merkle_root`], for leaves that are already [`Digest`]s. Skipping the conversion
 /// matters in the guest, where a block has thousands of leaves.
-pub(crate) fn digest_merkle_root(mut leaves: Vec<Digest>) -> Result<Digest, MerkleRootError> {
+///
+/// It borrows the leaves for the same reason. The first one is separate because the wtxid tree
+/// replaces it, which would otherwise take a copy of the list.
+pub(crate) fn digest_merkle_root(
+    first: Digest,
+    rest: &[Digest],
+) -> Result<Digest, MerkleRootError> {
+    let Some((second, rest)) = rest.split_first() else {
+        return Ok(first);
+    };
+    if first == *second || has_equal_siblings(rest) {
+        return Err(MerkleRootError::EqualSiblings);
+    }
+
     let mut hasher = Sha256d::new();
-    while leaves.len() > 1 {
-        // An odd last node is paired with itself, which is normal. `as_chunks` leaves it out.
-        if leaves
-            .as_chunks::<2>()
-            .0
+    let mut level = Vec::with_capacity(1 + rest.len().div_ceil(2));
+    level.push(hasher.hash_pair(&first, second));
+    let (pairs, odd) = rest.as_chunks::<2>();
+    level.extend(
+        pairs
             .iter()
-            .any(|pair| pair[0] == pair[1])
-        {
+            .map(|[left, right]| hasher.hash_pair(left, right)),
+    );
+    level.extend(odd.iter().map(|last| hasher.hash_pair(last, last)));
+
+    while level.len() > 1 {
+        if has_equal_siblings(&level) {
             return Err(MerkleRootError::EqualSiblings);
         }
-        let parent_count = hash_level(&mut hasher, &mut leaves);
-        leaves.truncate(parent_count);
+        let parent_count = hash_level(&mut hasher, &mut level);
+        level.truncate(parent_count);
     }
-    leaves.first().copied().ok_or(MerkleRootError::NoLeaves)
+    Ok(level[0])
+}
+
+/// Returns whether any two siblings in `level` are equal.
+///
+/// An odd last node is paired with itself, which is normal. `as_chunks` leaves it out.
+fn has_equal_siblings(level: &[Digest]) -> bool {
+    level
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .any(|[left, right]| left == right)
 }
 
 /// Overwrites the front of `level` with its parent nodes and returns how many there are.

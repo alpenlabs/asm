@@ -45,8 +45,16 @@ mod tests {
             expected,
             "native, len={len}"
         );
+
+        // The hasher keeps words of earlier messages, so hash one first to leave some behind. The
+        // longest tail, 7 bytes on each side of 7 words, reaches every word that can hold message
+        // bytes.
+        let filler = [0xff; 78];
+        let start = filler.as_ptr().align_offset(8) + 1;
+        let mut hasher = sp1::Sha256d::new();
+        hasher.hash(&filler[start..start + 70]);
         assert_eq!(
-            sp1::Sha256d::new().hash(message).to_bytes(),
+            hasher.hash(message).to_bytes(),
             expected,
             "sp1, len={len} offset={offset}"
         );
