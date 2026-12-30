@@ -166,7 +166,15 @@ mod tests {
     /// Runs a sequencer-keyed checkpoint carrier through the handler and reports whether the
     /// verified tip advanced to the fixture's new tip, along with the number of emitted logs.
     fn handle_carrier(leaf_version: LeafVersion, prevout_script: ScriptBuf) -> (bool, usize) {
-        let mut fixture = CheckpointFixture::new();
+        handle_fixture_carrier(CheckpointFixture::new(), leaf_version, prevout_script)
+    }
+
+    /// Same as [`handle_carrier`], for a given `fixture`.
+    fn handle_fixture_carrier(
+        mut fixture: CheckpointFixture,
+        leaf_version: LeafVersion,
+        prevout_script: ScriptBuf,
+    ) -> (bool, usize) {
         let sequencer_key = fixture.sequencer_key();
         let (funding, carrier) =
             fixture.build_carrier(&sequencer_key, leaf_version, prevout_script);
@@ -205,6 +213,22 @@ mod tests {
     #[test]
     fn unencumbered_prevout_is_ignored() {
         let (advanced, logs) = handle_carrier(LeafVersion::TapScript, witness_v2_script());
+
+        assert!(!advanced, "verified tip must not advance");
+        assert_eq!(logs, 0, "a rejected checkpoint emits no logs");
+    }
+
+    /// The sequencer's key authenticates the envelope but says nothing about its contents.
+    #[test]
+    fn undecodable_payload_is_ignored() {
+        let mut fixture = CheckpointFixture::new();
+        fixture.payload_bytes.pop();
+        assert!(
+            decode_checkpoint_payload(&fixture.payload_bytes).is_err(),
+            "the payload must not decode, or this test proves nothing"
+        );
+        let (advanced, logs) =
+            handle_fixture_carrier(fixture, LeafVersion::TapScript, p2tr_script());
 
         assert!(!advanced, "verified tip must not advance");
         assert_eq!(logs, 0, "a rejected checkpoint emits no logs");

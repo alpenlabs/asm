@@ -323,7 +323,9 @@ fn decode_wire<A: Encode + Decode>(
 #[cfg(test)]
 mod tests {
     use strata_asm_admin_threshold_sig::IndexedSignature;
-    use strata_asm_proto_txs_test_utils::{create_dummy_tx, overwrite_aux_data, parse_sps50_tx};
+    use strata_asm_proto_txs_test_utils::{
+        create_dummy_tx, create_reveal_transaction_stub, overwrite_aux_data, parse_sps50_tx,
+    };
     use strata_crypto::EvenPublicKey;
     use strata_identifiers::Buf32;
     use strata_predicate::{PredicateKey, PredicateTypeId};
@@ -498,5 +500,25 @@ mod tests {
 
         assert!(tx.input.is_empty());
         assert!(parse_tx(&parse_sps50_tx(&tx)).is_none());
+    }
+
+    /// Anyone can post a transaction with any type byte, so an unknown one must be skipped. A panic
+    /// here would let a single transaction halt the chain.
+    #[test]
+    fn unsupported_tx_types_are_skipped() {
+        let action = MultisigAction::Cancel(ArbitraryGenerator::new().generate());
+        let tag = action.tag();
+        let bytes = SignedPayload::new(7, action, dummy_signatures()).into_envelope_bytes();
+        let mut tx = create_reveal_transaction_stub(bytes, &tag);
+        assert!(
+            parse_tx(&parse_sps50_tx(&tx)).is_some(),
+            "the original type parses"
+        );
+
+        let unsupported = (0..=u8::MAX).filter(|ty| AdminTxType::try_from(*ty).is_err());
+        for tx_type in unsupported {
+            overwrite_aux_data(&mut tx, ADMINISTRATION_SUBPROTOCOL_ID, tx_type, vec![]);
+            assert!(parse_tx(&parse_sps50_tx(&tx)).is_none(), "type {tx_type}");
+        }
     }
 }

@@ -105,3 +105,32 @@ pub fn parse_tx<'t>(tx: &'t TxInputRef<'t>) -> Option<ParsedTx> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use strata_test_utils_arb::ArbitraryGenerator;
+
+    use super::*;
+    use crate::{
+        constants::BRIDGE_SUBPROTOCOL_ID,
+        test_utils::{create_test_withdrawal_fulfillment_tx, overwrite_aux_data, parse_sps50_tx},
+        withdrawal_fulfillment::WithdrawalFulfillmentInfo,
+    };
+
+    /// Anyone can post a transaction with any type byte, so an unknown one must be skipped. A panic
+    /// here would let a single transaction halt the chain.
+    #[test]
+    fn unsupported_tx_types_are_skipped() {
+        let info: WithdrawalFulfillmentInfo = ArbitraryGenerator::new().generate();
+        let mut tx = create_test_withdrawal_fulfillment_tx(&info);
+        let tx_input = parse_sps50_tx(&tx);
+        let aux = tx_input.tag().aux_data().to_vec();
+        assert!(parse_tx(&tx_input).is_some(), "the original type parses");
+
+        let unsupported = (0..=u8::MAX).filter(|ty| BridgeTxType::try_from(*ty).is_err());
+        for tx_type in unsupported {
+            overwrite_aux_data(&mut tx, BRIDGE_SUBPROTOCOL_ID, tx_type, aux.clone());
+            assert!(parse_tx(&parse_sps50_tx(&tx)).is_none(), "type {tx_type}");
+        }
+    }
+}

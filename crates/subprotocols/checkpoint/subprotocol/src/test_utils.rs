@@ -56,7 +56,7 @@ pub(crate) struct CheckpointFixture {
     pub(crate) harness: CheckpointTestHarness,
     pub(crate) state: CheckpointState,
     pub(crate) new_tip: CheckpointTip,
-    payload_bytes: Vec<u8>,
+    pub(crate) payload_bytes: Vec<u8>,
 }
 
 impl CheckpointFixture {
