@@ -147,7 +147,7 @@ impl<S: AsmSpec> MohoProgram for AsmStfProgram<S> {
         spec: &S,
         input: &SingleStepInput,
     ) -> AsmStfOutput {
-        let block = encode_block(&input.block);
+        let block = encode_block(pre_state.magic(), &input.block);
         compute_asm_transition(spec, pre_state, &block, &input.aux_data)
             .unwrap_or_else(|e| panic!("asm: compute transition failed: {e}"))
     }

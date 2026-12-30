@@ -152,7 +152,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     let output = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &encode_block(&untagged),
+        &encode_block(genesis.magic(), &untagged),
         &AuxData::default(),
     )
     .expect("valid untagged child block completes its transition");
@@ -166,7 +166,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
         compute_asm_transition(
             &StrataAsmSpec,
             &unsupported,
-            &encode_block(&untagged),
+            &encode_block(genesis.magic(), &untagged),
             &AuxData::default(),
         )
     })
@@ -191,7 +191,7 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     let output = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &encode_block(&malicious),
+        &encode_block(genesis.magic(), &malicious),
         &AuxData::default(),
     )
     .expect("a block with a tagged coinbase still completes its transition");
@@ -214,7 +214,7 @@ fn body_not_committed_by_the_header_is_rejected() {
     let err = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &encode_block(&block),
+        &encode_block(genesis.magic(), &block),
         &AuxData::default(),
     )
     .unwrap_err();
@@ -238,7 +238,7 @@ fn segwit_coinbase_not_committed_by_the_header_is_rejected() {
         compute_asm_transition(
             &StrataAsmSpec,
             &genesis,
-            &encode_block(block),
+            &encode_block(genesis.magic(), block),
             &AuxData::default(),
         )
     };
@@ -277,7 +277,7 @@ where
     );
     let old_snapshot = old.clone();
     let block = mine_child_block(parent, untagged_coinbase());
-    let encoded = encode_block(&block);
+    let encoded = encode_block(old.magic(), &block);
     for source in [&old, &direct] {
         let prepared = successor.prepare(source);
         assert_eq!(successor.prepare(&prepared), prepared);

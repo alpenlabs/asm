@@ -13,6 +13,7 @@ use strata_asm_stf::{
     compute_asm_batch_transition, encode_block, AsmBlockInput, AsmStfBatchOutput,
 };
 use strata_btc_verification::{compute_block_hash, EncodedBlock};
+use strata_l1_txfmt::MagicBytes;
 use strata_predicate::PredicateKey;
 
 use super::{
@@ -29,16 +30,15 @@ pub struct BatchStepInput {
     aux_data: AuxData,
 }
 
-impl From<&AsmStepInput> for BatchStepInput {
-    fn from(input: &AsmStepInput) -> Self {
+impl BatchStepInput {
+    /// Encodes `input` for a chain with the given magic.
+    pub fn new(magic: MagicBytes, input: &AsmStepInput) -> Self {
         Self {
-            block: encode_block(input.block()),
+            block: encode_block(magic, input.block()),
             aux_data: input.aux_data().clone(),
         }
     }
-}
 
-impl BatchStepInput {
     fn header(&self) -> Header {
         self.block.header().expect("block has a valid header")
     }
@@ -62,10 +62,13 @@ pub struct AsmStepBatch {
 }
 
 impl AsmStepBatch {
-    /// Creates a batch from per-block inputs, oldest first.
-    pub fn new(steps: &[AsmStepInput]) -> Self {
+    /// Creates a batch from per-block inputs, oldest first, for a chain with the given magic.
+    pub fn new(magic: MagicBytes, steps: &[AsmStepInput]) -> Self {
         Self {
-            steps: steps.iter().map(BatchStepInput::from).collect(),
+            steps: steps
+                .iter()
+                .map(|step| BatchStepInput::new(magic, step))
+                .collect(),
         }
     }
 
@@ -245,7 +248,7 @@ mod tests {
         anchor: &AnchorState,
         steps: &[AsmStepInput],
     ) -> StepMohoAttestation {
-        let payload = AsmStepBatch::new(steps).as_ssz_bytes();
+        let payload = AsmStepBatch::new(anchor.magic(), steps).as_ssz_bytes();
         compute_moho_attestation::<AsmStfBatchProgram<StrataAsmSpec>>(
             runtime_input(moho, anchor, payload),
             &StrataAsmSpec,
@@ -367,7 +370,7 @@ mod tests {
         let pre_anchor = anchor_state(&block);
         block.txdata.clear();
         let step = AsmStepInput::new(block, AuxData::default());
-        let bytes = AsmStepBatch::new(&[step]).as_ssz_bytes();
+        let bytes = AsmStepBatch::new(pre_anchor.magic(), &[step]).as_ssz_bytes();
         let batch = AsmStepBatch::from_ssz_bytes(&bytes).expect("only the block is malformed");
 
         let err = compute_asm_batch_transition(
@@ -387,7 +390,7 @@ mod tests {
     fn batch_transition_rejects_gap() {
         let steps = step_inputs(&[40_321, 40_323]);
         let pre_anchor = anchor_state(steps[0].block());
-        let batch = AsmStepBatch::new(&steps);
+        let batch = AsmStepBatch::new(pre_anchor.magic(), &steps);
         let blocks: Vec<_> = batch
             .steps()
             .iter()

@@ -8333,6 +8333,7 @@ dependencies = [
  "strata-btc-types",
  "strata-btc-verification",
  "strata-identifiers",
+ "strata-l1-txfmt",
  "strata-predicate",
  "strata-test-utils-arb",
  "strata-test-utils-btc",

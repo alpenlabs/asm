@@ -13,7 +13,7 @@ use crate::{
     group_txs_by_subprotocol,
     manager::SubprotoManager,
     stage::{FinishStage, LoaderStage, ProcessStage},
-    tx_filter::can_carry_tag,
+    tx_filter::has_tag,
     types::{AsmBlockInput, AsmStfBatchOutput, AsmStfOutput},
 };
 
@@ -33,9 +33,10 @@ pub fn compute_asm_transition<S: AsmSpec>(
     // 0. Prepare compatible working state before loading subprotocols, preserving the parent.
     let pre_state = spec.prepare(pre_state);
 
-    // 1. Scan the block, then validate that the block body merkle is consistent with the header.
+    // 1. Scan the block for transactions tagged with our magic, then validate that the block body
+    //    merkle is consistent with the header.
     // Returns the witness txids root (segwit) or txids root (legacy) for use below.
-    let block = &ScannedBlock::scan(block, can_carry_tag)?;
+    let block = &ScannedBlock::scan(block, has_tag(pre_state.magic()))?;
     let wtxids_root = check_block_integrity(block)?;
 
     // 2. Validate and update PoW header continuity for the new block.

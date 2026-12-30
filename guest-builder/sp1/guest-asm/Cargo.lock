@@ -2071,6 +2071,7 @@ dependencies = [
  "strata-asm-logs",
  "strata-asm-stf",
  "strata-btc-verification",
+ "strata-l1-txfmt",
  "strata-predicate",
  "tree_hash",
  "zkaleido",

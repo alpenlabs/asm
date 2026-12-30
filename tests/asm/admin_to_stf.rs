@@ -149,7 +149,7 @@ async fn test_proof_program_reflects_predicate_update() {
     let stf_output = compute_asm_transition(
         &StrataAsmSpec,
         &pre_anchor_state,
-        &encode_block(step_input.block()),
+        &encode_block(pre_anchor_state.magic(), step_input.block()),
         step_input.aux_data(),
     )
     .expect("compute_asm_transition failed");

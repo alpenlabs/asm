@@ -49,7 +49,7 @@ impl<S: AsmSpec + Debug + Send + Sync> AsmExecutor for S {
         block: &Block,
         aux: &AuxData,
     ) -> AsmResult<AsmStfOutput> {
-        compute_asm_transition(self, state, &encode_block(block), aux)
+        compute_asm_transition(self, state, &encode_block(state.magic(), block), aux)
     }
 }
 

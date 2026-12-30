@@ -4,6 +4,7 @@ use moho_runtime_impl::RuntimeInput;
 use moho_types::{MohoState, StepMohoAttestation};
 use ssz::{decode::Decode, encode::Encode};
 use strata_asm_common::{AnchorState, AsmSpec};
+use strata_l1_txfmt::MagicBytes;
 use zkaleido::{
     DataFormatError, ProofType, PublicValues, ZkVmEnv, ZkVmError, ZkVmHost, ZkVmInputBuilder,
     ZkVmInputResult, ZkVmProgram, ZkVmResult,
@@ -47,11 +48,12 @@ impl AsmStepFormat {
         }
     }
 
-    /// Encodes the blocks' inputs as the step payload of a runtime input.
-    fn encode_steps(self, steps: &[AsmStepInput]) -> Vec<u8> {
+    /// Encodes the blocks' inputs as the step payload of a runtime input, for a chain with the
+    /// given magic.
+    fn encode_steps(self, magic: MagicBytes, steps: &[AsmStepInput]) -> Vec<u8> {
         match self {
             Self::Single => SingleStepInput::from(&steps[0]).as_ssz_bytes(),
-            Self::Batch => AsmStepBatch::new(steps).as_ssz_bytes(),
+            Self::Batch => AsmStepBatch::new(magic, steps).as_ssz_bytes(),
         }
     }
 }
@@ -111,7 +113,8 @@ impl AsmStfProofInput {
         RuntimeInput::new(
             self.moho_pre_state.clone(),
             self.anchor_pre_state.as_ssz_bytes(),
-            self.format.encode_steps(&self.steps),
+            self.format
+                .encode_steps(self.anchor_pre_state.magic(), &self.steps),
         )
     }
 }
