@@ -1,8 +1,8 @@
 //! Proptest strategies shared by the tests in this crate.
 
 use bitcoin::{
-    Amount, Block, BlockHash, CompactTarget, OutPoint, ScriptBuf, Sequence, Transaction, TxIn,
-    TxMerkleNode, TxOut, Txid, Witness,
+    Amount, Block, BlockHash, CompactTarget, OutPoint, Script, ScriptBuf, Sequence, Transaction,
+    TxIn, TxMerkleNode, TxOut, Txid, Witness,
     absolute::LockTime,
     block::{Header, Version as BlockVersion},
     hashes::Hash,
@@ -14,6 +14,8 @@ use proptest::{
     prelude::*,
     sample::{Index, select},
 };
+
+use crate::{EncodedBlock, ScannedBlock};
 
 /// Goes past 252 bytes, where the length prefix grows from one byte to three.
 pub(crate) fn arb_bytes() -> impl Strategy<Value = Vec<u8>> {
@@ -37,7 +39,7 @@ prop_compose! {
     }
 }
 
-/// Often starts with `OP_RETURN`, as the output of a tagged transaction does.
+/// Often starts with `OP_RETURN`, which is what [`scan`] selects.
 fn arb_script_pubkey() -> impl Strategy<Value = Vec<u8>> {
     (any::<bool>(), arb_bytes()).prop_map(|(op_return, mut script)| {
         if op_return {
@@ -133,10 +135,31 @@ prop_compose! {
 }
 
 prop_compose! {
-    /// A block that encodes and decodes but breaks consensus rules, such as the merkle root.
-    pub(crate) fn arb_block()(header in arb_header(), txdata in vec(arb_tx(), 1..5)) -> Block {
+    /// A block that can be scanned but breaks consensus rules, such as the merkle root.
+    pub(crate) fn arb_block()(
+        header in arb_header(),
+        mut txdata in vec(arb_tx(), 1..5),
+    ) -> Block {
+        add_missing_inputs(&mut txdata);
         Block { header, txdata }
     }
+}
+
+/// Gives an input to each transaction that has none, since a block with one cannot be scanned.
+pub(crate) fn add_missing_inputs(txs: &mut [Transaction]) {
+    for tx in txs.iter_mut().filter(|tx| tx.input.is_empty()) {
+        tx.input.push(TxIn::default());
+    }
+}
+
+/// Encodes `block`, selecting the transactions with an `OP_RETURN` first output.
+pub(crate) fn encode(block: &Block) -> EncodedBlock {
+    EncodedBlock::new(block, Script::is_op_return)
+}
+
+/// Encodes and scans `block`, with the same rule as [`encode`].
+pub(crate) fn scan(block: &Block) -> ScannedBlock {
+    ScannedBlock::scan(&encode(block), Script::is_op_return).expect("the block can be scanned")
 }
 
 /// One way to damage encoded bytes.

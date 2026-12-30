@@ -15,7 +15,6 @@ use strata_asm_proof_impl::{
 };
 use strata_asm_prover_types::{L1Range, ProofId};
 use strata_btc_types::BlockHashExt;
-use strata_btc_verification::TxidInclusionProof;
 use strata_identifiers::L1BlockCommitment;
 use strata_merkle::{BinaryMerkleTree, MerkleProofB32, Sha256NoPrefixHasher};
 use strata_predicate::PredicateKey;
@@ -180,10 +179,7 @@ impl InputBuilder {
         let mut steps = Vec::with_capacity(blocks.len());
         for (commitment, block) in blocks {
             let aux_data = ctx.get_aux_data(&commitment)?;
-            // `None` only for a block with no transactions. The guest rejects that when it
-            // re-runs the STF, so there is nothing to check here.
-            let coinbase_inclusion_proof = TxidInclusionProof::generate(&block.txdata, 0);
-            steps.push(AsmStepInput::new(block, aux_data, coinbase_inclusion_proof));
+            steps.push(AsmStepInput::new(block, aux_data));
         }
 
         let anchor_state = ctx.get_anchor_state(&parent)?;

@@ -19,7 +19,6 @@ strata-asm-prover-storage.workspace = true
 strata-asm-prover-types.workspace = true
 strata-asm-worker.workspace = true
 strata-btc-types.workspace = true
-strata-btc-verification.workspace = true
 strata-identifiers.workspace = true
 strata-merkle = { workspace = true, features = ["ssz"] }
 strata-predicate.workspace = true
@@ -49,6 +48,7 @@ zkaleido-sp1-host = { workspace = true, optional = true }
 [dev-dependencies]
 strata-asm-proof-impl = { workspace = true, features = ["test-utils"] }
 strata-asm-spec.workspace = true
+strata-btc-verification.workspace = true
 
 sled.workspace = true
 tokio.workspace = true

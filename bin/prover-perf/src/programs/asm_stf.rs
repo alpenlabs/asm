@@ -68,7 +68,7 @@ async fn init_asm_host() -> SP1Host {
 /// Returns the proof input for a one-block batch step.
 fn create_proof_input(host: &SP1Host) -> AsmStfProofInput {
     let step_input = create_asm_step_input();
-    let inner_pre_state = create_deterministic_genesis_anchor_state(&step_input.block().to_block());
+    let inner_pre_state = create_deterministic_genesis_anchor_state(step_input.block());
     let moho_pre_state = create_moho_state(
         &inner_pre_state,
         compute_sp1_predicate_key(host.program_id().0),

@@ -28,11 +28,9 @@ use strata_asm_proto_bridge_txs::{
     BRIDGE_SUBPROTOCOL_ID,
 };
 use strata_asm_spec::{construct_genesis_state, StrataAsmSpec, StrataAsmSpecV1};
-use strata_asm_stf::{compute_asm_transition, pre_process_asm};
+use strata_asm_stf::{compute_asm_transition, encode_block, pre_process_asm};
 use strata_btc_types::BlockHashExt;
-use strata_btc_verification::{
-    compute_block_hash, L1Anchor, L1BodyError, ScannedBlock, TxidInclusionProof,
-};
+use strata_btc_verification::{compute_block_hash, L1Anchor, L1BodyError};
 use strata_identifiers::L1BlockCommitment;
 use strata_l1_txfmt::ParseConfig;
 use strata_test_utils_arb::ArbitraryGenerator;
@@ -154,9 +152,8 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     let output = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &ScannedBlock::from_block(&untagged),
+        &encode_block(genesis.magic(), &untagged),
         &AuxData::default(),
-        None,
     )
     .expect("valid untagged child block completes its transition");
     assert_eq!(output.state.spec_id, StrataAsmSpec::ID);
@@ -169,9 +166,8 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
         compute_asm_transition(
             &StrataAsmSpec,
             &unsupported,
-            &ScannedBlock::from_block(&untagged),
+            &encode_block(genesis.magic(), &untagged),
             &AuxData::default(),
-            None,
         )
     })
     .is_err());
@@ -195,9 +191,8 @@ fn tagged_coinbase_is_ignored_by_the_stf() {
     let output = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &ScannedBlock::from_block(&malicious),
+        &encode_block(genesis.magic(), &malicious),
         &AuxData::default(),
-        None,
     )
     .expect("a block with a tagged coinbase still completes its transition");
     assert_eq!(output.state.spec_id, StrataAsmSpec::ID);
@@ -219,9 +214,8 @@ fn body_not_committed_by_the_header_is_rejected() {
     let err = compute_asm_transition(
         &StrataAsmSpec,
         &genesis,
-        &ScannedBlock::from_block(&block),
+        &encode_block(genesis.magic(), &block),
         &AuxData::default(),
-        None,
     )
     .unwrap_err();
     assert!(
@@ -233,21 +227,19 @@ fn body_not_committed_by_the_header_is_rejected() {
     );
 }
 
-/// The witness commitment does not cover the coinbase itself, so in a segwit block only the
-/// inclusion proof ties the coinbase to the header.
+/// The witness commitment does not cover the coinbase itself, so in a segwit block only the merkle
+/// root ties the coinbase to the header.
 #[test]
 fn segwit_coinbase_not_committed_by_the_header_is_rejected() {
     let parent = BlockHash::all_zeros();
     let genesis = genesis_state(parent);
     let mut block = mine_child_block(parent, segwit_coinbase());
-    let proof = TxidInclusionProof::generate(&block.txdata, 0).expect("valid index");
     let transition = |block: &Block| {
         compute_asm_transition(
             &StrataAsmSpec,
             &genesis,
-            &ScannedBlock::from_block(block),
+            &encode_block(genesis.magic(), block),
             &AuxData::default(),
-            Some(&proof),
         )
     };
     transition(&block).expect("the untampered block completes its transition");
@@ -258,7 +250,7 @@ fn segwit_coinbase_not_committed_by_the_header_is_rejected() {
     assert!(
         matches!(
             err,
-            AsmError::InvalidL1Body(L1BodyError::InvalidInclusionProof)
+            AsmError::InvalidL1Body(L1BodyError::MerkleRootMismatch)
         ),
         "{err}"
     );
@@ -285,18 +277,16 @@ where
     );
     let old_snapshot = old.clone();
     let block = mine_child_block(parent, untagged_coinbase());
-    let decoded = ScannedBlock::from_block(&block);
+    let encoded = encode_block(old.magic(), &block);
     for source in [&old, &direct] {
         let prepared = successor.prepare(source);
         assert_eq!(successor.prepare(&prepared), prepared);
         let preprocessed = pre_process_asm(&successor, source, &block).unwrap();
         assert!(preprocessed.aux_requests.bitcoin_txs().is_empty());
         let output =
-            compute_asm_transition(&successor, source, &decoded, &AuxData::default(), None)
-                .unwrap();
+            compute_asm_transition(&successor, source, &encoded, &AuxData::default()).unwrap();
         let baseline =
-            compute_asm_transition(&StrataAsmSpec, &old, &decoded, &AuxData::default(), None)
-                .unwrap();
+            compute_asm_transition(&StrataAsmSpec, &old, &encoded, &AuxData::default()).unwrap();
         assert_eq!(output.state.spec_id, S::ID);
         assert_eq!(output.state.sections, baseline.state.sections);
         assert_eq!(output.state.chain_view, baseline.state.chain_view);

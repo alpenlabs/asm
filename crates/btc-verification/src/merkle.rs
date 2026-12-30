@@ -125,6 +125,85 @@ pub fn merkle_root_from_path(
     cur_hash.to_bytes().into()
 }
 
+/// Computes the root of `leaves` and one proof for all leaves at `positions` together.
+///
+/// The proof is every node that [`merkle_root_from_shared_proof`] needs and cannot compute, level
+/// by level from the leaves up. Separate paths would repeat the nodes they share, and with many
+/// positions that costs far more than the whole tree.
+///
+/// Unlike [`merkle_root`], this does not reject equal siblings, so do not use it to check a body.
+///
+/// `positions` must be in ascending order, without repeats.
+///
+/// # Panics
+///
+/// Panics if `leaves` is empty or a position is out of bounds.
+pub(crate) fn shared_merkle_proof(
+    mut leaves: Vec<Digest>,
+    mut positions: Vec<usize>,
+) -> (Digest, Vec<Buf32>) {
+    let mut hasher = Sha256d::new();
+    let mut proof = Vec::new();
+    while leaves.len() > 1 {
+        let mut parents = Vec::with_capacity(positions.len());
+        let mut level = positions.into_iter().peekable();
+        while let Some(idx) = level.next() {
+            // The last node of an odd level is its own sibling.
+            let sibling = cmp::min(idx ^ 1, leaves.len() - 1);
+            if sibling != idx && level.next_if_eq(&sibling).is_none() {
+                proof.push(leaves[sibling].to_bytes().into());
+            }
+            parents.push(idx / 2);
+        }
+        positions = parents;
+
+        let parent_count = hash_level(&mut hasher, &mut leaves);
+        leaves.truncate(parent_count);
+    }
+    (leaves[0], proof)
+}
+
+/// Computes the root reached from `nodes`, which are leaves with their positions, and a proof from
+/// [`shared_merkle_proof`].
+///
+/// Returns `None` if the proof has too few or too many nodes, or if `nodes` is empty.
+///
+/// `leaf_count` must be the real number of leaves, and `nodes` must be in ascending order, without
+/// repeats, and in bounds. The caller has to get all of that from a trusted source. If the result
+/// is then the tree's root, each node is the leaf at its position. The walk always goes up the full
+/// depth of the tree, so an inner node cannot pass as a leaf (CVE-2017-12842).
+pub(crate) fn merkle_root_from_shared_proof(
+    leaf_count: usize,
+    mut nodes: Vec<(usize, Digest)>,
+    proof: &[Buf32],
+) -> Option<Digest> {
+    let mut hasher = Sha256d::new();
+    let mut proof = proof.iter().map(|node| Digest::from(node.0));
+    let mut width = leaf_count;
+    while width > 1 {
+        let mut parents = Vec::with_capacity(nodes.len());
+        let mut level = nodes.into_iter().peekable();
+        while let Some((idx, node)) = level.next() {
+            let parent = if idx % 2 == 1 {
+                hasher.hash_pair(&proof.next()?, &node)
+            } else if idx + 1 == width {
+                hasher.hash_pair(&node, &node)
+            } else {
+                let right = match level.next_if(|(next, _)| *next == idx + 1) {
+                    Some((_, right)) => right,
+                    None => proof.next()?,
+                };
+                hasher.hash_pair(&node, &right)
+            };
+            parents.push((idx / 2, parent));
+        }
+        nodes = parents;
+        width = width.div_ceil(2);
+    }
+    let (_, root) = nodes.first()?;
+    proof.next().is_none().then_some(*root)
+}
+
 /// Returns the depth of a Bitcoin Merkle tree with `leaf_count` leaves, i.e. the number of sibling
 /// hashes on the path from any leaf to the root: `ceil(log2(leaf_count))`, and `0` for a single
 /// leaf.
@@ -188,6 +267,65 @@ mod tests {
             let idx = idx.index(leaves.len());
             let path = merkle_path(leaves.clone(), idx as u32).expect("valid index");
             prop_assert_eq!(merkle_root_from_path(leaves[idx], path, idx as u32), expected);
+        }
+    }
+
+    fn select(leaves: &[Buf32], positions: &[usize]) -> Vec<(usize, Digest)> {
+        let node = |idx: &usize| (*idx, leaves[*idx].0.into());
+        positions.iter().map(node).collect()
+    }
+
+    /// Covers every set of positions in every tree of up to 9 leaves.
+    #[test]
+    fn test_shared_proofs_reach_the_root() {
+        for count in 1..=9u8 {
+            let leaves = leaves(count);
+            let expected = bitcoin_root(&leaves);
+            for set in 1..1u32 << count {
+                let positions: Vec<_> = (0..count.into()).filter(|i| set >> i & 1 == 1).collect();
+                let (root, proof) =
+                    shared_merkle_proof(to_digests(leaves.clone()), positions.clone());
+                assert_eq!(root.to_bytes(), expected.0);
+
+                let nodes = select(&leaves, &positions);
+                let reached = |nodes, proof: &[Buf32]| {
+                    merkle_root_from_shared_proof(leaves.len(), nodes, proof)
+                };
+                assert_eq!(reached(nodes.clone(), &proof), Some(root));
+
+                let mut longer = proof.clone();
+                longer.push(Buf32::zero());
+                assert_eq!(reached(nodes.clone(), &longer), None);
+                if let Some((_, shorter)) = proof.split_last() {
+                    assert_eq!(reached(nodes.clone(), shorter), None);
+                }
+                for i in 0..nodes.len() {
+                    let mut forged = nodes.clone();
+                    forged[i].1 = [0xff; 32].into();
+                    assert_ne!(reached(forged, &proof), Some(root));
+                }
+            }
+        }
+    }
+
+    proptest! {
+        /// A block can have thousands of positions to prove. Together they must never cost more
+        /// than the rest of the tree.
+        #[test]
+        fn shared_proof_is_never_larger_than_the_other_leaves(
+            leaves in vec(any::<[u8; 32]>().prop_map(Buf32::from), 1..500),
+            picked in vec(any::<bool>(), 500),
+        ) {
+            let positions: Vec<_> = (0..leaves.len()).filter(|i| picked[*i]).collect();
+            prop_assume!(!positions.is_empty());
+            let (root, proof) = shared_merkle_proof(to_digests(leaves.clone()), positions.clone());
+            prop_assert_eq!(root.to_bytes(), bitcoin_root(&leaves).0);
+            prop_assert!(proof.len() <= leaves.len() - positions.len());
+            let nodes = select(&leaves, &positions);
+            prop_assert_eq!(
+                merkle_root_from_shared_proof(leaves.len(), nodes, &proof),
+                Some(root)
+            );
         }
     }
 

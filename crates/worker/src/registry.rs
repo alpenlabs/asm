@@ -5,8 +5,9 @@ use std::fmt::Debug;
 use bitcoin::Block;
 use strata_asm_common::{AnchorState, AsmManifest, AsmResult, AsmSpec, AuxData, SpecId};
 use strata_asm_logs::extract_next_predicate_from_logs;
-use strata_asm_stf::{AsmPreProcessOutput, AsmStfOutput, compute_asm_transition, pre_process_asm};
-use strata_btc_verification::{ScannedBlock, TxidInclusionProof};
+use strata_asm_stf::{
+    AsmPreProcessOutput, AsmStfOutput, compute_asm_transition, encode_block, pre_process_asm,
+};
 use strata_identifiers::L1BlockCommitment;
 use strata_predicate::PredicateKey;
 
@@ -28,7 +29,6 @@ pub trait AsmExecutor: Debug + Send + Sync {
         state: &AnchorState,
         block: &Block,
         aux: &AuxData,
-        coinbase: Option<&TxidInclusionProof>,
     ) -> AsmResult<AsmStfOutput>;
 }
 
@@ -48,9 +48,8 @@ impl<S: AsmSpec + Debug + Send + Sync> AsmExecutor for S {
         state: &AnchorState,
         block: &Block,
         aux: &AuxData,
-        coinbase: Option<&TxidInclusionProof>,
     ) -> AsmResult<AsmStfOutput> {
-        compute_asm_transition(self, state, &ScannedBlock::from_block(block), aux, coinbase)
+        compute_asm_transition(self, state, &encode_block(state.magic(), block), aux)
     }
 }
 
@@ -215,9 +214,8 @@ mod tests {
         let selected = registry.resolve(&PredicateKey::never_accept()).unwrap();
         assert_eq!(selected.spec_id(), 1);
         selected.preprocess(&parent, &block).unwrap();
-        let proof = TxidInclusionProof::generate(&block.txdata, 0);
         let output = selected
-            .transition(&parent, &block, &AuxData::default(), proof.as_ref())
+            .transition(&parent, &block, &AuxData::default())
             .unwrap();
         assert_eq!(output.state.spec_id, 1);
         assert_eq!(parent.spec_id, 0);

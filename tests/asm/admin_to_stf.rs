@@ -22,9 +22,8 @@ use strata_asm_proof_impl::{
     test_utils::create_moho_state,
 };
 use strata_asm_spec::StrataAsmSpec;
-use strata_asm_stf::compute_asm_transition;
+use strata_asm_stf::{compute_asm_transition, encode_block};
 use strata_asm_worker::WorkerError;
-use strata_btc_verification::TxidInclusionProof;
 use strata_predicate::PredicateKey;
 
 /// Verifies ASM predicate updates emit an `AsmStfUpdate` log in the manifest after activation.
@@ -136,15 +135,9 @@ async fn test_proof_program_reflects_predicate_update() {
 
     // Fetch the activation block.
     let activation_block = harness.get_block(activation_block_hash).await.unwrap();
-    let coinbase_inclusion_proof =
-        TxidInclusionProof::generate(&activation_block.txdata, 0).expect("valid index");
 
     // Build AsmStepInput from the real activation block.
-    let step_input = AsmStepInput::new(
-        activation_block.clone(),
-        AuxData::default(),
-        Some(coinbase_inclusion_proof.clone()),
-    );
+    let step_input = AsmStepInput::new(activation_block.clone(), AuxData::default());
 
     // Build MohoState pre-state with always_accept (the initial predicate) and an empty export
     // state — nothing has been exported before the activation block.
@@ -156,9 +149,8 @@ async fn test_proof_program_reflects_predicate_update() {
     let stf_output = compute_asm_transition(
         &StrataAsmSpec,
         &pre_anchor_state,
-        step_input.block(),
+        &encode_block(pre_anchor_state.magic(), step_input.block()),
         step_input.aux_data(),
-        Some(&coinbase_inclusion_proof),
     )
     .expect("compute_asm_transition failed");
 
