@@ -48,4 +48,13 @@ ignore = [
   # The ASM guest also makes no ed25519 calls.
   # Blocked: sp1-curves 6.10.0 requires curve25519-dalek ^4.1.3; the fix is in 5.1.0.
   "RUSTSEC-2026-0620",
+
+  # RUSTSEC-2026-0733 (eventsource-stream 0.2.3) — panic on a leading UTF-8 byte
+  # order mark
+  # Severity: no CVSS (availability only). Needs control of the response body.
+  # Affects us: no. Only sp1-sdk uses it, to read the TEE server's reply when a proof
+  # request sets `tee_2fa`. Neither we nor zkaleido set it.
+  # Blocked: no release has the fix. It is open upstream as
+  # https://github.com/jpopesculian/eventsource-stream/pull/10.
+  "RUSTSEC-2026-0733",
 ]
