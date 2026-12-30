@@ -223,6 +223,10 @@ mod tests {
     fn undecodable_payload_is_ignored() {
         let mut fixture = CheckpointFixture::new();
         fixture.payload_bytes.pop();
+        assert!(
+            decode_checkpoint_payload(&fixture.payload_bytes).is_err(),
+            "the payload must not decode, or this test proves nothing"
+        );
         let (advanced, logs) =
             handle_fixture_carrier(fixture, LeafVersion::TapScript, p2tr_script());
 
