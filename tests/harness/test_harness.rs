@@ -835,7 +835,7 @@ impl AsmTestHarnessBuilder {
         self
     }
 
-    /// Sets the number of operators in the bridge notary set
+    /// Sets the number of operators in the bridge covenant
     /// (default: [`DEFAULT_NUM_OPERATORS`]).
     pub fn num_operators(mut self, n: usize) -> Self {
         self.num_operators = n;

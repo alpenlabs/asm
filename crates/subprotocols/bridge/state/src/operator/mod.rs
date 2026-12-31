@@ -1,9 +1,12 @@
 //! Bridge operators.
 //!
-//! [`OperatorTable`] holds the membership rules, once for all layouts. Each layout only decides
-//! how the table is stored and encoded.
+//! [`OperatorTable`] holds the membership rules that all layouts share. Each layout decides how
+//! the table is stored and encoded, and what an operator loses when it is slashed or unstakes.
 
-use bitcoin::secp256k1::{PublicKey, XOnlyPublicKey};
+use bitcoin::{
+    ScriptBuf,
+    secp256k1::{PublicKey, XOnlyPublicKey},
+};
 use musig2::KeyAggContext;
 use ssz::{Decode, Encode};
 use strata_asm_bridge_types::{OperatorBitmap, OperatorIdx};
@@ -14,21 +17,23 @@ use strata_asm_common::{
 use strata_crypto::EvenPublicKey;
 use strata_identifiers::Buf32;
 
-use crate::covenant::{Covenant, CovenantHistory, CovenantIdx, CovenantScript};
+use crate::covenant::{Covenant, CovenantIdx, CovenantScript};
 
 mod store;
 mod v1;
+mod v2;
 
 use store::OperatorStore;
 pub use v1::OperatorTableV1;
+pub use v2::OperatorTableV2;
 
 /// Registered bridge operators.
 ///
 /// Indices are assigned sequentially from 0 and never reused, even after an operator is removed.
 /// Index `u32::MAX` is never assigned: withdrawals use it to mean "no selected operator".
 ///
-/// Every layout **MUST** give the same answers for the same history of changes. The provided
-/// methods are consensus rules, so a layout must not override them.
+/// The provided methods are consensus rules that every layout shares, so a layout must not override
+/// them.
 pub trait OperatorTable: OperatorStore + Encode + Decode + 'static {
     /// Version of the bridge section that stores this layout.
     const SECTION_VERSION: SectionStateVersion;
@@ -52,11 +57,30 @@ pub trait OperatorTable: OperatorStore + Encode + Decode + 'static {
     /// [`XOnlyPublicKey`], so this marks a broken invariant.
     fn current_agg_key(&self) -> XOnlyPublicKey;
 
-    /// Returns the covenant history, oldest first.
+    /// Returns every covenant, oldest first. The last one is current.
+    fn covenants(&self) -> impl DoubleEndedIterator<Item = &Covenant> + ExactSizeIterator;
+
+    /// Returns the operators that may be assigned withdrawals backed by the deposits of the
+    /// covenant at `idx`, or `None` if it is out of range.
     ///
-    /// Slash and unstake validation uses these, since a stake connector may belong to an earlier
-    /// operator set.
-    fn covenant_history(&self) -> &CovenantHistory;
+    /// The bitmap may include operators that never signed for that covenant, so the caller must
+    /// also check that they are among its [`operators`](Covenant::operators).
+    fn assignable_operators(&self, idx: CovenantIdx) -> Option<&OperatorBitmap>;
+
+    /// Removes a slashed operator. It gets no more withdrawals from any covenant, and if it is in
+    /// the current one, a new covenant is formed without it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if this would leave no active operators.
+    fn slash_operator(&mut self, idx: OperatorIdx);
+
+    /// Applies an operator's unstake from `covenant_idx`, which must be a covenant it signed for.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `covenant_idx` is out of range, or if this would leave no active operators.
+    fn unstake_operator(&mut self, covenant_idx: CovenantIdx, idx: OperatorIdx);
 
     /// Creates a table with `operators` as the initial active set, skipping duplicate keys.
     ///
@@ -95,19 +119,33 @@ pub trait OperatorTable: OperatorStore + Encode + Decode + 'static {
             .map(|key| EvenPublicKey::try_from(*key).expect("stored from a valid EvenPublicKey"))
     }
 
-    /// Returns the configuration at `idx`, or `None` if it is out of range.
+    /// Returns the covenant at `idx`, or `None` if it is out of range.
     fn covenant(&self, idx: CovenantIdx) -> Option<&Covenant> {
-        self.covenant_history().get(idx)
+        self.covenants().nth(idx as usize)
+    }
+
+    /// Finds the covenant whose deposits are locked to `script`.
+    ///
+    /// Slash and unstake validation uses this, since a stake connector may belong to an earlier
+    /// covenant. At most one covenant matches: a removed operator never returns under the same
+    /// index, so no two covenants have the same operators.
+    fn find_covenant(&self, script: &ScriptBuf) -> Option<(CovenantIdx, &Covenant)> {
+        (0..)
+            .zip(self.covenants())
+            .find(|(_, covenant)| covenant.script() == script)
     }
 
     /// Returns the index of the current covenant.
     fn current_covenant_idx(&self) -> CovenantIdx {
-        self.covenant_history().current_idx()
+        let last = self.covenants().len().checked_sub(1);
+        last.expect("a table always has a covenant after bootstrap") as CovenantIdx
     }
 
     /// Returns the current covenant.
     fn current_covenant(&self) -> &Covenant {
-        self.covenant_history().current()
+        self.covenants()
+            .next_back()
+            .expect("a table always has a covenant after bootstrap")
     }
 
     /// Returns whether the operator is active in the current N/N multisig.
@@ -122,8 +160,8 @@ pub trait OperatorTable: OperatorStore + Encode + Decode + 'static {
         self.current_covenant().operators()
     }
 
-    /// Adds and removes operators. If the active set changed, also updates the aggregated key and
-    /// records the new covenant.
+    /// Adds and removes operators. If the active set changed, the resulting operators form a new
+    /// covenant with a new aggregated key, which becomes the current one.
     ///
     /// A key that is already registered is skipped, even if its operator is inactive. A removed
     /// operator therefore cannot rejoin with the same key.
@@ -144,9 +182,8 @@ pub trait OperatorTable: OperatorStore + Encode + Decode + 'static {
         // Start from the current active set and mutate a copy. The set is empty only while
         // bootstrapping, before the first covenant is recorded.
         let initial_active = self
-            .covenant_history()
-            .iter()
-            .last()
+            .covenants()
+            .next_back()
             .map(|h| h.operators().clone())
             .unwrap_or_else(OperatorBitmap::new_empty);
 
@@ -266,6 +303,45 @@ mod tests {
 
     use super::*;
 
+    /// Runs each shared membership test against every layout.
+    macro_rules! test_each_layout {
+        ($($name:ident),+ $(,)?) => {
+            test_each_layout!(@layout v1, OperatorTableV1, $($name),+);
+            test_each_layout!(@layout v2, OperatorTableV2, $($name),+);
+        };
+        (@layout $module:ident, $table:ident, $($name:ident),+) => {
+            mod $module {
+                use super::super::{$table, OperatorTable};
+
+                $(
+                    #[test]
+                    fn $name() {
+                        super::$name::<$table>();
+                    }
+                )+
+
+                #[test]
+                #[should_panic(expected = "Cannot create operator table with empty entries")]
+                fn test_operator_table_empty_entries_panics() {
+                    $table::from_operator_list(&[]);
+                }
+            }
+        };
+    }
+
+    test_each_layout!(
+        test_operator_table_from_operator_list,
+        test_operator_table_insert,
+        test_operator_table_insert_duplicate,
+        test_operator_table_create_with_duplicate_deduplicates,
+        test_operator_table_add_internal_duplicates,
+        test_operator_table_update_active_status,
+        test_active_operators_indices,
+        test_covenant_history_tracking,
+        test_no_op_membership_change_does_not_grow_history,
+        test_covenant_history_on_additions,
+    );
+
     /// Creates test operator MuSig2 public keys with randomly generated valid secp256k1 keys
     fn create_test_operator_pubkeys(count: usize) -> Vec<EvenPublicKey> {
         use bitcoin::secp256k1::rand;
@@ -281,18 +357,9 @@ mod tests {
         keys
     }
 
-    #[test]
-    #[should_panic(
-        expected = "Cannot create operator table with empty entries - at least one operator is required"
-    )]
-    fn test_operator_table_empty_entries_panics() {
-        OperatorTableV1::from_operator_list(&[]);
-    }
-
-    #[test]
-    fn test_operator_table_from_operator_list() {
+    fn test_operator_table_from_operator_list<T: OperatorTable>() {
         let operators = create_test_operator_pubkeys(3);
-        let table = OperatorTableV1::from_operator_list(&operators);
+        let table = T::from_operator_list(&operators);
 
         assert_eq!(table.len(), 3);
         assert!(!table.is_empty());
@@ -312,10 +379,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_operator_table_insert() {
+    fn test_operator_table_insert<T: OperatorTable>() {
         let initial_operators = create_test_operator_pubkeys(1);
-        let mut table = OperatorTableV1::from_operator_list(&initial_operators);
+        let mut table = T::from_operator_list(&initial_operators);
 
         let new_operators = create_test_operator_pubkeys(2);
         table.apply_membership_changes(&new_operators, &[]);
@@ -331,10 +397,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_operator_table_insert_duplicate() {
+    fn test_operator_table_insert_duplicate<T: OperatorTable>() {
         let initial_operators = create_test_operator_pubkeys(1);
-        let mut table = OperatorTableV1::from_operator_list(&initial_operators);
+        let mut table = T::from_operator_list(&initial_operators);
 
         // Try to add the same operator again - should be silently ignored
         table.apply_membership_changes(&initial_operators, &[]);
@@ -344,12 +409,11 @@ mod tests {
         assert_eq!(table.next_idx(), 1);
     }
 
-    #[test]
-    fn test_operator_table_create_with_duplicate_deduplicates() {
+    fn test_operator_table_create_with_duplicate_deduplicates<T: OperatorTable>() {
         let mut operators = create_test_operator_pubkeys(2);
         operators[1] = operators[0]; // Duplicate key
 
-        let table = OperatorTableV1::from_operator_list(&operators);
+        let table = T::from_operator_list(&operators);
 
         // Should have deduplicated to just 1 operator
         assert_eq!(table.len(), 1);
@@ -357,10 +421,9 @@ mod tests {
         assert_eq!(table.musig2_pk(0).unwrap(), operators[0]);
     }
 
-    #[test]
-    fn test_operator_table_add_internal_duplicates() {
+    fn test_operator_table_add_internal_duplicates<T: OperatorTable>() {
         let initial_operators = create_test_operator_pubkeys(1);
-        let mut table = OperatorTableV1::from_operator_list(&initial_operators);
+        let mut table = T::from_operator_list(&initial_operators);
 
         let new_operators = create_test_operator_pubkeys(1);
         // Try to add the same new operator twice in the same batch
@@ -373,10 +436,9 @@ mod tests {
         assert_eq!(table.next_idx(), 2);
     }
 
-    #[test]
-    fn test_operator_table_update_active_status() {
+    fn test_operator_table_update_active_status<T: OperatorTable>() {
         let operators = create_test_operator_pubkeys(3);
-        let mut table = OperatorTableV1::from_operator_list(&operators);
+        let mut table = T::from_operator_list(&operators);
 
         // Initially all operators should be active
         assert!(table.is_active(0));
@@ -398,10 +460,9 @@ mod tests {
         assert!(!table.is_active(0));
     }
 
-    #[test]
-    fn test_active_operators_indices() {
+    fn test_active_operators_indices<T: OperatorTable>() {
         let operators = create_test_operator_pubkeys(3);
-        let mut table = OperatorTableV1::from_operator_list(&operators);
+        let mut table = T::from_operator_list(&operators);
 
         // Initially, all operators should be active
         let active_indices: Vec<_> = table.active_operators().active_indices().collect();
@@ -415,12 +476,11 @@ mod tests {
         assert_eq!(active_indices, vec![0, 2]);
     }
 
-    #[test]
-    fn test_covenant_history_tracking() {
+    fn test_covenant_history_tracking<T: OperatorTable>() {
         let operators = create_test_operator_pubkeys(3);
-        let mut table = OperatorTableV1::from_operator_list(&operators);
+        let mut table = T::from_operator_list(&operators);
 
-        let history: Vec<_> = table.covenant_history().iter().collect();
+        let history: Vec<_> = table.covenants().collect();
         assert_eq!(history.len(), 1);
         let initial_script = table.current_covenant().script().clone();
         assert_eq!(history[0].script(), &initial_script);
@@ -430,7 +490,7 @@ mod tests {
         let second_script = table.current_covenant().script().clone();
         assert_ne!(second_script, initial_script);
 
-        let history: Vec<_> = table.covenant_history().iter().collect();
+        let history: Vec<_> = table.covenants().collect();
         assert_eq!(history.len(), 2);
         assert_eq!(history[0].script(), &initial_script);
         assert_eq!(history[1].script(), &second_script);
@@ -440,7 +500,7 @@ mod tests {
         let third_script = table.current_covenant().script().clone();
         assert_ne!(third_script, second_script);
 
-        let history: Vec<_> = table.covenant_history().iter().collect();
+        let history: Vec<_> = table.covenants().collect();
         assert_eq!(history.len(), 3);
         assert_eq!(history[0].script(), &initial_script);
         assert_eq!(history[1].script(), &second_script);
@@ -451,33 +511,31 @@ mod tests {
         assert_ne!(initial_script, third_script);
     }
 
-    #[test]
-    fn test_no_op_membership_change_does_not_grow_history() {
+    fn test_no_op_membership_change_does_not_grow_history<T: OperatorTable>() {
         let operators = create_test_operator_pubkeys(3);
-        let mut table = OperatorTableV1::from_operator_list(&operators);
-        assert_eq!(table.covenant_history().iter().count(), 1);
+        let mut table = T::from_operator_list(&operators);
+        assert_eq!(table.covenants().count(), 1);
 
         // Removing an operator that isn't registered resolves to the same active set.
         table.apply_membership_changes(&[], &[99]);
-        assert_eq!(table.covenant_history().iter().count(), 1);
+        assert_eq!(table.covenants().count(), 1);
 
         // Re-adding an operator that is already active is deduplicated away.
         table.apply_membership_changes(&[operators[0]], &[]);
-        assert_eq!(table.covenant_history().iter().count(), 1);
+        assert_eq!(table.covenants().count(), 1);
 
         // Removing an operator that is already inactive is also a no-op.
         table.apply_membership_changes(&[], &[0]);
-        assert_eq!(table.covenant_history().iter().count(), 2);
+        assert_eq!(table.covenants().count(), 2);
         table.apply_membership_changes(&[], &[0]);
-        assert_eq!(table.covenant_history().iter().count(), 2);
+        assert_eq!(table.covenants().count(), 2);
     }
 
-    #[test]
-    fn test_covenant_history_on_additions() {
+    fn test_covenant_history_on_additions<T: OperatorTable>() {
         let operators = create_test_operator_pubkeys(3);
-        let mut table = OperatorTableV1::from_operator_list(&operators);
+        let mut table = T::from_operator_list(&operators);
 
-        let history: Vec<_> = table.covenant_history().iter().collect();
+        let history: Vec<_> = table.covenants().collect();
         assert_eq!(history.len(), 1);
         let initial_script = table.current_covenant().script().clone();
 
@@ -487,7 +545,7 @@ mod tests {
         let new_script = table.current_covenant().script().clone();
         assert_ne!(new_script, initial_script);
 
-        let history: Vec<_> = table.covenant_history().iter().collect();
+        let history: Vec<_> = table.covenants().collect();
         assert_eq!(history.len(), 2);
         assert_eq!(history[0].script(), &initial_script);
         assert_eq!(history[1].script(), &new_script);

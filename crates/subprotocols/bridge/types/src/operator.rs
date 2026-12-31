@@ -84,37 +84,37 @@ pub enum OperatorBitmapError {
     #[error("active operator index {index} does not fit in a bitmap of length {len}")]
     ActiveIndexOutOfRange { index: OperatorIdx, len: u32 },
 
-    /// Notary operators and previous assignees bitmaps have mismatched lengths.
+    /// Covenant operators and previous assignees bitmaps have mismatched lengths.
     #[error(
-        "Notary operators length ({notary_len}) does not match previous assignees length ({previous_len})"
+        "Covenant operators length ({covenant_len}) does not match previous assignees length ({previous_len})"
     )]
     MismatchedBitmapLengths {
-        notary_len: usize,
+        covenant_len: usize,
         previous_len: usize,
     },
 
-    /// Current active operators bitmap is shorter than notary operators bitmap.
+    /// Assignable operators bitmap is shorter than covenant operators bitmap.
     /// This indicates a system inconsistency since operator indices are only appended.
     #[error(
-        "Current active operators bitmap length ({active_len}) is shorter than notary operators length ({notary_len}). This should never happen as operator bitmaps only grow."
+        "Assignable operators bitmap length ({assignable_len}) is shorter than covenant operators length ({covenant_len}). This should never happen as operator bitmaps only grow."
     )]
-    InsufficientActiveBitmapLength {
-        active_len: usize,
-        notary_len: usize,
+    InsufficientAssignableBitmapLength {
+        assignable_len: usize,
+        covenant_len: usize,
     },
 }
 
 /// Memory-efficient bitmap for tracking active operators in a multisig set.
 ///
 /// This structure provides a compact representation of which operators are active
-/// in a specific context (e.g., current multisig, deposit notary set). Uses a
+/// in a specific context (e.g., current multisig, a covenant). Uses a
 /// dynamic `BitVec` to efficiently handle arbitrary operator index ranges while
 /// minimizing memory usage compared to storing operator indices in a `Vec`.
 ///
 /// # Use Cases
 ///
 /// - **Operator Table**: Track which operators are in the current N/N multisig
-/// - **Deposit Entries**: Store historical notary operators for each deposit
+/// - **Covenants**: Store the operators that signed for each covenant
 /// - **Assignment Creation**: Efficiently select operators for new tasks
 ///
 /// # Serde
@@ -363,45 +363,45 @@ impl<'a> Arbitrary<'a> for OperatorBitmap {
 /// Filters and returns eligible operators for assignment or reassignment.
 ///
 /// Returns a bitmap of operators who meet all eligibility criteria:
-/// - Must be part of the deposit's notary operator set
+/// - Must have signed for the deposit's covenant
 /// - Must not have previously been assigned to this withdrawal (prevents reassignment to failed
 ///   operators)
-/// - Must be currently active in the network
+/// - Must still be assignable for the deposit's covenant
 pub fn filter_eligible_operators(
-    notary_operators: &OperatorBitmap,
+    covenant_operators: &OperatorBitmap,
     previous_assignees: &OperatorBitmap,
-    current_active_operators: &OperatorBitmap,
+    assignable_operators: &OperatorBitmap,
 ) -> Result<OperatorBitmap, OperatorBitmapError> {
-    // Notary operators and previous assignees must have the same length to ensure
+    // Covenant operators and previous assignees must have the same length to ensure
     // bitwise operations don't panic
-    if notary_operators.len() != previous_assignees.len() {
+    if covenant_operators.len() != previous_assignees.len() {
         return Err(OperatorBitmapError::MismatchedBitmapLengths {
-            notary_len: notary_operators.len(),
+            covenant_len: covenant_operators.len(),
             previous_len: previous_assignees.len(),
         });
     }
 
-    // If current_active_operators is shorter, this indicates a system inconsistency
+    // If assignable_operators is shorter, this indicates a system inconsistency
     // since we only append operator indices to bitmaps, never remove them.
     // We also need to ensure sufficient length to avoid panics during bitwise operations.
-    if current_active_operators.len() < notary_operators.len() {
-        return Err(OperatorBitmapError::InsufficientActiveBitmapLength {
-            active_len: current_active_operators.len(),
-            notary_len: notary_operators.len(),
+    if assignable_operators.len() < covenant_operators.len() {
+        return Err(OperatorBitmapError::InsufficientAssignableBitmapLength {
+            assignable_len: assignable_operators.len(),
+            covenant_len: covenant_operators.len(),
         });
     }
 
-    let notary_len = notary_operators.len();
+    let covenant_len = covenant_operators.len();
 
-    // Clone and truncate current_active_operators to match notary length
-    let mut active_truncated = current_active_operators.bits.clone();
-    active_truncated.truncate(notary_len);
+    // Clone and truncate assignable_operators to match the covenant length
+    let mut eligible = assignable_operators.bits.clone();
+    eligible.truncate(covenant_len);
 
-    // In-place operations: active = (notary & !previous) & active
-    active_truncated &= &notary_operators.bits;
-    active_truncated &= &!previous_assignees.bits.clone();
+    // In-place operations: eligible = assignable & covenant & !previous
+    eligible &= &covenant_operators.bits;
+    eligible &= &!previous_assignees.bits.clone();
 
-    Ok(active_truncated.into())
+    Ok(eligible.into())
 }
 
 #[cfg(test)]
@@ -561,123 +561,123 @@ mod tests {
 
     #[test]
     fn test_filter_eligible_all_eligible() {
-        let notary = bitmap_from_bools(&[true, true, true]);
+        let covenant = bitmap_from_bools(&[true, true, true]);
         let previous = bitmap_from_bools(&[false, false, false]);
         let active = bitmap_from_bools(&[true, true, true]);
 
-        let result = filter_eligible_operators(&notary, &previous, &active).unwrap();
+        let result = filter_eligible_operators(&covenant, &previous, &active).unwrap();
         assert_eq!(result.active_indices().collect::<Vec<_>>(), vec![0, 1, 2]);
     }
 
     #[test]
     fn test_filter_eligible_some_previously_assigned() {
-        let notary = bitmap_from_bools(&[true, true, true]);
+        let covenant = bitmap_from_bools(&[true, true, true]);
         let previous = bitmap_from_bools(&[true, false, false]);
         let active = bitmap_from_bools(&[true, true, true]);
 
-        let result = filter_eligible_operators(&notary, &previous, &active).unwrap();
+        let result = filter_eligible_operators(&covenant, &previous, &active).unwrap();
         assert_eq!(result.active_indices().collect::<Vec<_>>(), vec![1, 2]);
     }
 
     #[test]
     fn test_filter_eligible_some_inactive() {
-        let notary = bitmap_from_bools(&[true, true, true]);
+        let covenant = bitmap_from_bools(&[true, true, true]);
         let previous = bitmap_from_bools(&[false, false, false]);
         let active = bitmap_from_bools(&[true, false, true]);
 
-        let result = filter_eligible_operators(&notary, &previous, &active).unwrap();
+        let result = filter_eligible_operators(&covenant, &previous, &active).unwrap();
         assert_eq!(result.active_indices().collect::<Vec<_>>(), vec![0, 2]);
     }
 
     #[test]
     fn test_filter_eligible_combined_filtering() {
-        let notary = bitmap_from_bools(&[true, true, true, true]);
+        let covenant = bitmap_from_bools(&[true, true, true, true]);
         let previous = bitmap_from_bools(&[true, false, false, false]);
         let active = bitmap_from_bools(&[true, true, false, true]);
 
-        let result = filter_eligible_operators(&notary, &previous, &active).unwrap();
+        let result = filter_eligible_operators(&covenant, &previous, &active).unwrap();
         assert_eq!(result.active_indices().collect::<Vec<_>>(), vec![1, 3]);
     }
 
     #[test]
     fn test_filter_eligible_none_eligible() {
         // All previously assigned
-        let notary = bitmap_from_bools(&[true, true]);
+        let covenant = bitmap_from_bools(&[true, true]);
         let previous = bitmap_from_bools(&[true, true]);
         let active = bitmap_from_bools(&[true, true]);
 
-        let result = filter_eligible_operators(&notary, &previous, &active).unwrap();
+        let result = filter_eligible_operators(&covenant, &previous, &active).unwrap();
         assert_eq!(result.active_count(), 0);
 
         // All inactive
         let previous = bitmap_from_bools(&[false, false]);
         let active = bitmap_from_bools(&[false, false]);
 
-        let result = filter_eligible_operators(&notary, &previous, &active).unwrap();
+        let result = filter_eligible_operators(&covenant, &previous, &active).unwrap();
         assert_eq!(result.active_count(), 0);
     }
 
     #[test]
-    fn test_filter_eligible_not_in_notary_set() {
-        let notary = bitmap_from_bools(&[true, false, true]);
+    fn test_filter_eligible_not_in_covenant() {
+        let covenant = bitmap_from_bools(&[true, false, true]);
         let previous = bitmap_from_bools(&[false, false, false]);
         let active = bitmap_from_bools(&[true, true, true]);
 
-        let result = filter_eligible_operators(&notary, &previous, &active).unwrap();
+        let result = filter_eligible_operators(&covenant, &previous, &active).unwrap();
         assert_eq!(result.active_indices().collect::<Vec<_>>(), vec![0, 2]);
     }
 
     #[test]
-    fn test_filter_eligible_active_longer_than_notary() {
-        let notary = bitmap_from_bools(&[true, true]);
+    fn test_filter_eligible_active_longer_than_covenant() {
+        let covenant = bitmap_from_bools(&[true, true]);
         let previous = bitmap_from_bools(&[false, false]);
-        // Active has extra operators beyond the notary set — they should be ignored
+        // Active has extra operators beyond the covenant — they should be ignored
         let active = bitmap_from_bools(&[true, true, true, true, true]);
 
-        let result = filter_eligible_operators(&notary, &previous, &active).unwrap();
+        let result = filter_eligible_operators(&covenant, &previous, &active).unwrap();
         assert_eq!(result.active_indices().collect::<Vec<_>>(), vec![0, 1]);
         assert_eq!(result.len(), 2);
     }
 
     #[test]
     fn test_filter_eligible_empty_bitmaps() {
-        let notary = bitmap_from_bools(&[]);
+        let covenant = bitmap_from_bools(&[]);
         let previous = bitmap_from_bools(&[]);
         let active = bitmap_from_bools(&[]);
 
-        let result = filter_eligible_operators(&notary, &previous, &active).unwrap();
+        let result = filter_eligible_operators(&covenant, &previous, &active).unwrap();
         assert!(result.is_empty());
         assert_eq!(result.active_count(), 0);
     }
 
     #[test]
-    fn test_filter_eligible_mismatched_notary_previous_lengths() {
-        let notary = bitmap_from_bools(&[true, true, true]);
+    fn test_filter_eligible_mismatched_covenant_previous_lengths() {
+        let covenant = bitmap_from_bools(&[true, true, true]);
         let previous = bitmap_from_bools(&[false, false]);
         let active = bitmap_from_bools(&[true, true, true]);
 
-        let err = filter_eligible_operators(&notary, &previous, &active).unwrap_err();
+        let err = filter_eligible_operators(&covenant, &previous, &active).unwrap_err();
         assert_eq!(
             err,
             OperatorBitmapError::MismatchedBitmapLengths {
-                notary_len: 3,
+                covenant_len: 3,
                 previous_len: 2,
             }
         );
     }
 
     #[test]
-    fn test_filter_eligible_active_shorter_than_notary() {
-        let notary = bitmap_from_bools(&[true, true, true]);
+    fn test_filter_eligible_active_shorter_than_covenant() {
+        let covenant = bitmap_from_bools(&[true, true, true]);
         let previous = bitmap_from_bools(&[false, false, false]);
         let active = bitmap_from_bools(&[true, true]);
 
-        let err = filter_eligible_operators(&notary, &previous, &active).unwrap_err();
+        let err = filter_eligible_operators(&covenant, &previous, &active).unwrap_err();
         assert_eq!(
             err,
-            OperatorBitmapError::InsufficientActiveBitmapLength {
-                active_len: 2,
-                notary_len: 3,
+            OperatorBitmapError::InsufficientAssignableBitmapLength {
+                assignable_len: 2,
+                covenant_len: 3,
             }
         );
     }

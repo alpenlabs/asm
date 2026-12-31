@@ -117,7 +117,7 @@ pub(crate) fn handle_parsed_tx<C: ClaimVersion>(
                 operator_idx,
                 &stake_connector_txout.script_pubkey,
             )?;
-            state.remove_operator(operator_idx);
+            state.slash_operator(operator_idx);
 
             info!(operator_idx, "Removed operator via slash");
             Ok(())
@@ -130,11 +130,12 @@ pub(crate) fn handle_parsed_tx<C: ClaimVersion>(
                     error!(error = %e, %outpoint, "Invalid aux data for unstake tx");
                     panic!("invalid aux: stake connector tx not provided");
                 });
-            validate_unstake_info(state, &info, &stake_connector_txout.script_pubkey)?;
+            let covenant_idx =
+                validate_unstake_info(state, &info, &stake_connector_txout.script_pubkey)?;
             let operator_idx = info.header_aux().operator_idx();
-            state.remove_operator(operator_idx);
+            state.unstake_operator(covenant_idx, operator_idx);
 
-            info!(operator_idx, "Removed operator via unstake");
+            info!(operator_idx, covenant_idx, "Unstaked operator");
             Ok(())
         }
     }
@@ -174,11 +175,13 @@ pub(crate) fn preprocess_parsed_tx(
 #[cfg(test)]
 mod tests {
     use strata_asm_bridge_types::{OperatorClaimUnlockV0, OperatorClaimUnlockV1};
-    use strata_asm_proto_bridge_state::OperatorTable;
+    use strata_asm_proto_bridge_state::{BridgeStateV2, OperatorTable};
     use strata_asm_proto_bridge_txs::{
         deposit_request::DrtHeaderAux,
         parser::ParsedTx,
-        test_utils::{create_test_withdrawal_fulfillment_tx, parse_sps50_tx},
+        test_utils::{
+            create_test_operators, create_test_withdrawal_fulfillment_tx, parse_sps50_tx,
+        },
         withdrawal_fulfillment::parse_withdrawal_fulfillment_tx,
     };
     use strata_test_utils_arb::ArbitraryGenerator;
@@ -370,6 +373,36 @@ mod tests {
         assert!(
             !state.operators().is_active(operator_idx),
             "Operator should be removed"
+        );
+    }
+
+    /// The handler passes on the covenant the stake belongs to, not the current one.
+    #[test]
+    fn test_handle_unstake_tx_from_old_covenant_keeps_current_membership() {
+        let operator_idx = 0;
+        let (state, operators) = create_test_state();
+        let mut state = BridgeStateV2::from(state);
+        let (_, new_operators) = create_test_operators(1);
+        state.apply_operator_set_update(&new_operators, &[]);
+        let (info, aux) = setup_unstake_test(operator_idx, &operators);
+
+        let mut relayer = MockMsgRelayer::default();
+        handle_parsed_tx::<ClaimV1>(&mut state, ParsedTx::Unstake(info), &aux, &mut relayer)
+            .expect("handling a valid unstake should succeed");
+
+        let table = state.operators();
+        assert!(table.is_active(operator_idx));
+        assert!(
+            !table
+                .assignable_operators(0)
+                .unwrap()
+                .is_active(operator_idx)
+        );
+        assert!(
+            table
+                .assignable_operators(1)
+                .unwrap()
+                .is_active(operator_idx)
         );
     }
 

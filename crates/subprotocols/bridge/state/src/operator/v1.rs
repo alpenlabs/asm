@@ -9,14 +9,14 @@ use bitcoin::secp256k1::XOnlyPublicKey;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser};
 use ssz::{Decode as SszDecode, DecodeError, Encode as SszEncode};
 use ssz_derive::{Decode, Encode};
-use strata_asm_bridge_types::OperatorIdx;
+use strata_asm_bridge_types::{OperatorBitmap, OperatorIdx};
 use strata_asm_common::{SectionStateVersion, sorted_vec::SortedVec};
 use strata_btc_types::BitcoinXOnlyPublicKey;
 use strata_crypto::EvenPublicKey;
 use strata_identifiers::Buf32;
 
 use super::{OperatorTable, store::OperatorStore};
-use crate::covenant::{Covenant, CovenantHistory};
+use crate::covenant::{Covenant, CovenantHistory, CovenantIdx};
 
 /// A registered bridge operator.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize, Encode, Decode)]
@@ -62,6 +62,9 @@ impl Ord for OperatorEntry {
 }
 
 /// [`OperatorTable`] that stores each operator's index next to its key, sorted by index.
+///
+/// It does not track stakes per covenant, so every exit is a full one. An operator that leaves the
+/// current covenant for any reason gets no more withdrawals, even from older covenants.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct OperatorTableV1 {
     /// Index the next new operator will get.
@@ -184,8 +187,20 @@ impl OperatorTable for OperatorTableV1 {
         self.agg_key.to_xonly_public_key()
     }
 
-    fn covenant_history(&self) -> &CovenantHistory {
-        &self.covenant_history
+    fn covenants(&self) -> impl DoubleEndedIterator<Item = &Covenant> + ExactSizeIterator {
+        self.covenant_history.iter()
+    }
+
+    fn assignable_operators(&self, idx: CovenantIdx) -> Option<&OperatorBitmap> {
+        self.covenant(idx).map(|_| self.active_operators())
+    }
+
+    fn slash_operator(&mut self, idx: OperatorIdx) {
+        self.apply_membership_changes(&[], &[idx]);
+    }
+
+    fn unstake_operator(&mut self, _covenant_idx: CovenantIdx, idx: OperatorIdx) {
+        self.apply_membership_changes(&[], &[idx]);
     }
 }
 

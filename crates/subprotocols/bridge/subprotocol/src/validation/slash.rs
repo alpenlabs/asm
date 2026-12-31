@@ -11,11 +11,9 @@ pub(crate) fn validate_slash_stake_connector(
     operator_idx: OperatorIdx,
     stake_connector_script: &ScriptBuf,
 ) -> Result<(), SlashValidationError> {
-    let config = state
+    let (_, config) = state
         .operators()
-        .covenant_history()
-        .iter()
-        .find(|config| config.script() == stake_connector_script)
+        .find_covenant(stake_connector_script)
         .ok_or(SlashValidationError::InvalidStakeConnectorScript)?;
 
     if !config.operators().is_active(operator_idx) {

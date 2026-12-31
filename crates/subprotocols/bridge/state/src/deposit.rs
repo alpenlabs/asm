@@ -20,7 +20,7 @@ pub struct DepositEntry {
     /// The covenant that locked this deposit.
     ///
     /// The active operator set may change later, so each deposit records its own. It stores an
-    /// index into `CovenantHistory` rather than a copy of the operator bitmap.
+    /// index into the table's covenants rather than a copy of the operator bitmap.
     covenant_idx: CovenantIdx,
 
     amt: BitcoinAmount,

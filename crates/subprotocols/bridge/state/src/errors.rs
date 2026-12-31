@@ -67,7 +67,7 @@ pub enum WithdrawalAssignmentError {
 
     /// No eligible operators found for the deposit.
     #[error(
-        "No current multisig operator found in deposit's notary operators for deposit index {deposit_idx}"
+        "No assignable operator found in the deposit's covenant for deposit index {deposit_idx}"
     )]
     NoEligibleOperators { deposit_idx: u32 },
 

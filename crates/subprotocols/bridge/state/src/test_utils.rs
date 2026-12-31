@@ -8,7 +8,10 @@ use strata_crypto::EvenSecretKey;
 use strata_identifiers::L1BlockCommitment;
 use strata_test_utils_arb::ArbitraryGenerator;
 
-use crate::bridge::BridgeStateV1;
+use crate::{
+    bridge::{BridgeState, BridgeStateV1},
+    operator::OperatorTable,
+};
 
 /// Creates a bridge state with 2 to 5 random operators, and returns it with their private keys.
 pub fn create_test_state() -> (BridgeStateV1, Vec<EvenSecretKey>) {
@@ -31,7 +34,7 @@ pub fn create_test_state() -> (BridgeStateV1, Vec<EvenSecretKey>) {
 }
 
 /// Adds `count` random deposits of the bridge denomination and returns them.
-pub fn add_deposits(state: &mut BridgeStateV1, count: usize) -> Vec<DepositInfo> {
+pub fn add_deposits(state: &mut BridgeState<impl OperatorTable>, count: usize) -> Vec<DepositInfo> {
     let mut arb = ArbitraryGenerator::new();
     let mut infos = Vec::new();
     for _ in 0..count {
@@ -44,7 +47,7 @@ pub fn add_deposits(state: &mut BridgeStateV1, count: usize) -> Vec<DepositInfo>
 }
 
 /// Adds `count` deposits and assigns a random withdrawal to each.
-pub fn add_deposits_and_assignments(state: &mut BridgeStateV1, count: usize) {
+pub fn add_deposits_and_assignments(state: &mut BridgeState<impl OperatorTable>, count: usize) {
     add_deposits(state, count);
     let mut arb = ArbitraryGenerator::new();
     for _ in 0..count {

@@ -13,7 +13,7 @@ use strata_asm_common::{
 };
 use strata_asm_logs::ExportExtraDataUpdate;
 use strata_asm_proto_bridge_msgs::BridgeIncomingMsg;
-use strata_asm_proto_bridge_state::{BridgeState, OperatorTable, OperatorTableV1};
+use strata_asm_proto_bridge_state::{BridgeState, OperatorTable, OperatorTableV1, OperatorTableV2};
 use strata_asm_proto_bridge_txs::{BRIDGE_SUBPROTOCOL_ID, errors::Mismatch, parser::parse_tx};
 use strata_identifiers::L1BlockCommitment;
 use tracing::info_span;
@@ -50,6 +50,14 @@ pub type BridgeSubprotoV1 = BridgeSubproto<ClaimV0, OperatorTableV1>;
 ///
 /// [`OperatorClaimUnlockV1`]: strata_asm_bridge_types::OperatorClaimUnlockV1
 pub type BridgeSubprotoV2 = BridgeSubproto<ClaimV1, OperatorTableV1>;
+
+/// The bridge subprotocol that tracks operator stakes per covenant. No spec runs it yet.
+///
+/// A spec that switches to it has to migrate the bridge section with
+/// `BridgeStateV2::from(BridgeStateV1)`. The bridge nodes have to follow the same exit rules by
+/// then. Otherwise they and the ASM disagree on the current covenant, and the ASM rejects deposits
+/// that the nodes accepted.
+pub type BridgeSubprotoV3 = BridgeSubproto<ClaimV1, OperatorTableV2>;
 
 impl<C: ClaimVersion, T: OperatorTable> Subprotocol for BridgeSubproto<C, T> {
     const ID: SubprotocolId = BRIDGE_SUBPROTOCOL_ID;

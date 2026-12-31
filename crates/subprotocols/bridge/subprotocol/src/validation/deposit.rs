@@ -103,7 +103,7 @@ mod tests {
         let drt_info = drt_info_from_aux(&info, &aux);
 
         let old_script = state.operators().current_covenant().script().clone();
-        state.remove_operator(1);
+        state.slash_operator(1);
         let new_script = state.operators().current_covenant().script().clone();
 
         let err = validate_deposit_info(&state, &info, &drt_info).unwrap_err();
@@ -128,7 +128,7 @@ mod tests {
         let drt_info = drt_info_from_aux(&info, &aux);
 
         let old_agg_key = state.operators().current_agg_key();
-        state.remove_operator(1);
+        state.slash_operator(1);
         let new_agg_key = state.operators().current_agg_key();
 
         // Set the correct locked script

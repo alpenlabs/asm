@@ -8,8 +8,6 @@ use serde::{Deserialize, Serialize};
 use ssz::{Decode as SszDecode, DecodeError, Encode as SszEncode};
 use ssz_derive::{Decode, Encode};
 use strata_asm_bridge_types::OperatorBitmap;
-#[cfg(test)]
-use strata_btc_types::BitcoinXOnlyPublicKey;
 use thiserror::Error;
 
 /// Builds the P2TR script that only the N/N key `agg_key` can spend: key path only, no script path.
@@ -72,9 +70,9 @@ impl SszDecode for CovenantScript {
     }
 }
 
-/// Position of a [`Covenant`] within [`CovenantHistory`].
+/// Position of a [`Covenant`] among the operator table's covenants, oldest first.
 ///
-/// The history is append-only, so the position never changes. Deposits store it to identify
+/// The list is append-only, so the position never changes. Deposits store it to identify
 /// their covenant without copying the operator bitmap.
 ///
 /// This is not the bridge node's `CovenantId`, which identifies a covenant by its aggregated key
@@ -89,8 +87,8 @@ pub type CovenantIdx = u32;
 /// operators set in `operators`. Validation relies on both fields describing the same operator set.
 ///
 /// The constructor cannot check this, since it does not have the operator public keys.
-/// `OperatorTable::record_covenant`, the only production caller, derives the script from the same
-/// bitmap it stores.
+/// `record_covenant` in the operator module, the only production caller, derives the script from
+/// the same bitmap it stores.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Encode, Decode)]
 pub struct Covenant {
     /// Key-path-only P2TR script (no merkle root) for the aggregated key of `operators`.
@@ -136,61 +134,14 @@ impl CovenantHistory {
         }
     }
 
-    /// Appends a configuration and returns its stable index.
-    pub(crate) fn push(&mut self, entry: Covenant) -> CovenantIdx {
+    /// Appends a configuration, which becomes the current one.
+    pub(crate) fn push(&mut self, entry: Covenant) {
         self.covenants.push(entry);
-        (self.covenants.len() - 1) as CovenantIdx
-    }
-
-    /// Returns the configuration at `idx`, or `None` if it is out of range.
-    pub fn get(&self, idx: CovenantIdx) -> Option<&Covenant> {
-        self.covenants.get(idx as usize)
-    }
-
-    /// Returns the index of the current (most recent) configuration.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the history is empty, which can only happen before bootstrap completes.
-    pub fn current_idx(&self) -> CovenantIdx {
-        assert!(
-            !self.covenants.is_empty(),
-            "covenant history should never be empty"
-        );
-        (self.covenants.len() - 1) as CovenantIdx
-    }
-
-    /// Returns the current (most recent) configuration.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the history is empty, which can only happen before bootstrap completes.
-    pub fn current(&self) -> &Covenant {
-        self.covenants
-            .last()
-            .expect("covenant history should never be empty")
     }
 
     /// Returns an iterator over all configurations in chronological order.
-    pub fn iter(&self) -> impl Iterator<Item = &Covenant> {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Covenant> + ExactSizeIterator {
         self.covenants.iter()
-    }
-}
-
-#[cfg(test)]
-impl CovenantHistory {
-    /// Builds a history with a single configuration holding `operators` (index 0).
-    ///
-    /// The script is derived from a placeholder key, since tests resolving a notary set only care
-    /// about the recorded operator bitmap.
-    pub(crate) fn single_for_test(operators: OperatorBitmap) -> Self {
-        let placeholder_agg_key = BitcoinXOnlyPublicKey::new([1u8; 32].into()).unwrap();
-        let mut history = Self::new_empty();
-        history.push(Covenant::new(
-            CovenantScript::from_agg_key(placeholder_agg_key.to_xonly_public_key()),
-            operators,
-        ));
-        history
     }
 }
 
