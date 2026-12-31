@@ -34,8 +34,8 @@ use rand::RngCore;
 use strata_asm_bridge_types::{
     BridgeInitConfig, OperatorIdx, SafeHarborAddress, UncheckedSafeHarborAddress,
 };
-use strata_asm_common::{AnchorState, SectionStateExt, Subprotocol};
-use strata_asm_proto_bridge::{BridgeStateV1, BridgeSubprotoV1, OperatorTable};
+use strata_asm_common::AnchorState;
+use strata_asm_proto_bridge::{decode_bridge_section, BridgeStateV2, OperatorTable};
 use strata_asm_proto_bridge_txs::{
     deposit::DepositTxHeaderAux,
     deposit_request::{
@@ -45,6 +45,7 @@ use strata_asm_proto_bridge_txs::{
     test_utils::create_test_operators,
     unstake::{stake_connector_script, UnstakeTxHeaderAux},
     withdrawal_fulfillment::WithdrawalFulfillmentTxHeaderAux,
+    BRIDGE_SUBPROTOCOL_ID,
 };
 use strata_btc_types::BitcoinAmount;
 use strata_codec::VarVec;
@@ -132,8 +133,8 @@ impl DepositRequest {
 
 /// Extension trait for bridge subprotocol operations on the test harness.
 pub trait BridgeExt {
-    /// Get bridge V1 subprotocol state.
-    fn bridge_state(&self) -> anyhow::Result<BridgeStateV1>;
+    /// Get the bridge subprotocol state, in the newest layout whichever spec wrote it.
+    fn bridge_state(&self) -> anyhow::Result<BridgeStateV2>;
 
     /// Submit a deposit: build DRT + DT for `request`, submit both, mine, and wait.
     fn submit_deposit(
@@ -154,7 +155,7 @@ pub trait BridgeExt {
 }
 
 impl BridgeExt for AsmTestHarness {
-    fn bridge_state(&self) -> anyhow::Result<BridgeStateV1> {
+    fn bridge_state(&self) -> anyhow::Result<BridgeStateV2> {
         let (_, asm_state) = self
             .get_latest_asm_state()?
             .ok_or_else(|| anyhow::anyhow!("No ASM state available"))?;
@@ -206,13 +207,12 @@ impl BridgeExt for AsmTestHarness {
 // State Extraction
 // ============================================================================
 
-/// Extract bridge V1 subprotocol state from AnchorState.
-pub fn extract_bridge_state(anchor_state: &AnchorState) -> anyhow::Result<BridgeStateV1> {
+/// Extract the bridge subprotocol state from AnchorState, in the newest layout.
+pub fn extract_bridge_state(anchor_state: &AnchorState) -> anyhow::Result<BridgeStateV2> {
     let section = anchor_state
-        .find_section(BridgeSubprotoV1::ID)
-        .ok_or_else(|| anyhow::anyhow!("Bridge V1 section not found"))?;
-    let bridge_state = section.try_to_state::<BridgeSubprotoV1>()?;
-    Ok(bridge_state)
+        .find_section(BRIDGE_SUBPROTOCOL_ID)
+        .ok_or_else(|| anyhow::anyhow!("Bridge section not found"))?;
+    Ok(decode_bridge_section(section)?)
 }
 
 // ============================================================================
