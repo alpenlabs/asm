@@ -255,3 +255,102 @@ async fn spec_v3_keeps_earlier_exits_and_processes_its_first_block() {
         .unwrap();
     assert_ne!(assignee(&harness, 1), 2);
 }
+
+/// Under spec 3 a withdrawal is not tied to the oldest deposit. A new one skips deposits its
+/// operator cannot serve, and an expired one leaves a deposit that nobody can serve any more.
+#[tokio::test(flavor = "multi_thread")]
+async fn spec_v3_assigns_around_deposits_an_operator_cannot_serve() {
+    let Setup {
+        harness,
+        admin: mut admin_ctx,
+        bridge: ctx,
+        checkpoint: mut checkpoint_harness,
+        ..
+    } = AsmTestHarnessBuilder::default()
+        .with_execution_registry(execution_registry)
+        .with_txindex()
+        .build()
+        .await;
+    let denomination = ctx.denomination().to_sat();
+
+    // Deposit 0 is locked to operators 0 to 2, and deposits 1 and 2 to operators 0 and 1.
+    harness.submit_deposits(&ctx, 1).await.unwrap();
+    submit_and_activate(
+        &harness,
+        &mut admin_ctx,
+        asm_stf_vk_update(PredicateKey::never_accept()),
+    )
+    .await;
+    submit_and_activate(
+        &harness,
+        &mut admin_ctx,
+        operator_set_update(vec![], vec![2]),
+    )
+    .await;
+    for deposit_idx in [1, 2] {
+        harness
+            .submit_deposit(
+                &ctx.without_operator(2),
+                deposit_idx,
+                &DepositRequest::random(),
+            )
+            .await
+            .unwrap();
+    }
+
+    // Operator 0 leaves the old covenant, so it gets deposit 1 although deposit 0 is older.
+    // Operator 2 is only in the old covenant, so it gets deposit 0.
+    submit_unstake_tx(&harness, 0, ctx.operator_privkeys())
+        .await
+        .unwrap();
+    harness
+        .submit_checkpoint_with_withdrawal_intents(
+            &mut checkpoint_harness,
+            &[
+                (denomination, OperatorSelection::specific(0)),
+                (denomination, OperatorSelection::specific(2)),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(assignee(&harness, 1), 0);
+    assert_eq!(assignee(&harness, 0), 2);
+    let state = harness.bridge_state().unwrap();
+    let output = state.assignments().get(0).unwrap().withdrawal_output();
+    let deadline = state.assignments().get(0).unwrap().fulfillment_deadline();
+
+    // The others leave the old covenant too. Nobody can serve deposit 0 now.
+    for operator_idx in [1, 2] {
+        submit_unstake_tx(&harness, operator_idx, ctx.operator_privkeys())
+            .await
+            .unwrap();
+    }
+    assert!(assignable(&harness, 0).is_empty());
+
+    // Mine up to the deadline, which both assignments share.
+    let height = harness.get_latest_asm_state().unwrap().unwrap().0.height();
+    harness
+        .mine_blocks((deadline - height) as usize)
+        .await
+        .unwrap();
+
+    // The withdrawal moved from deposit 0 to deposit 2, and deposit 0 is unassigned again. The
+    // other withdrawal got the same deposit again, with the operator that had not tried it.
+    let state = harness.bridge_state().unwrap();
+    assert!(state.assignments().get(0).is_none());
+    assert!(state.unassigned_deposits().get(0).is_some());
+    let moved = state.assignments().get(2).unwrap();
+    assert_eq!(moved.withdrawal_output(), output);
+    assert_eq!(assignee(&harness, 1), 1);
+    let deposits: Vec<_> = state.deposits().iter().map(|entry| entry.idx()).collect();
+    assert_eq!(deposits, [0, 1, 2]);
+
+    // The new operator can fulfill it.
+    let operator = ctx.operator_pubkeys()[moved.current_assignee() as usize];
+    submit_withdrawal_fulfillment_tx(&harness, 2).await.unwrap();
+    let claim = OperatorClaimUnlockV1::new(2, Buf32::from(operator));
+    assert!(harness
+        .moho_context
+        .find_export_entry(BRIDGE_SUBPROTOCOL_ID, &claim.compute_hash())
+        .is_some());
+}
