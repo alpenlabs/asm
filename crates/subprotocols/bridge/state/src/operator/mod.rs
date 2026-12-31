@@ -303,6 +303,45 @@ mod tests {
 
     use super::*;
 
+    /// Runs each shared membership test against every layout.
+    macro_rules! test_each_layout {
+        ($($name:ident),+ $(,)?) => {
+            test_each_layout!(@layout v1, OperatorTableV1, $($name),+);
+            test_each_layout!(@layout v2, OperatorTableV2, $($name),+);
+        };
+        (@layout $module:ident, $table:ident, $($name:ident),+) => {
+            mod $module {
+                use super::super::{$table, OperatorTable};
+
+                $(
+                    #[test]
+                    fn $name() {
+                        super::$name::<$table>();
+                    }
+                )+
+
+                #[test]
+                #[should_panic(expected = "Cannot create operator table with empty entries")]
+                fn test_operator_table_empty_entries_panics() {
+                    $table::from_operator_list(&[]);
+                }
+            }
+        };
+    }
+
+    test_each_layout!(
+        test_operator_table_from_operator_list,
+        test_operator_table_insert,
+        test_operator_table_insert_duplicate,
+        test_operator_table_create_with_duplicate_deduplicates,
+        test_operator_table_add_internal_duplicates,
+        test_operator_table_update_active_status,
+        test_active_operators_indices,
+        test_covenant_history_tracking,
+        test_no_op_membership_change_does_not_grow_history,
+        test_covenant_history_on_additions,
+    );
+
     /// Creates test operator MuSig2 public keys with randomly generated valid secp256k1 keys
     fn create_test_operator_pubkeys(count: usize) -> Vec<EvenPublicKey> {
         use bitcoin::secp256k1::rand;
@@ -318,18 +357,9 @@ mod tests {
         keys
     }
 
-    #[test]
-    #[should_panic(
-        expected = "Cannot create operator table with empty entries - at least one operator is required"
-    )]
-    fn test_operator_table_empty_entries_panics() {
-        OperatorTableV1::from_operator_list(&[]);
-    }
-
-    #[test]
-    fn test_operator_table_from_operator_list() {
+    fn test_operator_table_from_operator_list<T: OperatorTable>() {
         let operators = create_test_operator_pubkeys(3);
-        let table = OperatorTableV1::from_operator_list(&operators);
+        let table = T::from_operator_list(&operators);
 
         assert_eq!(table.len(), 3);
         assert!(!table.is_empty());
@@ -349,10 +379,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_operator_table_insert() {
+    fn test_operator_table_insert<T: OperatorTable>() {
         let initial_operators = create_test_operator_pubkeys(1);
-        let mut table = OperatorTableV1::from_operator_list(&initial_operators);
+        let mut table = T::from_operator_list(&initial_operators);
 
         let new_operators = create_test_operator_pubkeys(2);
         table.apply_membership_changes(&new_operators, &[]);
@@ -368,10 +397,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_operator_table_insert_duplicate() {
+    fn test_operator_table_insert_duplicate<T: OperatorTable>() {
         let initial_operators = create_test_operator_pubkeys(1);
-        let mut table = OperatorTableV1::from_operator_list(&initial_operators);
+        let mut table = T::from_operator_list(&initial_operators);
 
         // Try to add the same operator again - should be silently ignored
         table.apply_membership_changes(&initial_operators, &[]);
@@ -381,12 +409,11 @@ mod tests {
         assert_eq!(table.next_idx(), 1);
     }
 
-    #[test]
-    fn test_operator_table_create_with_duplicate_deduplicates() {
+    fn test_operator_table_create_with_duplicate_deduplicates<T: OperatorTable>() {
         let mut operators = create_test_operator_pubkeys(2);
         operators[1] = operators[0]; // Duplicate key
 
-        let table = OperatorTableV1::from_operator_list(&operators);
+        let table = T::from_operator_list(&operators);
 
         // Should have deduplicated to just 1 operator
         assert_eq!(table.len(), 1);
@@ -394,10 +421,9 @@ mod tests {
         assert_eq!(table.musig2_pk(0).unwrap(), operators[0]);
     }
 
-    #[test]
-    fn test_operator_table_add_internal_duplicates() {
+    fn test_operator_table_add_internal_duplicates<T: OperatorTable>() {
         let initial_operators = create_test_operator_pubkeys(1);
-        let mut table = OperatorTableV1::from_operator_list(&initial_operators);
+        let mut table = T::from_operator_list(&initial_operators);
 
         let new_operators = create_test_operator_pubkeys(1);
         // Try to add the same new operator twice in the same batch
@@ -410,10 +436,9 @@ mod tests {
         assert_eq!(table.next_idx(), 2);
     }
 
-    #[test]
-    fn test_operator_table_update_active_status() {
+    fn test_operator_table_update_active_status<T: OperatorTable>() {
         let operators = create_test_operator_pubkeys(3);
-        let mut table = OperatorTableV1::from_operator_list(&operators);
+        let mut table = T::from_operator_list(&operators);
 
         // Initially all operators should be active
         assert!(table.is_active(0));
@@ -435,10 +460,9 @@ mod tests {
         assert!(!table.is_active(0));
     }
 
-    #[test]
-    fn test_active_operators_indices() {
+    fn test_active_operators_indices<T: OperatorTable>() {
         let operators = create_test_operator_pubkeys(3);
-        let mut table = OperatorTableV1::from_operator_list(&operators);
+        let mut table = T::from_operator_list(&operators);
 
         // Initially, all operators should be active
         let active_indices: Vec<_> = table.active_operators().active_indices().collect();
@@ -452,10 +476,9 @@ mod tests {
         assert_eq!(active_indices, vec![0, 2]);
     }
 
-    #[test]
-    fn test_covenant_history_tracking() {
+    fn test_covenant_history_tracking<T: OperatorTable>() {
         let operators = create_test_operator_pubkeys(3);
-        let mut table = OperatorTableV1::from_operator_list(&operators);
+        let mut table = T::from_operator_list(&operators);
 
         let history: Vec<_> = table.covenants().collect();
         assert_eq!(history.len(), 1);
@@ -488,10 +511,9 @@ mod tests {
         assert_ne!(initial_script, third_script);
     }
 
-    #[test]
-    fn test_no_op_membership_change_does_not_grow_history() {
+    fn test_no_op_membership_change_does_not_grow_history<T: OperatorTable>() {
         let operators = create_test_operator_pubkeys(3);
-        let mut table = OperatorTableV1::from_operator_list(&operators);
+        let mut table = T::from_operator_list(&operators);
         assert_eq!(table.covenants().count(), 1);
 
         // Removing an operator that isn't registered resolves to the same active set.
@@ -509,10 +531,9 @@ mod tests {
         assert_eq!(table.covenants().count(), 2);
     }
 
-    #[test]
-    fn test_covenant_history_on_additions() {
+    fn test_covenant_history_on_additions<T: OperatorTable>() {
         let operators = create_test_operator_pubkeys(3);
-        let mut table = OperatorTableV1::from_operator_list(&operators);
+        let mut table = T::from_operator_list(&operators);
 
         let history: Vec<_> = table.covenants().collect();
         assert_eq!(history.len(), 1);

@@ -211,3 +211,209 @@ impl From<OperatorTableV1> for OperatorTableV2 {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use bitcoin::{
+        hex::DisplayHex,
+        secp256k1::{SECP256K1, SecretKey},
+    };
+    use serde_json::{from_value, json, to_value};
+    use ssz::{Decode, Encode};
+
+    use super::*;
+
+    /// Returns the public key of the secret key that repeats `byte`.
+    fn key(byte: u8) -> EvenPublicKey {
+        let sk = SecretKey::from_slice(&[byte; 32]).unwrap();
+        EvenPublicKey::from(sk.public_key(SECP256K1))
+    }
+
+    /// Builds a table with two covenants: operators 0 to 2, then 0 to 3.
+    fn create_two_covenant_table() -> OperatorTableV2 {
+        let mut table = OperatorTableV2::from_operator_list(&[key(1), key(2), key(3)]);
+        table.apply_membership_changes(&[key(4)], &[]);
+        table
+    }
+
+    /// Returns the operators still active in each covenant, oldest first.
+    fn active(table: &OperatorTableV2) -> Vec<Vec<OperatorIdx>> {
+        let bitmaps = table.covenants.iter().map(|entry| &entry.active);
+        bitmaps.map(|b| b.active_indices().collect()).collect()
+    }
+
+    #[test]
+    fn unstake_from_old_covenant_only_leaves_that_covenant() {
+        let mut table = create_two_covenant_table();
+        let current = table.current_covenant().clone();
+
+        table.unstake_operator(0, 1);
+
+        assert_eq!(active(&table), [vec![0, 2], vec![0, 1, 2, 3]]);
+        assert_eq!(table.current_covenant(), &current);
+
+        // Repeating it changes nothing.
+        let before = table.clone();
+        table.unstake_operator(0, 1);
+        assert_eq!(table, before);
+    }
+
+    #[test]
+    fn unstake_from_current_covenant_keeps_older_ones() {
+        let mut table = create_two_covenant_table();
+
+        table.unstake_operator(1, 1);
+
+        assert_eq!(
+            active(&table),
+            [vec![0, 1, 2], vec![0, 2, 3], vec![0, 2, 3]]
+        );
+        assert!(!table.is_active(1));
+    }
+
+    #[test]
+    fn slash_leaves_every_covenant() {
+        let mut table = create_two_covenant_table();
+        table.slash_operator(1);
+        assert_eq!(active(&table), [vec![0, 2], vec![0, 2, 3], vec![0, 2, 3]]);
+
+        // Operator 3 never signed for the first covenant.
+        table.slash_operator(3);
+        assert_eq!(
+            active(&table),
+            [vec![0, 2], vec![0, 2], vec![0, 2], vec![0, 2]]
+        );
+    }
+
+    /// The operator is out of the current covenant, but its older stakes can still be slashed.
+    #[test]
+    fn slash_after_admin_removal_leaves_older_covenants() {
+        let mut table = create_two_covenant_table();
+        table.apply_membership_changes(&[], &[1]);
+        let covenant_count = table.covenants().len();
+
+        table.slash_operator(1);
+
+        assert_eq!(active(&table), [vec![0, 2], vec![0, 2, 3], vec![0, 2, 3]]);
+        assert_eq!(table.covenants().len(), covenant_count);
+    }
+
+    #[test]
+    fn admin_removal_keeps_older_covenants_until_unstake() {
+        let mut table = create_two_covenant_table();
+
+        table.apply_membership_changes(&[], &[1]);
+        assert_eq!(
+            active(&table),
+            [vec![0, 1, 2], vec![0, 1, 2, 3], vec![0, 2, 3]]
+        );
+
+        table.unstake_operator(1, 1);
+        assert_eq!(
+            active(&table),
+            [vec![0, 1, 2], vec![0, 2, 3], vec![0, 2, 3]]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "Cannot have empty multisig")]
+    fn unstake_of_last_operator_panics() {
+        OperatorTableV2::from_operator_list(&[key(1)]).unstake_operator(0, 0);
+    }
+
+    #[test]
+    fn migration_keeps_operators_and_covenants() {
+        let mut old = OperatorTableV1::from_operator_list(&[key(1), key(2), key(3)]);
+        old.unstake_operator(0, 1);
+        old.apply_membership_changes(&[key(4)], &[]);
+
+        let new = OperatorTableV2::from(old.clone());
+
+        assert!(new.musig2_pks_bytes().eq(old.musig2_pks_bytes()));
+        assert!(new.covenants().eq(old.covenants()));
+        assert_eq!(new.next_idx(), old.next_idx());
+        assert_eq!(new.current_agg_key(), old.current_agg_key());
+        // Operator 1 had already left everything.
+        assert_eq!(active(&new), [vec![0, 2], vec![0, 2], vec![0, 2, 3]]);
+    }
+
+    /// Both layouts treat additions and slashes the same, so the order of migrating and applying
+    /// one must not matter.
+    #[test]
+    fn migration_commutes_with_additions_and_slashes() {
+        let old = OperatorTableV1::from_operator_list(&[key(1), key(2), key(3)]);
+
+        let mut updated_first = old.clone();
+        updated_first.apply_membership_changes(&[key(4)], &[]);
+        updated_first.slash_operator(1);
+
+        let mut migrated_first = OperatorTableV2::from(old);
+        migrated_first.apply_membership_changes(&[key(4)], &[]);
+        migrated_first.slash_operator(1);
+
+        assert_eq!(OperatorTableV2::from(updated_first), migrated_first);
+    }
+
+    /// Pins the consensus encoding, with an operator that left only the older covenant.
+    #[test]
+    fn ssz_layout() {
+        let mut table = create_two_covenant_table();
+        table.unstake_operator(0, 1);
+
+        let expected = concat!(
+            // Offset of the operators, aggregated key, offset of the covenants.
+            "28000000",
+            "b5f2be8bd886124a8af1e3cb52a209ecbb9b5307f77696fa775aeb7a0f4e3bee",
+            "a8000000",
+            // Operators: x-only keys.
+            "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+            "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+            "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+            "462779ad4aad39514614751a71085f2f10e1c7a593e4e030efb5b8721ce55b0b",
+            // Offset of each entry in the covenant list.
+            "080000004c000000",
+            // Entries: field offsets, covenant (field offsets, script, signers), active operators.
+            "080000003b000000",
+            "080000002a000000",
+            "5120c2b426d796f74a27104fcaaf8e56e73733d3b0a5a00e599ad771083780d11dc1",
+            "030000000800000007",
+            "030000000800000005",
+            "080000003b000000",
+            "080000002a000000",
+            "51209373b82caafd908933d2f74ab117da4e2b155c972f353b260ac75caea58236f3",
+            "04000000080000000f",
+            "04000000080000000f",
+        );
+        let bytes = table.as_ssz_bytes();
+        assert_eq!(bytes.to_lower_hex_string(), expected);
+        assert_eq!(OperatorTableV2::from_ssz_bytes(&bytes).unwrap(), table);
+    }
+
+    #[test]
+    fn json() {
+        let mut table = OperatorTableV2::from_operator_list(&[key(1), key(2), key(3)]);
+        table.unstake_operator(0, 1);
+        let expected = json!({
+            "operators": [key(1), key(2), key(3)],
+            "current_agg_key": "a4b847409384f1e26d761fb12cea544407f016d27329bd95b748f2c9e9aa8eba",
+            "covenants": [
+                {
+                    "covenant": {
+                        "script": "5120c2b426d796f74a27104fcaaf8e56e73733d3b0a5a00e599ad771083780d11dc1",
+                        "operators": {"len": 3, "active": [0, 1, 2]},
+                    },
+                    "active": {"len": 3, "active": [0, 2]},
+                },
+                {
+                    "covenant": {
+                        "script": "5120590820c9e669a3366582c39d4e77da7123479f48ac0bd6e41bfaf2a47aeffdc3",
+                        "operators": {"len": 3, "active": [0, 2]},
+                    },
+                    "active": {"len": 3, "active": [0, 2]},
+                },
+            ],
+        });
+        assert_eq!(to_value(&table).unwrap(), expected);
+        assert_eq!(from_value::<OperatorTableV2>(expected).unwrap(), table);
+    }
+}

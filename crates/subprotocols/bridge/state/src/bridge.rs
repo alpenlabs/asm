@@ -282,7 +282,8 @@ mod tests {
     use bitcoin::secp256k1::{SECP256K1, SecretKey};
     use serde_json::{from_str, from_value, json, to_string};
     use ssz::{Decode, Encode};
-    use strata_asm_bridge_types::WithdrawalIntent;
+    use strata_asm_bridge_types::{OperatorSelection, WithdrawalIntent};
+    use strata_asm_proto_bridge_txs::test_utils::create_test_operators;
     use strata_crypto::EvenPublicKey;
     use strata_identifiers::L1BlockCommitment;
     use strata_test_utils_arb::ArbitraryGenerator;
@@ -468,6 +469,80 @@ mod tests {
             .add_deposit(&deposit)
             .expect("an index with no live deposit or assignment is free");
         assert!(state.deposits.get(deposit_idx).is_some());
+    }
+
+    /// Assigns the oldest deposit to a withdrawal that asks for `operator`, and returns the
+    /// assignee.
+    fn assign_preferring(
+        state: &BridgeState<impl OperatorTable>,
+        operator: OperatorIdx,
+    ) -> OperatorIdx {
+        let mut arb = ArbitraryGenerator::new();
+        let mut intent: WithdrawalIntent = arb.generate();
+        intent.amt = state.denomination;
+        intent.selected_operator = OperatorSelection::specific(operator);
+        state
+            .create_withdrawal_assignment(&intent, &arb.generate())
+            .unwrap()
+            .current_assignee()
+    }
+
+    /// An operator the admin removed is still assigned the deposits of its old covenant, until it
+    /// unstakes from that covenant. Under V1 the removal alone ends its assignments.
+    #[test]
+    fn test_removed_operator_serves_old_covenant_until_unstake() {
+        let (mut v1, _privkeys) = create_test_state();
+        add_deposits(&mut v1, 1);
+        let mut v2 = BridgeStateV2::from(v1.clone());
+
+        v1.apply_operator_set_update(&[], &[0]);
+        assert_ne!(assign_preferring(&v1, 0), 0);
+
+        v2.apply_operator_set_update(&[], &[0]);
+        assert_eq!(assign_preferring(&v2, 0), 0);
+        v2.unstake_operator(0, 0);
+        assert_ne!(assign_preferring(&v2, 0), 0);
+    }
+
+    /// Reassignment also follows the deposit's covenant, not the current one.
+    #[test]
+    fn test_reassignment_follows_stake_in_deposit_covenant() {
+        let (v1, _privkeys) = create_test_state();
+        let mut state = BridgeStateV2::from(v1);
+        add_deposits_and_assignments(&mut state, 1);
+        let old_covenant = state.operators.current_covenant_idx();
+        let last = state.operators.len() - 1;
+
+        // Everyone but the last operator unstakes from the deposit's covenant, and the last one is
+        // removed from the current set.
+        let (_, new_operators) = create_test_operators(1);
+        state.apply_operator_set_update(&new_operators, &[last]);
+        for idx in 0..last {
+            state.unstake_operator(old_covenant, idx);
+        }
+
+        let deadline = state.assignments.assignments()[0].fulfillment_deadline();
+        let block = L1BlockCommitment::new(deadline, ArbitraryGenerator::new().generate());
+        let reassigned = state.reassign_expired_assignments(&block).unwrap();
+        assert_eq!(reassigned[0].current_assignee(), last);
+    }
+
+    #[test]
+    fn test_migration_only_changes_operator_table() {
+        let (mut v1, _privkeys) = create_test_state();
+        add_deposits_and_assignments(&mut v1, 2);
+        add_deposits(&mut v1, 2);
+        v1.activate_safe_harbor();
+
+        let v2 = BridgeStateV2::from(v1.clone());
+
+        assert_eq!(v2.operators, OperatorTableV2::from(v1.operators));
+        assert_eq!(v2.deposits, v1.deposits);
+        assert_eq!(v2.assignments, v1.assignments);
+        assert_eq!(v2.denomination, v1.denomination);
+        assert_eq!(v2.operator_fee, v1.operator_fee);
+        assert_eq!(v2.recovery_delay, v1.recovery_delay);
+        assert_eq!(v2.safe_harbor, v1.safe_harbor);
     }
 
     /// Creation fails when the deposit and withdrawal amounts differ.
