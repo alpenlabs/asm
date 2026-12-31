@@ -19,8 +19,9 @@
 //! The main entry point is [`subprotocol::BridgeSubproto`], which implements the `Subprotocol`
 //! trait for integration with the Anchor State Machine. It is parameterized by the operator
 //! claim version it commits and the layout of its operator table. Each released version is a type
-//! alias for one choice: [`BridgeSubprotoV1`] commits [`OperatorClaimUnlockV0`] leaves, and
-//! [`BridgeSubprotoV2`] commits [`OperatorClaimUnlockV1`] leaves.
+//! alias for one choice: [`BridgeSubprotoV1`] commits [`OperatorClaimUnlockV0`] leaves,
+//! [`BridgeSubprotoV2`] commits [`OperatorClaimUnlockV1`] leaves, and [`BridgeSubprotoV3`] also
+//! tracks operator stakes per covenant.
 
 mod claim;
 mod errors;
@@ -36,7 +37,7 @@ pub use errors::*;
 pub use strata_asm_proto_bridge_msgs::BridgeIncomingMsg;
 // Re-exported so downstream users keep finding the state types here.
 pub use strata_asm_proto_bridge_state::{
-    AssignmentEntry, BridgeState, BridgeStateV1, CovenantIdx, DepositEntry, OperatorClaimUnlockV0,
-    OperatorClaimUnlockV1, OperatorTable, OperatorTableV1,
+    AssignmentEntry, BridgeState, BridgeStateV1, BridgeStateV2, CovenantIdx, DepositEntry,
+    OperatorClaimUnlockV0, OperatorClaimUnlockV1, OperatorTable, OperatorTableV1, OperatorTableV2,
 };
-pub use subprotocol::{BridgeSubproto, BridgeSubprotoV1, BridgeSubprotoV2};
+pub use subprotocol::{BridgeSubproto, BridgeSubprotoV1, BridgeSubprotoV2, BridgeSubprotoV3};

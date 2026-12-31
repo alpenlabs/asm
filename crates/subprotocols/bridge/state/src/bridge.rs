@@ -13,11 +13,14 @@ use crate::{
     covenant::CovenantIdx,
     deposit::{DepositEntry, DepositTable},
     errors::{DepositValidationError, WithdrawalAssignmentError},
-    operator::{OperatorTable, OperatorTableV1},
+    operator::{OperatorTable, OperatorTableV1, OperatorTableV2},
 };
 
 /// [`BridgeState`] of bridge section version 0.
 pub type BridgeStateV1 = BridgeState<OperatorTableV1>;
+
+/// [`BridgeState`] of bridge section version 1.
+pub type BridgeStateV2 = BridgeState<OperatorTableV2>;
 
 /// Persistent state of the bridge subprotocol, parameterized by the layout of its operator table.
 ///

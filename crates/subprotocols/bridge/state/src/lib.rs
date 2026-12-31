@@ -14,10 +14,10 @@ pub mod operator;
 pub mod test_utils;
 
 pub use assignment::AssignmentEntry;
-pub use bridge::{BridgeState, BridgeStateV1};
+pub use bridge::{BridgeState, BridgeStateV1, BridgeStateV2};
 pub use covenant::CovenantIdx;
 pub use deposit::DepositEntry;
 pub use errors::*;
-pub use operator::{OperatorTable, OperatorTableV1};
+pub use operator::{OperatorTable, OperatorTableV1, OperatorTableV2};
 // Defined in `strata-asm-bridge-types`; re-exported so downstream users keep finding it here.
 pub use strata_asm_bridge_types::{OperatorClaimUnlockV0, OperatorClaimUnlockV1};

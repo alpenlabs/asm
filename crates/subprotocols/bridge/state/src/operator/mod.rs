@@ -21,9 +21,11 @@ use crate::covenant::{Covenant, CovenantIdx, CovenantScript};
 
 mod store;
 mod v1;
+mod v2;
 
 use store::OperatorStore;
 pub use v1::OperatorTableV1;
+pub use v2::OperatorTableV2;
 
 /// Registered bridge operators.
 ///
