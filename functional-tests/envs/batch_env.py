@@ -20,7 +20,7 @@ from .prover_env import (
 )
 
 # The first spec whose guest proves several blocks in one ASM proof.
-ASM_BATCH_SPEC_ID = 3
+ASM_V3_SPEC_ID = 3
 # Kept small so a test fills a few batches with few blocks.
 BATCH_MAX_BLOCKS = 4
 
@@ -37,15 +37,15 @@ class BatchEnv(ProverEnv):
         return config
 
     def _asm_artifacts(self) -> list[AsmArtifact]:
-        source, predicate = _asm_batch_artifact()
+        source, predicate = asm_v3_artifact()
         return [AsmArtifact(predicate=predicate, source=source)]
 
     def _execution_targets(self) -> list[ExecutionTargetConfig]:
-        _, predicate = _asm_batch_artifact()
-        return [ExecutionTargetConfig(predicate=predicate, spec_id=ASM_BATCH_SPEC_ID)]
+        _, predicate = asm_v3_artifact()
+        return [ExecutionTargetConfig(predicate=predicate, spec_id=ASM_V3_SPEC_ID)]
 
 
-def _asm_batch_artifact() -> tuple[ArtifactSource, str]:
+def asm_v3_artifact() -> tuple[ArtifactSource, str]:
     """Pick the spec 3 ASM source matching the binary built by run_test.sh, together with the
     predicate it must resolve to."""
     backend = os.environ.get("ASM_PROVER_BACKEND", "native")
