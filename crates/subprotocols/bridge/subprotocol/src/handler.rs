@@ -117,7 +117,7 @@ pub(crate) fn handle_parsed_tx<C: ClaimVersion>(
                 operator_idx,
                 &stake_connector_txout.script_pubkey,
             )?;
-            state.remove_operator(operator_idx);
+            state.slash_operator(operator_idx);
 
             info!(operator_idx, "Removed operator via slash");
             Ok(())
@@ -130,11 +130,12 @@ pub(crate) fn handle_parsed_tx<C: ClaimVersion>(
                     error!(error = %e, %outpoint, "Invalid aux data for unstake tx");
                     panic!("invalid aux: stake connector tx not provided");
                 });
-            validate_unstake_info(state, &info, &stake_connector_txout.script_pubkey)?;
+            let covenant_idx =
+                validate_unstake_info(state, &info, &stake_connector_txout.script_pubkey)?;
             let operator_idx = info.header_aux().operator_idx();
-            state.remove_operator(operator_idx);
+            state.unstake_operator(covenant_idx, operator_idx);
 
-            info!(operator_idx, "Removed operator via unstake");
+            info!(operator_idx, covenant_idx, "Unstaked operator");
             Ok(())
         }
     }

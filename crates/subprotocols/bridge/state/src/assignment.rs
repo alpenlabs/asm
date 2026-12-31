@@ -19,9 +19,8 @@ use strata_btc_types::BitcoinAmount;
 use strata_identifiers::{Buf32, L1BlockCommitment, L1BlockId, L1Height};
 
 use crate::{
-    covenant::{CovenantHistory, CovenantIdx},
-    deposit::DepositEntry,
-    errors::WithdrawalAssignmentError,
+    covenant::CovenantIdx, deposit::DepositEntry, errors::WithdrawalAssignmentError,
+    operator::OperatorTable,
 };
 
 /// Links a deposit UTXO to the operator responsible for fulfilling its withdrawal.
@@ -73,29 +72,27 @@ impl AssignmentEntry {
     /// deterministically at random.
     ///
     /// `notary_operators` is the bitmap of the deposit's notary set, resolved by the caller from
-    /// the deposit's [`covenant_idx`](DepositEntry::covenant_idx).
+    /// the deposit's [`covenant_idx`](DepositEntry::covenant_idx). `assignable_operators` comes
+    /// from [`OperatorTable::assignable_operators`] for the same covenant.
     ///
     /// # Errors
     ///
     /// Returns [`WithdrawalAssignmentError::NoEligibleOperators`] if no operator from the
-    /// deposit's notary set is currently active.
+    /// deposit's notary set is assignable.
     pub fn create(
         deposit_entry: DepositEntry,
         withdrawal_intent: WithdrawalIntent,
         operator_fee: BitcoinAmount,
         fulfillment_deadline: L1Height,
         notary_operators: &OperatorBitmap,
-        current_active_operators: &OperatorBitmap,
+        assignable_operators: &OperatorBitmap,
         seed: L1BlockId,
     ) -> Result<Self, WithdrawalAssignmentError> {
         // No operators have been tried yet.
         let previous_assignees = OperatorBitmap::new_with_size(notary_operators.len(), false);
 
-        let eligible = filter_eligible_operators(
-            notary_operators,
-            &previous_assignees,
-            current_active_operators,
-        )?;
+        let eligible =
+            filter_eligible_operators(notary_operators, &previous_assignees, assignable_operators)?;
 
         // Honor the user's preferred operator when eligible; otherwise pick one at random.
         let current_assignee = match withdrawal_intent
@@ -160,13 +157,13 @@ impl AssignmentEntry {
     ///
     /// Marks the current assignee as tried and selects a new operator from those not yet tried.
     /// Once every operator has been tried, the history is cleared and selection draws from the
-    /// full active set again.
+    /// full assignable set again.
     pub fn reassign(
         &mut self,
         new_deadline: L1Height,
         seed: L1BlockId,
         notary_operators: &OperatorBitmap,
-        current_active_operators: &OperatorBitmap,
+        assignable_operators: &OperatorBitmap,
     ) -> Result<(), WithdrawalAssignmentError> {
         // Mark the current assignee as tried so we don't immediately reselect it.
         self.previous_assignees
@@ -176,11 +173,11 @@ impl AssignmentEntry {
         let deposit_idx = self.deposit_entry.idx();
 
         // Prefer an operator that hasn't been tried yet; once every operator has been tried,
-        // reset the history and reselect from the full active set.
+        // reset the history and reselect from the full assignable set.
         let eligible = filter_eligible_operators(
             notary_operators,
             &self.previous_assignees,
-            current_active_operators,
+            assignable_operators,
         )?;
         let new_assignee = match select_random_operator(&eligible, seed, deposit_idx) {
             Ok(operator) => operator,
@@ -190,7 +187,7 @@ impl AssignmentEntry {
                 let eligible = filter_eligible_operators(
                     notary_operators,
                     &self.previous_assignees,
-                    current_active_operators,
+                    assignable_operators,
                 )?;
                 select_random_operator(&eligible, seed, deposit_idx)?
             }
@@ -358,8 +355,7 @@ impl AssignmentTable {
     /// the failure are not rolled back.
     pub fn reassign_expired_assignments(
         &mut self,
-        covenant_history: &CovenantHistory,
-        current_active_operators: &OperatorBitmap,
+        operators: &impl OperatorTable,
         l1_block: &L1BlockCommitment,
     ) -> Result<Vec<&AssignmentEntry>, WithdrawalAssignmentError> {
         let mut reassigned = Vec::new();
@@ -374,16 +370,15 @@ impl AssignmentTable {
             .iter_mut()
             .filter(|e| e.fulfillment_deadline <= current_height)
         {
-            let notary_operators = covenant_history
-                .get(assignment.covenant_idx())
-                .expect("assignment references a known N/N configuration")
+            let covenant_idx = assignment.covenant_idx();
+            let notary_operators = operators
+                .covenant(covenant_idx)
+                .expect("assignment references a known covenant")
                 .operators();
-            assignment.reassign(
-                new_deadline,
-                seed,
-                notary_operators,
-                current_active_operators,
-            )?;
+            let assignable_operators = operators
+                .assignable_operators(covenant_idx)
+                .expect("assignment references a known covenant");
+            assignment.reassign(new_deadline, seed, notary_operators, assignable_operators)?;
             reassigned.push(&*assignment);
         }
 
@@ -400,7 +395,7 @@ impl AssignmentTable {
         withdrawal_intent: WithdrawalIntent,
         operator_fee: BitcoinAmount,
         notary_operators: &OperatorBitmap,
-        current_active_operators: &OperatorBitmap,
+        assignable_operators: &OperatorBitmap,
         l1_block: &L1BlockCommitment,
     ) -> Result<AssignmentEntry, WithdrawalAssignmentError> {
         let fulfillment_deadline = self.calculate_deadline(l1_block.height());
@@ -411,7 +406,7 @@ impl AssignmentTable {
             operator_fee,
             fulfillment_deadline,
             notary_operators,
-            current_active_operators,
+            assignable_operators,
             *l1_block.blkid(),
         )
     }
@@ -420,10 +415,12 @@ impl AssignmentTable {
 #[cfg(test)]
 mod tests {
     use strata_asm_bridge_types::{OperatorBitmapError, OperatorSelection};
+    use strata_asm_proto_bridge_txs::test_utils::create_test_operators;
     use strata_identifiers::{L1BlockId, L1Height};
     use strata_test_utils_arb::ArbitraryGenerator;
 
     use super::*;
+    use crate::operator::OperatorTableV1;
 
     #[test]
     fn test_create_success() {
@@ -753,8 +750,8 @@ mod tests {
         let l1_block = L1BlockCommitment::new(current_height as u32, seed);
 
         // Single N/N configuration shared by both deposits (notary set index 0).
-        let current_active_operators = OperatorBitmap::new_with_size(5, true);
-        let covenant_history = CovenantHistory::single_for_test(current_active_operators.clone());
+        let operators = OperatorTableV1::from_operator_list(&create_test_operators(5).1);
+        let current_active_operators = operators.active_operators().clone();
 
         // Create expired assignment (deadline < current_height)
         let arb_entry1: DepositEntry = arb.generate();
@@ -803,11 +800,7 @@ mod tests {
         table.insert(future_assignment);
 
         // Reassign expired assignments
-        let result = table.reassign_expired_assignments(
-            &covenant_history,
-            &current_active_operators,
-            &l1_block,
-        );
+        let result = table.reassign_expired_assignments(&operators, &l1_block);
 
         assert!(result.is_ok(), "Reassignment should succeed");
 
@@ -850,8 +843,8 @@ mod tests {
         let seed: L1BlockId = arb.generate();
         let l1_block = L1BlockCommitment::new(current_height as u32, seed);
 
-        let current_active_operators = OperatorBitmap::new_with_size(5, true);
-        let covenant_history = CovenantHistory::single_for_test(current_active_operators.clone());
+        let operators = OperatorTableV1::from_operator_list(&create_test_operators(5).1);
+        let current_active_operators = operators.active_operators().clone();
 
         // Deadline exactly at the current height.
         let arb_entry: DepositEntry = arb.generate();
@@ -875,7 +868,7 @@ mod tests {
         table.insert(assignment);
 
         let reassigned = table
-            .reassign_expired_assignments(&covenant_history, &current_active_operators, &l1_block)
+            .reassign_expired_assignments(&operators, &l1_block)
             .expect("reassignment should succeed");
         assert_eq!(reassigned.len(), 1);
 
@@ -909,8 +902,8 @@ mod tests {
         // same eligible pool. With 10 entries reassigned independently over 10 operators,
         // the probability of all draws colliding on a single operator is ~10^-9 — well
         // below any practical flakiness threshold while keeping the test seed-agnostic.
-        let current_active_operators = OperatorBitmap::new_with_size(10, true);
-        let covenant_history = CovenantHistory::single_for_test(current_active_operators.clone());
+        let operators = OperatorTableV1::from_operator_list(&create_test_operators(10).1);
+        let current_active_operators = operators.active_operators().clone();
 
         let expired_deadline: L1Height = 100;
         let num_assignments = 10u32;
@@ -938,7 +931,7 @@ mod tests {
         }
 
         let reassigned = table
-            .reassign_expired_assignments(&covenant_history, &current_active_operators, &l1_block)
+            .reassign_expired_assignments(&operators, &l1_block)
             .unwrap();
         assert_eq!(reassigned.len(), num_assignments as usize);
 

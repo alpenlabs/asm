@@ -10,6 +10,7 @@ use strata_identifiers::L1BlockCommitment;
 
 use crate::{
     assignment::{AssignmentEntry, AssignmentTable},
+    covenant::CovenantIdx,
     deposit::{DepositEntry, DepositTable},
     errors::{DepositValidationError, WithdrawalAssignmentError},
     operator::{OperatorTable, OperatorTableV1},
@@ -172,18 +173,23 @@ impl<T: OperatorTable> BridgeState<T> {
             ));
         }
 
+        let covenant_idx = deposit.covenant_idx();
         let notary_operators = self
             .operators
-            .covenant(deposit.covenant_idx())
-            .expect("deposit references a known N/N configuration")
+            .covenant(covenant_idx)
+            .expect("deposit references a known covenant")
             .operators();
+        let assignable_operators = self
+            .operators
+            .assignable_operators(covenant_idx)
+            .expect("deposit references a known covenant");
 
         self.assignments.build_assignment(
             deposit.clone(),
             withdrawal_intent.clone(),
             self.operator_fee,
             notary_operators,
-            self.operators.active_operators(),
+            assignable_operators,
             l1_block,
         )
     }
@@ -208,11 +214,8 @@ impl<T: OperatorTable> BridgeState<T> {
         &mut self,
         current_block: &L1BlockCommitment,
     ) -> Result<Vec<&AssignmentEntry>, WithdrawalAssignmentError> {
-        self.assignments.reassign_expired_assignments(
-            self.operators.covenant_history(),
-            self.operators.active_operators(),
-            current_block,
-        )
+        self.assignments
+            .reassign_expired_assignments(&self.operators, current_block)
     }
 
     /// Removes and returns the assignment for `deposit_idx`, or `None` if there is none.
@@ -220,7 +223,7 @@ impl<T: OperatorTable> BridgeState<T> {
         self.assignments.remove(deposit_idx)
     }
 
-    /// Adds and removes operators.
+    /// Adds and removes operators, forming a new covenant if the active set changed.
     ///
     /// See [`OperatorTable::apply_membership_changes`] for the rules and panics.
     pub fn apply_operator_set_update(
@@ -232,14 +235,18 @@ impl<T: OperatorTable> BridgeState<T> {
             .apply_membership_changes(add_members, remove_members);
     }
 
-    /// Deactivates an operator in the current multisig.
+    /// Removes a slashed operator.
     ///
-    /// # Panics
+    /// See [`OperatorTable::slash_operator`] for the rules and panics.
+    pub fn slash_operator(&mut self, operator_idx: OperatorIdx) {
+        self.operators.slash_operator(operator_idx);
+    }
+
+    /// Applies an operator's unstake from the covenant at `covenant_idx`.
     ///
-    /// Panics if this would leave no active operators.
-    pub fn remove_operator(&mut self, operator_idx: OperatorIdx) {
-        self.operators
-            .apply_membership_changes(&[], &[operator_idx]);
+    /// See [`OperatorTable::unstake_operator`] for the rules and panics.
+    pub fn unstake_operator(&mut self, covenant_idx: CovenantIdx, operator_idx: OperatorIdx) {
+        self.operators.unstake_operator(covenant_idx, operator_idx);
     }
 }
 

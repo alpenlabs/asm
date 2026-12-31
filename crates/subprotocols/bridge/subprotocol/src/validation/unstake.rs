@@ -1,10 +1,13 @@
 use bitcoin::ScriptBuf;
-use strata_asm_proto_bridge_state::{BridgeState, OperatorTable, covenant::build_nn_only_script};
+use strata_asm_proto_bridge_state::{
+    BridgeState, CovenantIdx, OperatorTable, covenant::build_nn_only_script,
+};
 use strata_asm_proto_bridge_txs::unstake::{UnstakeInfo, expected_stake_connector_script_pubkey};
 
 use crate::errors::UnstakeValidationError;
 
-/// Validates a parsed unstake transaction against the prevout it claims to spend.
+/// Validates a parsed unstake transaction against the prevout it claims to spend, and returns the
+/// covenant the stake belongs to.
 ///
 /// Two independent bindings are required; only their conjunction is safe:
 ///
@@ -25,16 +28,14 @@ pub(crate) fn validate_unstake_info(
     state: &BridgeState<impl OperatorTable>,
     info: &UnstakeInfo,
     stake_connector_script_pubkey: &ScriptBuf,
-) -> Result<(), UnstakeValidationError> {
+) -> Result<CovenantIdx, UnstakeValidationError> {
     // The witness-pushed pubkey must be a historical N/N aggregated key. We don't store
     // historical pubkeys directly, only their key-path P2TR representation, so reconstruct
     // that and check membership.
     let nn_keypath_script = build_nn_only_script(*info.witness_pushed_pubkey());
-    let config = state
+    let (covenant_idx, config) = state
         .operators()
-        .covenant_history()
-        .iter()
-        .find(|config| config.script() == &nn_keypath_script)
+        .find_covenant(&nn_keypath_script)
         .ok_or(UnstakeValidationError::UnknownNnKey)?;
 
     // The operator being unstaked must have been a member of that historical N/N multisig.
@@ -53,7 +54,7 @@ pub(crate) fn validate_unstake_info(
         return Err(UnstakeValidationError::StakeConnectorMismatch);
     }
 
-    Ok(())
+    Ok(covenant_idx)
 }
 
 #[cfg(test)]
