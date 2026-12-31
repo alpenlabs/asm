@@ -73,6 +73,18 @@ impl<T: OperatorTable> BridgeState<T> {
         &self.operators
     }
 
+    /// Returns every deposit the bridge holds, assigned to a withdrawal or not, in index order.
+    pub fn deposits(&self) -> Vec<&DepositEntry> {
+        let assigned = self.assignments.assignments().iter();
+        let mut deposits: Vec<_> = self
+            .unassigned_deposits
+            .deposits()
+            .chain(assigned.map(AssignmentEntry::deposit))
+            .collect();
+        deposits.sort_unstable();
+        deposits
+    }
+
     /// Returns a reference to the unassigned deposit table.
     pub fn unassigned_deposits(&self) -> &UnassignedDepositTable {
         &self.unassigned_deposits
@@ -412,6 +424,36 @@ mod tests {
         let intent: WithdrawalIntent = arb.generate();
         let res = state.create_withdrawal_assignment(&intent, &l1blk);
         assert!(res.is_err());
+    }
+
+    /// Assigning a withdrawal must not drop its deposit from the full list.
+    #[test]
+    fn test_deposits_include_assigned_ones() {
+        let (mut state, _privkeys) = create_test_state();
+        let mut expected: Vec<_> = add_deposits(&mut state, 4)
+            .iter()
+            .map(|info| info.header_aux().deposit_idx())
+            .collect();
+        expected.sort_unstable();
+
+        let mut arb = ArbitraryGenerator::new();
+        for _ in 0..2 {
+            let mut intent: WithdrawalIntent = arb.generate();
+            intent.amt = state.denomination;
+            let assignment = state
+                .create_withdrawal_assignment(&intent, &arb.generate())
+                .unwrap();
+            state.insert_withdrawal_assignment(assignment);
+        }
+        // An index below the assigned ones, so the two tables interleave.
+        let first = expected[0].checked_sub(1).expect("random index is not 0");
+        let entry = DepositEntry::new(first, 0, state.denomination);
+        state.unassigned_deposits.insert(entry).unwrap();
+        expected.insert(0, first);
+
+        let indices: Vec<_> = state.deposits().iter().map(|entry| entry.idx()).collect();
+        assert_eq!(indices, expected);
+        assert_eq!(state.unassigned_deposits.len(), 3);
     }
 
     /// A deposit naming an index that backs a live assignment is rejected without touching state.

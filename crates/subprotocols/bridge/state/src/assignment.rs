@@ -117,6 +117,11 @@ impl AssignmentEntry {
         })
     }
 
+    /// Returns the deposit backing this assignment.
+    pub fn deposit(&self) -> &DepositEntry {
+        &self.deposit_entry
+    }
+
     /// Returns the index of the deposit backing this assignment.
     pub fn deposit_idx(&self) -> u32 {
         self.deposit_entry.idx()
