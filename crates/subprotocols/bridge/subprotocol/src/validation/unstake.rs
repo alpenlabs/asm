@@ -1,5 +1,5 @@
 use bitcoin::ScriptBuf;
-use strata_asm_proto_bridge_state::{BridgeStateV1, operator::build_nn_script};
+use strata_asm_proto_bridge_state::{BridgeStateV1, covenant::build_nn_script};
 use strata_asm_proto_bridge_txs::unstake::{UnstakeInfo, expected_stake_connector_script_pubkey};
 
 use crate::errors::UnstakeValidationError;

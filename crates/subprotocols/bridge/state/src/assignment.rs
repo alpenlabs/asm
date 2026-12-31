@@ -19,9 +19,9 @@ use strata_btc_types::BitcoinAmount;
 use strata_identifiers::{Buf32, L1BlockCommitment, L1BlockId, L1Height};
 
 use crate::{
+    covenant::{CovenantHistory, CovenantIdx},
     deposit::DepositEntry,
     errors::WithdrawalAssignmentError,
-    operator::{CovenantHistory, CovenantIdx},
 };
 
 /// Links a deposit UTXO to the operator responsible for fulfilling its withdrawal.

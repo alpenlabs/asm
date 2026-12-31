@@ -9,7 +9,7 @@ use ssz_derive::{Decode, Encode};
 use strata_asm_common::sorted_vec::SortedVec;
 use strata_btc_types::BitcoinAmount;
 
-use crate::{errors::DepositValidationError, operator::CovenantIdx};
+use crate::{covenant::CovenantIdx, errors::DepositValidationError};
 
 /// A Bitcoin UTXO locked to an N/N multisig of bridge operators.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Encode, Decode)]
