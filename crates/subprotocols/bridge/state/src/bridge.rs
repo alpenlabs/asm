@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_bridge_types::{
-    BridgeInitConfig, OperatorIdx, SafeHarbor, SafeHarborAddress, WithdrawalIntent,
+    BridgeInitConfig, OperatorIdx, OperatorSelection, SafeHarbor, SafeHarborAddress,
+    WithdrawalIntent, WithdrawalOutput,
 };
 use strata_asm_common::logging::warn;
 use strata_asm_proto_bridge_txs::{deposit::DepositInfo, errors::Mismatch};
@@ -14,6 +15,7 @@ use crate::{
     deposit::{DepositEntry, UnassignedDepositTable},
     errors::{DepositValidationError, WithdrawalAssignmentError},
     operator::{OperatorTable, OperatorTableV1, OperatorTableV2},
+    selection::{AssignmentPolicy, OpenStakes, PickKey},
 };
 
 /// [`BridgeState`] of bridge section version 0.
@@ -159,8 +161,8 @@ impl<T: OperatorTable> BridgeState<T> {
 
     /// Creates an [`AssignmentEntry`] assigning an operator to fulfill a withdrawal intent.
     ///
-    /// Withdrawals are served first-in-first-out: the oldest unassigned deposit backs the
-    /// withdrawal, and its amount must match exactly.
+    /// The table layout's [`AssignmentPolicy`] decides which operator and deposit are picked. The
+    /// deposit's amount must match the withdrawal exactly.
     ///
     /// This does not change the state, so the caller can log the assignment before passing it to
     /// [`insert_withdrawal_assignment`](Self::insert_withdrawal_assignment).
@@ -174,20 +176,61 @@ impl<T: OperatorTable> BridgeState<T> {
         withdrawal_intent: &WithdrawalIntent,
         l1_block: &L1BlockCommitment,
     ) -> Result<AssignmentEntry, WithdrawalAssignmentError> {
-        // Get the oldest deposit
+        match T::ASSIGNMENT_POLICY {
+            AssignmentPolicy::DepositFirst => {
+                self.assign_deposit_first(withdrawal_intent, l1_block)
+            }
+            AssignmentPolicy::OperatorFirst => self.assign_operator_first(
+                withdrawal_intent.to_output(),
+                withdrawal_intent.selected_operator(),
+                PickKey::NewWithdrawal(self.unassigned_deposits.len()),
+                l1_block,
+            ),
+        }
+    }
+
+    /// Creates an assignment under [`AssignmentPolicy::OperatorFirst`].
+    fn assign_operator_first(
+        &self,
+        output: WithdrawalOutput,
+        selection: OperatorSelection,
+        key: PickKey,
+        l1_block: &L1BlockCommitment,
+    ) -> Result<AssignmentEntry, WithdrawalAssignmentError> {
+        if self.unassigned_deposits.is_empty() {
+            return Err(WithdrawalAssignmentError::NoUnassignedDeposits);
+        }
+        let (assignee, deposit) = OpenStakes::new(&self.unassigned_deposits, &self.operators)
+            .pick(selection, *l1_block.blkid(), key)
+            .ok_or(WithdrawalAssignmentError::NoServableDeposits)?;
+        check_amount(deposit, output.amt())?;
+
+        let covenant = self
+            .operators
+            .covenant(deposit.covenant_idx())
+            .expect("deposit references a known covenant");
+        Ok(AssignmentEntry::with_assignee(
+            deposit.clone(),
+            output,
+            self.operator_fee,
+            self.assignments.calculate_deadline(l1_block.height()),
+            covenant.operators().len(),
+            assignee,
+        ))
+    }
+
+    /// Creates an assignment under [`AssignmentPolicy::DepositFirst`].
+    fn assign_deposit_first(
+        &self,
+        withdrawal_intent: &WithdrawalIntent,
+        l1_block: &L1BlockCommitment,
+    ) -> Result<AssignmentEntry, WithdrawalAssignmentError> {
         let deposit = self
             .unassigned_deposits
             .oldest()
             .ok_or(WithdrawalAssignmentError::NoUnassignedDeposits)?;
 
-        if deposit.amt() != withdrawal_intent.amt() {
-            return Err(WithdrawalAssignmentError::DepositWithdrawalAmountMismatch(
-                Mismatch {
-                    expected: deposit.amt().to_sat(),
-                    got: withdrawal_intent.amt().to_sat(),
-                },
-            ));
-        }
+        check_amount(deposit, withdrawal_intent.amt())?;
 
         let covenant_idx = deposit.covenant_idx();
         let covenant_operators = self
@@ -264,6 +307,22 @@ impl<T: OperatorTable> BridgeState<T> {
     pub fn unstake_operator(&mut self, covenant_idx: CovenantIdx, operator_idx: OperatorIdx) {
         self.operators.unstake_operator(covenant_idx, operator_idx);
     }
+}
+
+/// Checks that `deposit` backs a withdrawal of exactly `amt`.
+fn check_amount(
+    deposit: &DepositEntry,
+    amt: BitcoinAmount,
+) -> Result<(), WithdrawalAssignmentError> {
+    if deposit.amt() != amt {
+        return Err(WithdrawalAssignmentError::DepositWithdrawalAmountMismatch(
+            Mismatch {
+                expected: deposit.amt().to_sat(),
+                got: amt.to_sat(),
+            },
+        ));
+    }
+    Ok(())
 }
 
 /// Migrates the operator table and carries everything else over unchanged.

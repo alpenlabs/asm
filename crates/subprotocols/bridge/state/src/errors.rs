@@ -62,6 +62,10 @@ pub enum WithdrawalAssignmentError {
     #[error("No unassigned deposits available for withdrawal processing")]
     NoUnassignedDeposits,
 
+    /// There are unassigned deposits, but no operator can be assigned any of them.
+    #[error("No operator can be assigned any of the unassigned deposits")]
+    NoServableDeposits,
+
     /// Deposit amount doesn't match the requested withdrawal amount.
     #[error("Deposit amount mismatch {0}")]
     DepositWithdrawalAmountMismatch(Mismatch<u64>),

@@ -53,7 +53,8 @@ pub type BridgeSubprotoV1 = BridgeSubproto<ClaimV0, OperatorTableV1>;
 /// [`OperatorClaimUnlockV1`]: strata_asm_bridge_types::OperatorClaimUnlockV1
 pub type BridgeSubprotoV2 = BridgeSubproto<ClaimV1, OperatorTableV1>;
 
-/// The bridge subprotocol that tracks operator stakes per covenant.
+/// The bridge subprotocol that tracks operator stakes per covenant, and assigns withdrawals to an
+/// operator picked by stake instead of starting from the oldest deposit.
 ///
 /// A spec that switches to it has to migrate the bridge section with
 /// `BridgeStateV2::from(BridgeStateV1)`. The bridge nodes have to follow the same exit rules
@@ -208,9 +209,8 @@ impl<C: ClaimVersion, T: OperatorTable> Subprotocol for BridgeSubproto<C, T> {
     ///
     /// This function handles messages sent to the bridge subprotocol. Currently processes:
     ///
-    /// - **`DispatchWithdrawal`**: Creates withdrawal assignments by selecting available operators
-    ///   to fulfill pending withdrawals. The assignment process ensures proper operator selection
-    ///   based on availability, stake, and previous failure history.
+    /// - **`DispatchWithdrawal`**: Assigns each withdrawal to an operator and a deposit, as set by
+    ///   the [`AssignmentPolicy`](strata_asm_proto_bridge_state::AssignmentPolicy) of `T`.
     ///
     /// # Panics
     ///
