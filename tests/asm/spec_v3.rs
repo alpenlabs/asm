@@ -115,8 +115,11 @@ async fn spec_v3_migrates_a_live_bridge_and_tracks_stakes_per_covenant() {
         section,
         SectionState::from_state::<BridgeSubprotoV3>(&before).unwrap()
     );
-    // Assigning deposit 0 took it out of the deposit table.
-    assert_eq!(harness.bridge_state().unwrap().deposits().len(), 1);
+    // Assigning deposit 0 took it out of the unassigned deposit table.
+    assert_eq!(
+        harness.bridge_state().unwrap().unassigned_deposits().len(),
+        1
+    );
     assert_eq!(assignable(&harness, 0), [0, 1, 2]);
 
     // The assignment made under spec 0 is fulfilled under spec 3.
@@ -160,7 +163,10 @@ async fn spec_v3_migrates_a_live_bridge_and_tracks_stakes_per_covenant() {
         .await
         .unwrap();
     let state = harness.bridge_state().unwrap();
-    assert_eq!(state.deposits().get(2).unwrap().covenant_idx(), 1);
+    assert_eq!(
+        state.unassigned_deposits().get(2).unwrap().covenant_idx(),
+        1
+    );
 
     // The oldest deposit left is from the old covenant, so the removed operator can serve it.
     harness
@@ -237,7 +243,7 @@ async fn spec_v3_keeps_earlier_exits_and_processes_its_first_block() {
     // Operator 2 is still out of both covenants, and the open deposit is still there.
     assert_eq!(assignable(&harness, 0), [0, 1]);
     assert_eq!(assignable(&harness, 1), [0, 1]);
-    assert!(state.deposits().get(1).is_some());
+    assert!(state.unassigned_deposits().get(1).is_some());
 
     // A withdrawal from the old covenant that asks for operator 2 goes to someone else.
     harness

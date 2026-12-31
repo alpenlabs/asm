@@ -46,7 +46,7 @@ async fn test_deposit_updates_checkpoint_available_sum() {
         "checkpoint should start with zero available deposits"
     );
     assert_eq!(
-        harness.bridge_state().unwrap().deposits().len(),
+        harness.bridge_state().unwrap().unassigned_deposits().len(),
         0,
         "bridge should start with no deposits"
     );
@@ -56,7 +56,12 @@ async fn test_deposit_updates_checkpoint_available_sum() {
 
     // Assert: bridge records the deposit and the checkpoint sees the denomination.
     assert!(
-        harness.bridge_state().unwrap().deposits().get(0).is_some(),
+        harness
+            .bridge_state()
+            .unwrap()
+            .unassigned_deposits()
+            .get(0)
+            .is_some(),
         "bridge should have the deposit"
     );
     assert_eq!(
@@ -87,7 +92,7 @@ async fn test_multiple_deposits_accumulate_in_checkpoint() {
 
     // Assert: bridge has all deposits; the checkpoint sum is the total.
     assert_eq!(
-        harness.bridge_state().unwrap().deposits().len(),
+        harness.bridge_state().unwrap().unassigned_deposits().len(),
         num_deposits,
         "bridge should have all deposits"
     );

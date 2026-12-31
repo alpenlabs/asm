@@ -214,7 +214,7 @@ mod tests {
 
         // 3. Deposits table doesn't have the deposit entry
         assert!(
-            state.deposits().get(deposit_idx).is_none(),
+            state.unassigned_deposits().get(deposit_idx).is_none(),
             "entry should not exist"
         );
 
@@ -223,9 +223,9 @@ mod tests {
         handle_parsed_tx::<ClaimV0>(&mut state, parsed_tx, &verified_aux_data, &mut relayer)
             .expect("handling valid deposit tx should succeed");
 
-        // 5. Should add a new entry in the deposits table
+        // 5. Should add a new entry in the unassigned deposit table
         assert!(
-            state.deposits().get(deposit_idx).is_some(),
+            state.unassigned_deposits().get(deposit_idx).is_some(),
             "entry should be added"
         );
     }

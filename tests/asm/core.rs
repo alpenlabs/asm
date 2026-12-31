@@ -389,7 +389,7 @@ async fn test_short_reorg_latest_pointer_diverges_then_converges() {
     let (branch_a_tip, _) = harness.get_latest_asm_state().unwrap().unwrap();
     let branch_a_height = branch_a_tip.height();
     assert_eq!(
-        harness.bridge_state().unwrap().deposits().len(),
+        harness.bridge_state().unwrap().unassigned_deposits().len(),
         2,
         "branch A should carry the two deposits before the reorg",
     );
@@ -410,7 +410,7 @@ async fn test_short_reorg_latest_pointer_diverges_then_converges() {
     assert!(
         extract_bridge_state(&branch_b_state)
             .unwrap()
-            .deposits()
+            .unassigned_deposits()
             .is_empty(),
         "branch B reproduces none of the deposits",
     );
@@ -421,7 +421,7 @@ async fn test_short_reorg_latest_pointer_diverges_then_converges() {
         "latest still resolves to the taller abandoned branch A after the short reorg",
     );
     assert_eq!(
-        harness.bridge_state().unwrap().deposits().len(),
+        harness.bridge_state().unwrap().unassigned_deposits().len(),
         2,
         "bridge_state, read through latest, still shows branch A's stale deposits",
     );
@@ -444,7 +444,11 @@ async fn test_short_reorg_latest_pointer_diverges_then_converges() {
         "latest converges to branch B once it out-heights the abandoned branch A",
     );
     assert!(
-        harness.bridge_state().unwrap().deposits().is_empty(),
+        harness
+            .bridge_state()
+            .unwrap()
+            .unassigned_deposits()
+            .is_empty(),
         "bridge_state converges to branch B: the abandoned deposits are gone",
     );
 }

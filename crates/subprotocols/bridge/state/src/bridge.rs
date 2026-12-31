@@ -11,7 +11,7 @@ use strata_identifiers::L1BlockCommitment;
 use crate::{
     assignment::{AssignmentEntry, AssignmentTable},
     covenant::CovenantIdx,
-    deposit::{DepositEntry, DepositTable},
+    deposit::{DepositEntry, UnassignedDepositTable},
     errors::{DepositValidationError, WithdrawalAssignmentError},
     operator::{OperatorTable, OperatorTableV1, OperatorTableV2},
 };
@@ -31,7 +31,7 @@ pub struct BridgeState<T: OperatorTable> {
     operators: T,
 
     /// Deposits not yet assigned to a withdrawal.
-    deposits: DepositTable,
+    unassigned_deposits: UnassignedDepositTable,
 
     /// Withdrawals assigned to an operator and not yet fulfilled.
     assignments: AssignmentTable,
@@ -59,7 +59,7 @@ impl<T: OperatorTable> BridgeState<T> {
         let operators = T::from_operator_list(&config.operators);
         Self {
             operators,
-            deposits: DepositTable::new_empty(),
+            unassigned_deposits: UnassignedDepositTable::new_empty(),
             assignments: AssignmentTable::new(config.assignment_duration),
             denomination: config.denomination,
             operator_fee: config.operator_fee,
@@ -73,9 +73,9 @@ impl<T: OperatorTable> BridgeState<T> {
         &self.operators
     }
 
-    /// Returns a reference to the deposits table.
-    pub fn deposits(&self) -> &DepositTable {
-        &self.deposits
+    /// Returns a reference to the unassigned deposit table.
+    pub fn unassigned_deposits(&self) -> &UnassignedDepositTable {
+        &self.unassigned_deposits
     }
 
     /// Returns a reference to the assignments table.
@@ -128,18 +128,19 @@ impl<T: OperatorTable> BridgeState<T> {
     pub fn add_deposit(&mut self, info: &DepositInfo) -> Result<(), DepositValidationError> {
         let deposit_idx = info.header_aux().deposit_idx();
 
-        // Assigning a withdrawal moves its deposit out of the deposits table, so the table's own
-        // uniqueness check cannot see an assigned index. Admitting one would make it the oldest
-        // unassigned deposit, and the next dispatch would hit `AssignmentTable::insert`'s
-        // duplicate-index panic, halting the state transition. Keeping the two tables disjoint
-        // here keeps that panic unreachable whoever signed the deposit.
+        // Assigning a withdrawal moves its deposit out of the unassigned deposit table, so the
+        // table's own uniqueness check cannot see an assigned index. Admitting one would
+        // make it the oldest unassigned deposit, and the next dispatch would hit
+        // `AssignmentTable::insert`'s duplicate-index panic, halting the state transition.
+        // Keeping the two tables disjoint here keeps that panic unreachable whoever signed
+        // the deposit.
         if self.assignments.get(deposit_idx).is_some() {
             return Err(DepositValidationError::DepositIdxAssigned(deposit_idx));
         }
 
         let covenant_idx = self.operators.current_covenant_idx();
         let entry = DepositEntry::new(deposit_idx, covenant_idx, info.amt());
-        self.deposits.insert(entry)?;
+        self.unassigned_deposits.insert(entry)?;
 
         Ok(())
     }
@@ -163,7 +164,7 @@ impl<T: OperatorTable> BridgeState<T> {
     ) -> Result<AssignmentEntry, WithdrawalAssignmentError> {
         // Get the oldest deposit
         let deposit = self
-            .deposits
+            .unassigned_deposits
             .oldest()
             .ok_or(WithdrawalAssignmentError::NoUnassignedDeposits)?;
 
@@ -202,9 +203,9 @@ impl<T: OperatorTable> BridgeState<T> {
     ///
     /// # Panics
     ///
-    /// Panics if the deposit referenced by the assignment is not in the deposits table.
+    /// Panics if the deposit referenced by the assignment is not in the unassigned deposit table.
     pub fn insert_withdrawal_assignment(&mut self, assignment: AssignmentEntry) {
-        self.deposits
+        self.unassigned_deposits
             .remove(assignment.deposit_idx())
             .expect("assignment consumes a deposit present in the table");
         self.assignments.insert(assignment);
@@ -258,7 +259,7 @@ impl From<BridgeStateV1> for BridgeStateV2 {
     fn from(state: BridgeStateV1) -> Self {
         let BridgeState {
             operators,
-            deposits,
+            unassigned_deposits,
             assignments,
             denomination,
             operator_fee,
@@ -267,7 +268,7 @@ impl From<BridgeStateV1> for BridgeStateV2 {
         } = state;
         Self {
             operators: operators.into(),
-            deposits,
+            unassigned_deposits,
             assignments,
             denomination,
             operator_fee,
@@ -330,7 +331,7 @@ mod tests {
             state.operators.current_covenant_idx(),
             config.denomination,
         );
-        state.deposits.insert(deposit).unwrap();
+        state.unassigned_deposits.insert(deposit).unwrap();
 
         let expected = concat!(
             // Offsets of the operators, deposits, and assignments.
@@ -388,7 +389,7 @@ mod tests {
         add_deposits(&mut state, count);
 
         for i in 0..count {
-            let unassigned_deposit_count = state.deposits.len();
+            let unassigned_deposit_count = state.unassigned_deposits.len();
             let assigned_deposit_count = state.assignments.len();
             assert_eq!(unassigned_deposit_count as usize, count - i);
             assert_eq!(assigned_deposit_count as usize, i);
@@ -401,7 +402,7 @@ mod tests {
                 .expect("creating an assignment for a matching deposit should succeed");
             state.insert_withdrawal_assignment(assignment);
 
-            let unassigned_deposit_count = state.deposits.len();
+            let unassigned_deposit_count = state.unassigned_deposits.len();
             let assigned_deposit_count = state.assignments.len();
             assert_eq!(unassigned_deposit_count as usize, count - i - 1);
             assert_eq!(assigned_deposit_count as usize, i + 1);
@@ -415,9 +416,9 @@ mod tests {
 
     /// A deposit naming an index that backs a live assignment is rejected without touching state.
     ///
-    /// Assignment moves the deposit out of the deposits table, so only this check stops a second
-    /// deposit at the index. Without it the next dispatch would pick the new deposit and panic in
-    /// `AssignmentTable::insert` on the duplicate index.
+    /// Assignment moves the deposit out of the unassigned deposit table, so only this check stops a
+    /// second deposit at the index. Without it the next dispatch would pick the new deposit and
+    /// panic in `AssignmentTable::insert` on the duplicate index.
     #[test]
     fn test_add_deposit_rejects_assigned_idx() {
         let (mut state, _privkeys) = create_test_state();
@@ -432,14 +433,14 @@ mod tests {
             .create_withdrawal_assignment(&intent, &l1blk)
             .expect("creating an assignment for a matching deposit should succeed");
         state.insert_withdrawal_assignment(assignment);
-        assert_eq!(state.deposits.len(), 0);
+        assert_eq!(state.unassigned_deposits.len(), 0);
 
         let err = state.add_deposit(&deposit).unwrap_err();
         assert!(
             matches!(err, DepositValidationError::DepositIdxAssigned(idx) if idx == deposit_idx),
             "expected DepositIdxAssigned({deposit_idx}), got {err:?}",
         );
-        assert_eq!(state.deposits.len(), 0);
+        assert_eq!(state.unassigned_deposits.len(), 0);
         assert_eq!(state.assignments.len(), 1);
     }
 
@@ -468,7 +469,7 @@ mod tests {
         state
             .add_deposit(&deposit)
             .expect("an index with no live deposit or assignment is free");
-        assert!(state.deposits.get(deposit_idx).is_some());
+        assert!(state.unassigned_deposits.get(deposit_idx).is_some());
     }
 
     /// Assigns the oldest deposit to a withdrawal that asks for `operator`, and returns the
@@ -537,7 +538,7 @@ mod tests {
         let v2 = BridgeStateV2::from(v1.clone());
 
         assert_eq!(v2.operators, OperatorTableV2::from(v1.operators));
-        assert_eq!(v2.deposits, v1.deposits);
+        assert_eq!(v2.unassigned_deposits, v1.unassigned_deposits);
         assert_eq!(v2.assignments, v1.assignments);
         assert_eq!(v2.denomination, v1.denomination);
         assert_eq!(v2.operator_fee, v1.operator_fee);
@@ -569,6 +570,6 @@ mod tests {
         }
 
         // A failed creation must not mutate state: the deposit stays in the table.
-        assert_eq!(state.deposits.len(), 1);
+        assert_eq!(state.unassigned_deposits.len(), 1);
     }
 }

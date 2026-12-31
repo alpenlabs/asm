@@ -410,7 +410,7 @@ mod tests {
         BridgeSubprotoV1::process_msgs(&mut state, &msgs, &l1ref);
 
         assert_eq!(state.assignments().len(), 3);
-        assert_eq!(state.deposits().len(), 2);
+        assert_eq!(state.unassigned_deposits().len(), 2);
     }
 
     /// A `DispatchWithdrawal` whose amount is not a whole multiple of the denomination cannot be
@@ -514,7 +514,7 @@ mod tests {
             0,
             "sweep must not credit a deposit"
         );
-        assert!(state.deposits().get(deposit_idx).is_none());
+        assert!(state.unassigned_deposits().get(deposit_idx).is_none());
 
         let mut relayer = MockMsgRelayer::default();
         BridgeSubprotoV1::process_txs(
@@ -529,7 +529,7 @@ mod tests {
             1,
             "honest deposit must be credited"
         );
-        assert!(state.deposits().get(deposit_idx).is_some());
+        assert!(state.unassigned_deposits().get(deposit_idx).is_some());
     }
 
     /// A deposit naming an index with a live assignment is ignored, even when it is a valid
@@ -566,7 +566,7 @@ mod tests {
         BridgeSubprotoV1::process_txs(&mut state, &txs, &header_vs, &aux_data, &mut relayer);
         dispatch_one(&mut state);
         assert!(state.assignments().get(deposit_idx).is_some());
-        assert_eq!(state.deposits().len(), 0);
+        assert_eq!(state.unassigned_deposits().len(), 0);
 
         // 2. A second deposit at the assigned index is ignored.
         let state_before = format!("{state:?}");
@@ -583,7 +583,7 @@ mod tests {
         add_deposits(&mut state, 1);
         dispatch_one(&mut state);
         assert_eq!(state.assignments().len(), 2);
-        assert_eq!(state.deposits().len(), 0);
+        assert_eq!(state.unassigned_deposits().len(), 0);
 
         // 4. Once the assignment is removed (as fulfillment does), the index carries no state and
         //    is free again.
@@ -593,7 +593,7 @@ mod tests {
         let mut relayer = MockMsgRelayer::default();
         BridgeSubprotoV1::process_txs(&mut state, &txs, &header_vs, &aux_data, &mut relayer);
         assert_eq!(deposit_log_count(&relayer), 1);
-        assert!(state.deposits().get(deposit_idx).is_some());
+        assert!(state.unassigned_deposits().get(deposit_idx).is_some());
     }
 
     #[test]

@@ -329,7 +329,11 @@ impl AsmStateApiServer for AsmRpcServer {
 
     async fn get_deposits(&self, block_hash: BlockHash) -> RpcResult<Vec<DepositEntry>> {
         match self.get_bridge_state(block_hash).await? {
-            Some(bridge_state) => Ok(bridge_state.deposits().deposits().cloned().collect()),
+            Some(bridge_state) => Ok(bridge_state
+                .unassigned_deposits()
+                .deposits()
+                .cloned()
+                .collect()),
             None => Ok(vec![]),
         }
     }
