@@ -18,14 +18,15 @@ pub enum DepositValidationError {
     #[error("Invalid deposit amount {0}")]
     DepositAmountMismatch(Mismatch<u64>),
 
-    /// A deposit with this index already exists in the deposits table.
+    /// An unassigned deposit with this index already exists.
     /// This should not occur since deposit indices are guaranteed unique by the N/N multisig.
-    #[error("Deposit index {0} already exists in deposits table")]
+    #[error("Deposit index {0} is already in the unassigned deposit table")]
     DepositIdxAlreadyExists(u32),
 
     /// The deposit index already backs a live withdrawal assignment.
     ///
-    /// Assignment removes the deposit from the deposits table, so this is checked separately.
+    /// Assignment removes the deposit from the unassigned deposit table, so this is checked
+    /// separately.
     #[error("Deposit index {0} already backs a withdrawal assignment")]
     DepositIdxAssigned(u32),
 
@@ -60,6 +61,10 @@ pub enum WithdrawalAssignmentError {
     /// No unassigned deposits are available for processing.
     #[error("No unassigned deposits available for withdrawal processing")]
     NoUnassignedDeposits,
+
+    /// There are unassigned deposits, but no operator can be assigned any of them.
+    #[error("No operator can be assigned any of the unassigned deposits")]
+    NoServableDeposits,
 
     /// Deposit amount doesn't match the requested withdrawal amount.
     #[error("Deposit amount mismatch {0}")]

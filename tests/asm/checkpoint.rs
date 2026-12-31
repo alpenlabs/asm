@@ -123,7 +123,7 @@ async fn test_multi_denomination_withdrawal_consumes_multiple_utxos() {
 }
 
 /// Verifies that an accepted withdrawal moves the consumed deposit UTXO from the
-/// bridge's deposits table into its assignments table, and that a pinned operator
+/// bridge's unassigned deposit table into its assignments table, and that a pinned operator
 /// selection is honored (the assignment goes to that operator).
 ///
 /// Flow:
@@ -160,17 +160,17 @@ async fn test_withdrawal_assigns_to_specific_operator() {
     // Assert: deposit 0 consumed, deposit 1 remains, one assignment pinned to operator 1.
     let bridge_state = harness.bridge_state().unwrap();
     assert_eq!(
-        bridge_state.deposits().len(),
+        bridge_state.unassigned_deposits().len(),
         1,
         "exactly one deposit should remain after one withdrawal"
     );
     assert!(
-        bridge_state.deposits().get(0).is_none(),
+        bridge_state.unassigned_deposits().get(0).is_none(),
         "deposit 0 should have been removed"
     );
     assert!(
-        bridge_state.deposits().get(1).is_some(),
-        "deposit 1 should still be in the deposits table"
+        bridge_state.unassigned_deposits().get(1).is_some(),
+        "deposit 1 should still be in the unassigned deposit table"
     );
 
     assert_eq!(
@@ -200,7 +200,7 @@ async fn test_withdrawal_assigns_to_specific_operator() {
 /// Flow:
 /// 1. Submit 1 deposit.
 /// 2. Submit a checkpoint with one withdrawal using `OperatorSelection::any()`.
-/// 3. Verify the deposit was removed from the deposits table.
+/// 3. Verify the deposit was removed from the unassigned deposit table.
 /// 4. Verify a single assignment exists with `current_assignee` within the covenant.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_withdrawal_random_assignment_when_any_operator_selected() {
@@ -232,7 +232,7 @@ async fn test_withdrawal_random_assignment_when_any_operator_selected() {
     // Assert: deposit consumed; one assignment drawn from the covenant.
     let bridge_state = harness.bridge_state().unwrap();
     assert!(
-        bridge_state.deposits().is_empty(),
+        bridge_state.unassigned_deposits().is_empty(),
         "the only deposit should have been consumed by the withdrawal"
     );
     assert_eq!(

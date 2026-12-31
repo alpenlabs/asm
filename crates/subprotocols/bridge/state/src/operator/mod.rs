@@ -17,7 +17,10 @@ use strata_asm_common::{
 use strata_crypto::EvenPublicKey;
 use strata_identifiers::Buf32;
 
-use crate::covenant::{Covenant, CovenantIdx, CovenantScript};
+use crate::{
+    covenant::{Covenant, CovenantIdx, CovenantScript},
+    selection::AssignmentPolicy,
+};
 
 mod store;
 mod v1;
@@ -37,6 +40,9 @@ pub use v2::OperatorTableV2;
 pub trait OperatorTable: OperatorStore + Encode + Decode + 'static {
     /// Version of the bridge section that stores this layout.
     const SECTION_VERSION: SectionStateVersion;
+
+    /// How withdrawals are assigned in a bridge that uses this layout.
+    const ASSIGNMENT_POLICY: AssignmentPolicy;
 
     /// Returns the number of registered operators, including inactive ones.
     fn len(&self) -> u32;

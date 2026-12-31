@@ -16,7 +16,10 @@ use strata_crypto::EvenPublicKey;
 use strata_identifiers::Buf32;
 
 use super::{OperatorTable, store::OperatorStore};
-use crate::covenant::{Covenant, CovenantHistory, CovenantIdx};
+use crate::{
+    covenant::{Covenant, CovenantHistory, CovenantIdx},
+    selection::AssignmentPolicy,
+};
 
 /// A registered bridge operator.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize, Encode, Decode)]
@@ -166,6 +169,8 @@ impl OperatorStore for OperatorTableV1 {
 
 impl OperatorTable for OperatorTableV1 {
     const SECTION_VERSION: SectionStateVersion = 0;
+
+    const ASSIGNMENT_POLICY: AssignmentPolicy = AssignmentPolicy::DepositFirst;
 
     fn len(&self) -> u32 {
         self.operators.len() as u32

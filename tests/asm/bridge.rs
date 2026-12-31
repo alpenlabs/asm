@@ -410,10 +410,10 @@ async fn test_drt_takeback_sweep_does_not_register_deposit() {
 
     let state = harness.bridge_state().unwrap();
     assert!(
-        state.deposits().get(squatted_idx).is_none(),
+        state.unassigned_deposits().get(squatted_idx).is_none(),
         "takeback sweep registered deposit {squatted_idx} without N/N authorization",
     );
-    assert_eq!(state.deposits().len(), 0);
+    assert_eq!(state.unassigned_deposits().len(), 0);
 
     // The operators' honest deposit at the same index still goes through.
     harness
@@ -422,7 +422,7 @@ async fn test_drt_takeback_sweep_does_not_register_deposit() {
         .expect("honest deposit should be submitted");
     let state = harness.bridge_state().unwrap();
     let entry = state
-        .deposits()
+        .unassigned_deposits()
         .get(squatted_idx)
         .expect("honest deposit should be registered at the index the sweep named");
     assert_eq!(entry.amt(), bridge.denomination());
@@ -431,10 +431,10 @@ async fn test_drt_takeback_sweep_does_not_register_deposit() {
 /// Regression: a takeback sweep naming an index whose deposit is already *assigned* must neither
 /// register nor break the next withdrawal dispatch.
 ///
-/// Assigning a withdrawal moves the deposit out of the deposits table, so a second deposit at the
-/// same index would not collide there. Were it accepted, it would become the oldest unassigned
-/// deposit, and the next dispatch would try to insert a second assignment for the index, which
-/// `AssignmentTable::insert` treats as a broken invariant and panics on, halting the ASM. The
+/// Assigning a withdrawal moves the deposit out of the unassigned deposit table, so a second
+/// deposit at the same index would not collide there. Were it accepted, it would become the oldest
+/// unassigned deposit, and the next dispatch would try to insert a second assignment for the index,
+/// which `AssignmentTable::insert` treats as a broken invariant and panics on, halting the ASM. The
 /// key-path rule rejects the sweep, and the deposit handler independently refuses any index with
 /// a live assignment.
 #[tokio::test(flavor = "multi_thread")]
@@ -460,7 +460,7 @@ async fn test_drt_takeback_sweep_at_assigned_idx_does_not_break_dispatch() {
         .unwrap();
     let state = harness.bridge_state().unwrap();
     assert!(state.assignments().get(assigned_idx).is_some());
-    assert_eq!(state.deposits().len(), 0);
+    assert_eq!(state.unassigned_deposits().len(), 0);
 
     // 2. The sweep names the assigned index and must be ignored.
     let sweep_block = submit_drt_takeback_as_deposit(&harness, &bridge, assigned_idx)
@@ -469,7 +469,7 @@ async fn test_drt_takeback_sweep_at_assigned_idx_does_not_break_dispatch() {
     assert_eq!(deposit_logs_in(&harness, sweep_block).await, 0);
     let state = harness.bridge_state().unwrap();
     assert_eq!(
-        state.deposits().len(),
+        state.unassigned_deposits().len(),
         0,
         "sweep registered a deposit at assigned index {assigned_idx}",
     );
@@ -488,5 +488,5 @@ async fn test_drt_takeback_sweep_at_assigned_idx_does_not_break_dispatch() {
     assert!(state.assignments().get(assigned_idx).is_some());
     assert!(state.assignments().get(next_idx).is_some());
     assert_eq!(state.assignments().len(), 2);
-    assert_eq!(state.deposits().len(), 0);
+    assert_eq!(state.unassigned_deposits().len(), 0);
 }

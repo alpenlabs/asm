@@ -87,9 +87,11 @@ In these cases the STF stops on purpose, and guarantee 1 does not apply.
   [What the ASM assumes](#what-the-asm-assumes).
 - **The bridge runs out of deposits or operators.** The STF panics when it dispatches a
   withdrawal and no deposit is left to back it. It panics when no operator can take a
-  withdrawal, either at dispatch or when an expired assignment is reassigned. It also panics
-  when a slash or unstake would remove the last active operator. This is a
-  [known accepted risk](#known-accepted-risks).
+  withdrawal, either at dispatch or when an expired assignment is reassigned. Before spec 3
+  that depends on one deposit: the oldest at dispatch, or the one already assigned. From spec 3
+  on, the withdrawal goes to another deposit, and the STF panics only if no operator can serve
+  any unassigned deposit. It also panics when a slash or unstake would remove the last active
+  operator. This is a [known accepted risk](#known-accepted-risks).
 - **Aux data is missing.** The block does not cause this. An honest runner never reaches the
   panic: if it cannot fetch aux data, it fails and stops first. Only input that withholds aux
   data reaches it. In the guest that means no step proof, which is the only sound result.

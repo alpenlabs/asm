@@ -53,7 +53,10 @@ pub trait AsmStateApi {
     #[method(name = "getAssignments")]
     async fn get_assignments(&self, block_hash: BlockHash) -> RpcResult<Vec<AssignmentEntry>>;
 
-    /// Return the deposit state for the provided Bitcoin block hash.
+    /// Return every deposit the bridge holds at the provided Bitcoin block hash, in index order.
+    ///
+    /// This includes deposits that back a withdrawal assignment. Those are also in the
+    /// `getAssignments` response.
     #[method(name = "getDeposits")]
     async fn get_deposits(&self, block_hash: BlockHash) -> RpcResult<Vec<DepositEntry>>;
 

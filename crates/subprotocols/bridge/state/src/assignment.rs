@@ -4,10 +4,6 @@ use std::cmp::Ordering;
 
 use arbitrary::Arbitrary;
 use bitcoin::Amount;
-use rand_chacha::{
-    ChaCha20Rng,
-    rand_core::{RngCore, SeedableRng},
-};
 use serde::{Deserialize, Serialize};
 use ssz::{Decode as SszDecode, DecodeError, Encode as SszEncode};
 use ssz_derive::{Decode, Encode};
@@ -16,11 +12,14 @@ use strata_asm_bridge_types::{
 };
 use strata_asm_common::sorted_vec::SortedVec;
 use strata_btc_types::BitcoinAmount;
-use strata_identifiers::{Buf32, L1BlockCommitment, L1BlockId, L1Height};
+use strata_identifiers::{L1BlockCommitment, L1BlockId, L1Height};
 
 use crate::{
-    covenant::CovenantIdx, deposit::DepositEntry, errors::WithdrawalAssignmentError,
+    covenant::CovenantIdx,
+    deposit::DepositEntry,
+    errors::WithdrawalAssignmentError,
     operator::OperatorTable,
+    selection::{PickKey, pick_index},
 };
 
 /// Links a deposit UTXO to the operator responsible for fulfilling its withdrawal.
@@ -43,7 +42,10 @@ pub struct AssignmentEntry {
 
     /// Operators who were assigned this withdrawal and missed the deadline.
     ///
-    /// They are skipped on reassignment until every eligible operator has been tried.
+    /// They are skipped on reassignment until every eligible operator has been tried. The bitmap
+    /// covers the signers of the deposit's covenant under
+    /// [`AssignmentPolicy::DepositFirst`](crate::AssignmentPolicy::DepositFirst), and any operator
+    /// under [`AssignmentPolicy::OperatorFirst`](crate::AssignmentPolicy::OperatorFirst).
     previous_assignees: OperatorBitmap,
 
     /// Last Bitcoin block height at which the fulfillment transaction counts.
@@ -117,6 +119,34 @@ impl AssignmentEntry {
         })
     }
 
+    /// Creates a new assignment for an operator that the caller already picked.
+    ///
+    /// `previous_assignees` are the operators that already let this withdrawal expire. They need
+    /// not have signed for the deposit's covenant, because an earlier assignment may have used
+    /// another deposit.
+    pub(crate) fn with_assignee(
+        deposit_entry: DepositEntry,
+        withdrawal_output: WithdrawalOutput,
+        operator_fee: BitcoinAmount,
+        fulfillment_deadline: L1Height,
+        previous_assignees: OperatorBitmap,
+        assignee: OperatorIdx,
+    ) -> Self {
+        Self {
+            deposit_entry,
+            withdrawal_output,
+            operator_fee,
+            current_assignee: assignee,
+            previous_assignees,
+            fulfillment_deadline,
+        }
+    }
+
+    /// Returns the deposit backing this assignment.
+    pub fn deposit(&self) -> &DepositEntry {
+        &self.deposit_entry
+    }
+
     /// Returns the index of the deposit backing this assignment.
     pub fn deposit_idx(&self) -> u32 {
         self.deposit_entry.idx()
@@ -149,6 +179,11 @@ impl AssignmentEntry {
     /// Returns the index of the currently assigned operator.
     pub fn current_assignee(&self) -> OperatorIdx {
         self.current_assignee
+    }
+
+    /// Returns the operators that already let this withdrawal expire, without the current one.
+    pub fn previous_assignees(&self) -> &OperatorBitmap {
+        &self.previous_assignees
     }
 
     /// Returns the fulfillment deadline for this assignment.
@@ -205,24 +240,17 @@ impl AssignmentEntry {
 
 /// Deterministically selects one operator from `eligible`, keyed by `(seed, deposit_idx)`.
 ///
-/// The L1 block id seeds `ChaCha20Rng` and the deposit index selects the ChaCha20 stream, so
-/// selections anchored to the same block draw from independent streams rather than collapsing
-/// onto a single operator.
+/// Each deposit has its own random stream, so selections anchored to the same block are independent
+/// rather than collapsing onto a single operator.
 ///
-/// Returns [`WithdrawalAssignmentError::NoEligibleOperators`] when `eligible` is empty:
-/// `checked_rem` yields `None` for a zero-length set, and `nth` otherwise always succeeds since
-/// the index is `< active_count`.
+/// Returns [`WithdrawalAssignmentError::NoEligibleOperators`] when `eligible` is empty. `nth`
+/// otherwise always succeeds, since the index is `< active_count`.
 fn select_random_operator(
     eligible: &OperatorBitmap,
     seed: L1BlockId,
     deposit_idx: u32,
 ) -> Result<OperatorIdx, WithdrawalAssignmentError> {
-    let seed_bytes: [u8; 32] = Buf32::from(seed).into();
-    let mut rng = ChaCha20Rng::from_seed(seed_bytes);
-    rng.set_stream(deposit_idx as u64);
-
-    (rng.next_u32() as usize)
-        .checked_rem(eligible.active_count())
+    pick_index(seed, PickKey::Deposit(deposit_idx), eligible.active_count())
         .and_then(|index| eligible.active_indices().nth(index))
         .ok_or(WithdrawalAssignmentError::NoEligibleOperators { deposit_idx })
 }
@@ -293,7 +321,7 @@ impl AssignmentTable {
 
     /// Calculates the fulfillment deadline for an assignment anchored at `current_height`,
     /// `assignment_duration` blocks later.
-    fn calculate_deadline(&self, current_height: L1Height) -> L1Height {
+    pub(crate) fn calculate_deadline(&self, current_height: L1Height) -> L1Height {
         current_height + self.assignment_duration as u32
     }
 
@@ -419,7 +447,7 @@ impl AssignmentTable {
 mod tests {
     use strata_asm_bridge_types::{OperatorBitmapError, OperatorSelection};
     use strata_asm_proto_bridge_txs::test_utils::create_test_operators;
-    use strata_identifiers::{L1BlockId, L1Height};
+    use strata_identifiers::{Buf32, L1BlockId, L1Height};
     use strata_test_utils_arb::ArbitraryGenerator;
 
     use super::*;
@@ -460,6 +488,16 @@ mod tests {
         assert_eq!(assignment.fulfillment_deadline(), fulfillment_deadline);
         assert!(assignable_operators.is_active(assignment.current_assignee()));
         assert_eq!(assignment.previous_assignees.active_count(), 0);
+    }
+
+    /// Pins the random picks among a deposit's operators. Past blocks replay with them.
+    #[test]
+    fn test_random_operator_vectors() {
+        let eligible = OperatorBitmap::new_with_size(100, true);
+        let picks: Vec<_> = (0..8)
+            .map(|idx| select_random_operator(&eligible, Buf32::from([7; 32]).into(), idx).unwrap())
+            .collect();
+        assert_eq!(picks, [20, 37, 21, 91, 26, 25, 5, 35]);
     }
 
     #[test]

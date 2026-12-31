@@ -53,12 +53,16 @@ pub type BridgeSubprotoV1 = BridgeSubproto<ClaimV0, OperatorTableV1>;
 /// [`OperatorClaimUnlockV1`]: strata_asm_bridge_types::OperatorClaimUnlockV1
 pub type BridgeSubprotoV2 = BridgeSubproto<ClaimV1, OperatorTableV1>;
 
-/// The bridge subprotocol that tracks operator stakes per covenant.
+/// The bridge subprotocol that tracks operator stakes per covenant, and assigns withdrawals to an
+/// operator picked by stake instead of starting from the oldest deposit.
 ///
 /// A spec that switches to it has to migrate the bridge section with
 /// `BridgeStateV2::from(BridgeStateV1)`. The bridge nodes have to follow the same exit rules
 /// before a chain activates such a spec. Otherwise they and the ASM disagree on the current
 /// covenant, and the ASM rejects deposits that the nodes accepted.
+///
+/// The nodes also have to expect a deposit to back a second withdrawal, after the first one expired
+/// and moved to another deposit.
 pub type BridgeSubprotoV3 = BridgeSubproto<ClaimV1, OperatorTableV2>;
 
 /// Decodes a bridge section of any released layout, and returns it in the newest one.
@@ -208,9 +212,8 @@ impl<C: ClaimVersion, T: OperatorTable> Subprotocol for BridgeSubproto<C, T> {
     ///
     /// This function handles messages sent to the bridge subprotocol. Currently processes:
     ///
-    /// - **`DispatchWithdrawal`**: Creates withdrawal assignments by selecting available operators
-    ///   to fulfill pending withdrawals. The assignment process ensures proper operator selection
-    ///   based on availability, stake, and previous failure history.
+    /// - **`DispatchWithdrawal`**: Assigns each withdrawal to an operator and a deposit, as set by
+    ///   the [`AssignmentPolicy`](strata_asm_proto_bridge_state::AssignmentPolicy) of `T`.
     ///
     /// # Panics
     ///
@@ -410,7 +413,7 @@ mod tests {
         BridgeSubprotoV1::process_msgs(&mut state, &msgs, &l1ref);
 
         assert_eq!(state.assignments().len(), 3);
-        assert_eq!(state.deposits().len(), 2);
+        assert_eq!(state.unassigned_deposits().len(), 2);
     }
 
     /// A `DispatchWithdrawal` whose amount is not a whole multiple of the denomination cannot be
@@ -514,7 +517,7 @@ mod tests {
             0,
             "sweep must not credit a deposit"
         );
-        assert!(state.deposits().get(deposit_idx).is_none());
+        assert!(state.unassigned_deposits().get(deposit_idx).is_none());
 
         let mut relayer = MockMsgRelayer::default();
         BridgeSubprotoV1::process_txs(
@@ -529,7 +532,7 @@ mod tests {
             1,
             "honest deposit must be credited"
         );
-        assert!(state.deposits().get(deposit_idx).is_some());
+        assert!(state.unassigned_deposits().get(deposit_idx).is_some());
     }
 
     /// A deposit naming an index with a live assignment is ignored, even when it is a valid
@@ -566,7 +569,7 @@ mod tests {
         BridgeSubprotoV1::process_txs(&mut state, &txs, &header_vs, &aux_data, &mut relayer);
         dispatch_one(&mut state);
         assert!(state.assignments().get(deposit_idx).is_some());
-        assert_eq!(state.deposits().len(), 0);
+        assert_eq!(state.unassigned_deposits().len(), 0);
 
         // 2. A second deposit at the assigned index is ignored.
         let state_before = format!("{state:?}");
@@ -583,7 +586,7 @@ mod tests {
         add_deposits(&mut state, 1);
         dispatch_one(&mut state);
         assert_eq!(state.assignments().len(), 2);
-        assert_eq!(state.deposits().len(), 0);
+        assert_eq!(state.unassigned_deposits().len(), 0);
 
         // 4. Once the assignment is removed (as fulfillment does), the index carries no state and
         //    is free again.
@@ -593,7 +596,7 @@ mod tests {
         let mut relayer = MockMsgRelayer::default();
         BridgeSubprotoV1::process_txs(&mut state, &txs, &header_vs, &aux_data, &mut relayer);
         assert_eq!(deposit_log_count(&relayer), 1);
-        assert!(state.deposits().get(deposit_idx).is_some());
+        assert!(state.unassigned_deposits().get(deposit_idx).is_some());
     }
 
     #[test]

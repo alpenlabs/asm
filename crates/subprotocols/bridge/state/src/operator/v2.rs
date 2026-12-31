@@ -9,7 +9,10 @@ use strata_crypto::EvenPublicKey;
 use strata_identifiers::Buf32;
 
 use super::{OperatorTable, OperatorTableV1, store::OperatorStore};
-use crate::covenant::{Covenant, CovenantIdx};
+use crate::{
+    covenant::{Covenant, CovenantIdx},
+    selection::AssignmentPolicy,
+};
 
 /// A covenant and the operators whose stake in it still counts.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Encode, Decode)]
@@ -48,9 +51,10 @@ impl StakedCovenant {
 ///
 /// Two effects of these rules need care outside the ASM:
 ///
-/// - If every signer leaves a covenant that still has deposits, nobody can be assigned them, and
-///   the next withdrawal they back halts the chain. The current covenant being healthy does not
-///   help. The last signer of a covenant must keep its stake until its deposits are gone.
+/// - If every signer leaves a covenant that still has deposits, nobody can be assigned them.
+///   Withdrawals use other deposits instead, but the funds are stuck. The chain halts once a
+///   withdrawal finds no deposit that anyone can serve. The last signer of a covenant must keep its
+///   stake until its deposits are gone.
 /// - The covenant can change while an unstake is waiting to confirm. The unstake then ends a stake
 ///   in an old covenant, and the operator stays in the current one. To leave that too, it needs a
 ///   stake there to unstake, or the admin has to remove it.
@@ -117,6 +121,8 @@ impl OperatorStore for OperatorTableV2 {
 
 impl OperatorTable for OperatorTableV2 {
     const SECTION_VERSION: SectionStateVersion = 1;
+
+    const ASSIGNMENT_POLICY: AssignmentPolicy = AssignmentPolicy::OperatorFirst;
 
     fn len(&self) -> u32 {
         self.operators.len() as u32

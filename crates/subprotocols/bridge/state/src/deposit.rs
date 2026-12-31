@@ -78,52 +78,52 @@ impl<'a> Arbitrary<'a> for DepositEntry {
 
 /// Deposits not yet assigned to a withdrawal, sorted by deposit index.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DepositTable {
+pub struct UnassignedDepositTable {
     deposits: SortedVec<DepositEntry>,
 }
 
 #[derive(Debug, Encode, Decode)]
-struct DepositTableSsz {
+struct UnassignedDepositTableSsz {
     deposits: Vec<DepositEntry>,
 }
 
-impl From<&DepositTable> for DepositTableSsz {
-    fn from(value: &DepositTable) -> Self {
+impl From<&UnassignedDepositTable> for UnassignedDepositTableSsz {
+    fn from(value: &UnassignedDepositTable) -> Self {
         Self {
             deposits: value.deposits.to_vec(),
         }
     }
 }
 
-impl SszEncode for DepositTable {
+impl SszEncode for UnassignedDepositTable {
     fn is_ssz_fixed_len() -> bool {
         false
     }
 
     fn ssz_append(&self, buf: &mut Vec<u8>) {
-        DepositTableSsz::from(self).ssz_append(buf);
+        UnassignedDepositTableSsz::from(self).ssz_append(buf);
     }
 
     fn ssz_bytes_len(&self) -> usize {
-        DepositTableSsz::from(self).ssz_bytes_len()
+        UnassignedDepositTableSsz::from(self).ssz_bytes_len()
     }
 }
 
-impl SszDecode for DepositTable {
+impl SszDecode for UnassignedDepositTable {
     fn is_ssz_fixed_len() -> bool {
         false
     }
 
     fn from_ssz_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let payload = DepositTableSsz::from_ssz_bytes(bytes)?;
+        let payload = UnassignedDepositTableSsz::from_ssz_bytes(bytes)?;
         let deposits = SortedVec::try_from(payload.deposits).map_err(|_| {
-            DecodeError::BytesInvalid("deposits table entries must stay sorted".into())
+            DecodeError::BytesInvalid("unassigned deposit table entries must stay sorted".into())
         })?;
         Ok(Self { deposits })
     }
 }
 
-impl DepositTable {
+impl UnassignedDepositTable {
     /// Creates an empty table.
     pub fn new_empty() -> Self {
         Self {
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn test_deposit_table_insert_single() {
-        let mut table = DepositTable::new_empty();
+        let mut table = UnassignedDepositTable::new_empty();
         let entry: DepositEntry = ArbitraryGenerator::new().generate();
 
         let result = table.insert(entry.clone());
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn test_deposit_table_insert_duplicate_idx() {
-        let mut table = DepositTable::new_empty();
+        let mut table = UnassignedDepositTable::new_empty();
 
         let entry1: DepositEntry = ArbitraryGenerator::new().generate();
         let deposit_idx = entry1.deposit_idx;
@@ -255,7 +255,7 @@ mod tests {
         fn test_deposit_table_inserts_and_removals(
             entries in unique_deposit_entries_strategy(10),
         ) {
-            let mut table = DepositTable::new_empty();
+            let mut table = UnassignedDepositTable::new_empty();
             let len = entries.len() as u32;
 
             prop_assert_eq!(table.len(), 0);
