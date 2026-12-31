@@ -34,8 +34,8 @@ use rand::RngCore;
 use strata_asm_bridge_types::{
     BridgeInitConfig, OperatorIdx, SafeHarborAddress, UncheckedSafeHarborAddress,
 };
-use strata_asm_common::{AnchorState, SectionStateExt, Subprotocol};
-use strata_asm_proto_bridge::{BridgeStateV1, BridgeSubprotoV1, OperatorTable};
+use strata_asm_common::AnchorState;
+use strata_asm_proto_bridge::{decode_bridge_section, BridgeStateV2, OperatorTable};
 use strata_asm_proto_bridge_txs::{
     deposit::DepositTxHeaderAux,
     deposit_request::{
@@ -45,6 +45,7 @@ use strata_asm_proto_bridge_txs::{
     test_utils::create_test_operators,
     unstake::{stake_connector_script, UnstakeTxHeaderAux},
     withdrawal_fulfillment::WithdrawalFulfillmentTxHeaderAux,
+    BRIDGE_SUBPROTOCOL_ID,
 };
 use strata_btc_types::BitcoinAmount;
 use strata_codec::VarVec;
@@ -54,7 +55,10 @@ use strata_crypto::{
 };
 use strata_l1_txfmt::ParseConfig;
 use strata_test_utils_arb::ArbitraryGenerator;
-use strata_test_utils_btcio::{address::derive_musig2_p2tr_address, signing::sign_musig2_keypath};
+use strata_test_utils_btcio::{
+    address::derive_musig2_p2tr_address,
+    signing::{sign_musig2_keypath, sign_musig2_scriptpath},
+};
 
 use super::test_harness::AsmTestHarness;
 
@@ -89,6 +93,22 @@ impl BridgeContext {
     /// Returns the operator public keys.
     pub fn operator_pubkeys(&self) -> &[EvenPublicKey] {
         &self.operator_pubkeys
+    }
+
+    /// Returns the context for the covenant that is left once `operator_idx` leaves this one.
+    ///
+    /// Only valid while the operators are at their original positions, so call it once per test.
+    pub fn without_operator(&self, operator_idx: OperatorIdx) -> Self {
+        let position = operator_idx as usize;
+        let mut operator_privkeys = self.operator_privkeys.clone();
+        let mut operator_pubkeys = self.operator_pubkeys.clone();
+        operator_privkeys.remove(position);
+        operator_pubkeys.remove(position);
+        Self {
+            operator_privkeys,
+            operator_pubkeys,
+            ..*self
+        }
     }
 
     /// Returns the bridge denomination.
@@ -132,8 +152,8 @@ impl DepositRequest {
 
 /// Extension trait for bridge subprotocol operations on the test harness.
 pub trait BridgeExt {
-    /// Get bridge V1 subprotocol state.
-    fn bridge_state(&self) -> anyhow::Result<BridgeStateV1>;
+    /// Get the bridge subprotocol state, in the newest layout whichever spec wrote it.
+    fn bridge_state(&self) -> anyhow::Result<BridgeStateV2>;
 
     /// Submit a deposit: build DRT + DT for `request`, submit both, mine, and wait.
     fn submit_deposit(
@@ -154,7 +174,7 @@ pub trait BridgeExt {
 }
 
 impl BridgeExt for AsmTestHarness {
-    fn bridge_state(&self) -> anyhow::Result<BridgeStateV1> {
+    fn bridge_state(&self) -> anyhow::Result<BridgeStateV2> {
         let (_, asm_state) = self
             .get_latest_asm_state()?
             .ok_or_else(|| anyhow::anyhow!("No ASM state available"))?;
@@ -206,13 +226,12 @@ impl BridgeExt for AsmTestHarness {
 // State Extraction
 // ============================================================================
 
-/// Extract bridge V1 subprotocol state from AnchorState.
-pub fn extract_bridge_state(anchor_state: &AnchorState) -> anyhow::Result<BridgeStateV1> {
+/// Extract the bridge subprotocol state from AnchorState, in the newest layout.
+pub fn extract_bridge_state(anchor_state: &AnchorState) -> anyhow::Result<BridgeStateV2> {
     let section = anchor_state
-        .find_section(BridgeSubprotoV1::ID)
-        .ok_or_else(|| anyhow::anyhow!("Bridge V1 section not found"))?;
-    let bridge_state = section.try_to_state::<BridgeSubprotoV1>()?;
-    Ok(bridge_state)
+        .find_section(BRIDGE_SUBPROTOCOL_ID)
+        .ok_or_else(|| anyhow::anyhow!("Bridge section not found"))?;
+    Ok(decode_bridge_section(section)?)
 }
 
 // ============================================================================
@@ -520,18 +539,28 @@ pub async fn submit_attacker_keyed_unstake_tx(
     harness: &AsmTestHarness,
     victim_idx: OperatorIdx,
 ) -> anyhow::Result<BlockHash> {
-    // 1. Attacker's own key — never part of the operator set, but the attacker holds its secret.
-    let mut key_bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut key_bytes);
-    let attacker_keypair = UntweakedKeypair::from_seckey_slice(SECP256K1, &key_bytes)?;
-    let (attacker_xonly, _) = XOnlyPublicKey::from_keypair(&attacker_keypair);
+    // The attacker's own key: never part of the operator set, but the attacker holds its secret.
+    let (attacker_key, _) = create_test_operators(1);
+    submit_unstake_tx(harness, victim_idx, &attacker_key).await
+}
 
-    // 2. Canonical stake connector committing to (stake_hash, attacker_key): P2TR(NUMS, single
-    //    leaf). Its scriptPubKey is what an honest stake connector for this key would have, so the
-    //    prevout-binding check passes.
+/// Submits an unstake naming `operator_idx` that spends a stake connector locked to the N/N key of
+/// `signers`, signed by all of them.
+///
+/// The stake belongs to the covenant that `signers` form, so pass the keys of that covenant's
+/// operators for a valid unstake.
+///
+/// Returns the block hash containing the unstake.
+pub async fn submit_unstake_tx(
+    harness: &AsmTestHarness,
+    operator_idx: OperatorIdx,
+    signers: &[EvenSecretKey],
+) -> anyhow::Result<BlockHash> {
+    // 1. The canonical stake connector for the signers' key: P2TR(NUMS, single leaf).
+    let (_, nn_key) = derive_musig2_p2tr_address(signers)?;
     let preimage = [0xABu8; 32];
     let stake_hash = sha256::Hash::hash(&preimage).to_byte_array();
-    let leaf_script = stake_connector_script(stake_hash, attacker_xonly);
+    let leaf_script = stake_connector_script(stake_hash, nn_key);
     let spend_info = TaprootBuilder::new()
         .add_leaf(0, leaf_script.clone())?
         .finalize(SECP256K1, *UNSPENDABLE_PUBLIC_KEY)
@@ -543,16 +572,15 @@ pub async fn submit_attacker_keyed_unstake_tx(
         Network::Regtest,
     );
 
-    // 3. Fund and confirm the stake connector so the exploit tx has a spendable prevout.
+    // 2. Fund and confirm the stake connector so the unstake has a spendable prevout.
     let funding_amount = Amount::from_sat(10_000);
     let (funding_txid, funding_vout) = harness
         .create_funding_utxo(&stake_connector_address, funding_amount)
         .await?;
     harness.mine_block(None).await?;
 
-    // 4. SPS-50 OP_RETURN naming the victim, plus a change output so the tx pays a fee.
-    let aux = UnstakeTxHeaderAux::new(victim_idx);
-    let tag_data = aux.build_tag_data();
+    // 3. SPS-50 OP_RETURN naming the operator, plus a change output so the tx pays a fee.
+    let tag_data = UnstakeTxHeaderAux::new(operator_idx).build_tag_data();
     let op_return_script =
         ParseConfig::new(harness.asm_params.magic).encode_script_buf(&tag_data.as_ref())?;
     let fee = AsmTestHarness::DEFAULT_FEE;
@@ -562,7 +590,7 @@ pub async fn submit_attacker_keyed_unstake_tx(
         value: funding_amount,
         script_pubkey: stake_connector_address.script_pubkey(),
     };
-    let mut exploit_tx = Transaction {
+    let mut unstake_tx = Transaction {
         version: Version::TWO,
         lock_time: LockTime::ZERO,
         input: vec![TxIn {
@@ -583,17 +611,16 @@ pub async fn submit_attacker_keyed_unstake_tx(
         ],
     };
 
-    // 5. Real taproot script-path spend: sign the leaf with the attacker key, then assemble the
-    //    witness in the same [preimage, sig, script, control_block] layout ASM parses.
-    let leaf_hash = TapLeafHash::from_script(&leaf_script, LeafVersion::TapScript);
-    let sighash = SighashCache::new(&exploit_tx).taproot_script_spend_signature_hash(
+    // 4. Script-path spend, with the witness in the [preimage, sig, script, control_block] layout
+    //    that the ASM parses.
+    let signature = sign_musig2_scriptpath(
+        &unstake_tx,
+        signers,
+        slice::from_ref(&prevout),
         0,
-        &Prevouts::All(slice::from_ref(&prevout)),
-        leaf_hash,
-        TapSighashType::Default,
+        &leaf_script,
+        LeafVersion::TapScript,
     )?;
-    let message = Message::from_digest(*sighash.as_ref());
-    let signature = SECP256K1.sign_schnorr_no_aux_rand(&message, &attacker_keypair);
     let control_block = spend_info
         .control_block(&(leaf_script.clone(), LeafVersion::TapScript))
         .ok_or_else(|| anyhow::anyhow!("control block must exist for stake-connector leaf"))?;
@@ -603,9 +630,9 @@ pub async fn submit_attacker_keyed_unstake_tx(
     witness.push(signature.serialize());
     witness.push(leaf_script.as_bytes());
     witness.push(control_block.serialize());
-    exploit_tx.input[0].witness = witness;
+    unstake_tx.input[0].witness = witness;
 
-    harness.submit_and_mine_tx(&exploit_tx).await
+    harness.submit_and_mine_tx(&unstake_tx).await
 }
 
 // ============================================================================
@@ -727,6 +754,18 @@ pub async fn submit_withdrawal_fulfillment_tx(
     harness: &AsmTestHarness,
     deposit_idx: u32,
 ) -> anyhow::Result<BlockHash> {
+    let fulfillment_tx = build_withdrawal_fulfillment_tx(harness, deposit_idx).await?;
+    harness.submit_and_mine_tx(&fulfillment_tx).await
+}
+
+/// Builds the transaction that [`submit_withdrawal_fulfillment_tx`] submits, for tests that need
+/// it in a particular block.
+///
+/// Mines one block to confirm the funding.
+pub async fn build_withdrawal_fulfillment_tx(
+    harness: &AsmTestHarness,
+    deposit_idx: u32,
+) -> anyhow::Result<Transaction> {
     // 1. Mirror the assignment: the fulfillment output must pay exactly the net amount to the
     //    assignment's destination, or the bridge rejects it.
     let bridge_state = harness.bridge_state()?;
@@ -756,7 +795,7 @@ pub async fn submit_withdrawal_fulfillment_tx(
     let mut witness = Witness::new();
     witness.push(witness_script.as_bytes());
 
-    let fulfillment_tx = Transaction {
+    Ok(Transaction {
         version: Version::TWO,
         lock_time: LockTime::ZERO,
         input: vec![TxIn {
@@ -775,9 +814,7 @@ pub async fn submit_withdrawal_fulfillment_tx(
                 script_pubkey: destination,
             },
         ],
-    };
-
-    harness.submit_and_mine_tx(&fulfillment_tx).await
+    })
 }
 
 // ============================================================================

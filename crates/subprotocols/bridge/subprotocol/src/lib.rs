@@ -40,4 +40,6 @@ pub use strata_asm_proto_bridge_state::{
     AssignmentEntry, BridgeState, BridgeStateV1, BridgeStateV2, CovenantIdx, DepositEntry,
     OperatorClaimUnlockV0, OperatorClaimUnlockV1, OperatorTable, OperatorTableV1, OperatorTableV2,
 };
-pub use subprotocol::{BridgeSubproto, BridgeSubprotoV1, BridgeSubprotoV2, BridgeSubprotoV3};
+pub use subprotocol::{
+    BridgeSubproto, BridgeSubprotoV1, BridgeSubprotoV2, BridgeSubprotoV3, decode_bridge_section,
+};

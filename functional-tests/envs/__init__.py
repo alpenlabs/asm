@@ -6,6 +6,7 @@ from .same_spec_env import SameSpecEnv
 from .shifted_genesis_env import ShiftedGenesisEnv
 from .upgrade_env import UpgradeEnv
 from .upgrade_v2_env import UpgradeV2Env
+from .upgrade_v3_env import UpgradeV3Env
 from .zmq_forwarder_env import ZmqForwarderEnv
 
 __all__ = [
@@ -17,5 +18,6 @@ __all__ = [
     "ShiftedGenesisEnv",
     "UpgradeEnv",
     "UpgradeV2Env",
+    "UpgradeV3Env",
     "ZmqForwarderEnv",
 ]

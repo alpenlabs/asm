@@ -115,5 +115,9 @@ name = "asm_spec_v2"
 path = "asm/spec_v2.rs"
 
 [[test]]
+name = "asm_spec_v3"
+path = "asm/spec_v3.rs"
+
+[[test]]
 name = "asm_aux_data"
 path = "asm/aux_data.rs"

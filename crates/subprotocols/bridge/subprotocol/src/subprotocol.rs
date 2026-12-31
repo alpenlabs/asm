@@ -7,13 +7,15 @@ use std::marker::PhantomData;
 
 use strata_asm_bridge_types::BridgeInitConfig;
 use strata_asm_common::{
-    AsmLogEntry, AuxRequestCollector, HeaderVerificationState, MsgRelayer, SectionStateVersion,
-    Subprotocol, SubprotocolId, TxInputRef, VerifiedAuxData,
+    AsmError, AsmLogEntry, AuxRequestCollector, HeaderVerificationState, MsgRelayer, SectionState,
+    SectionStateExt, SectionStateVersion, Subprotocol, SubprotocolId, TxInputRef, VerifiedAuxData,
     logging::{debug, error, info},
 };
 use strata_asm_logs::ExportExtraDataUpdate;
 use strata_asm_proto_bridge_msgs::BridgeIncomingMsg;
-use strata_asm_proto_bridge_state::{BridgeState, OperatorTable, OperatorTableV1, OperatorTableV2};
+use strata_asm_proto_bridge_state::{
+    BridgeState, BridgeStateV1, BridgeStateV2, OperatorTable, OperatorTableV1, OperatorTableV2,
+};
 use strata_asm_proto_bridge_txs::{BRIDGE_SUBPROTOCOL_ID, errors::Mismatch, parser::parse_tx};
 use strata_identifiers::L1BlockCommitment;
 use tracing::info_span;
@@ -51,13 +53,29 @@ pub type BridgeSubprotoV1 = BridgeSubproto<ClaimV0, OperatorTableV1>;
 /// [`OperatorClaimUnlockV1`]: strata_asm_bridge_types::OperatorClaimUnlockV1
 pub type BridgeSubprotoV2 = BridgeSubproto<ClaimV1, OperatorTableV1>;
 
-/// The bridge subprotocol that tracks operator stakes per covenant. No spec runs it yet.
+/// The bridge subprotocol that tracks operator stakes per covenant.
 ///
 /// A spec that switches to it has to migrate the bridge section with
-/// `BridgeStateV2::from(BridgeStateV1)`. The bridge nodes have to follow the same exit rules by
-/// then. Otherwise they and the ASM disagree on the current covenant, and the ASM rejects deposits
-/// that the nodes accepted.
+/// `BridgeStateV2::from(BridgeStateV1)`. The bridge nodes have to follow the same exit rules
+/// before a chain activates such a spec. Otherwise they and the ASM disagree on the current
+/// covenant, and the ASM rejects deposits that the nodes accepted.
 pub type BridgeSubprotoV3 = BridgeSubproto<ClaimV1, OperatorTableV2>;
+
+/// Decodes a bridge section of any released layout, and returns it in the newest one.
+///
+/// A section in the old layout is converted in memory only, so the stored state keeps its bytes.
+///
+/// For readers that look at states from both sides of a spec activation, such as RPC handlers. A
+/// spec decodes the one layout it expects instead.
+pub fn decode_bridge_section(section: &SectionState) -> Result<BridgeStateV2, AsmError> {
+    if section.version == OperatorTableV1::SECTION_VERSION {
+        // `BridgeSubprotoV1` and `BridgeSubprotoV2` both store a `BridgeStateV1`. They differ only
+        // in the claims they export, so either one decodes this section.
+        let old: BridgeStateV1 = section.try_to_state::<BridgeSubprotoV2>()?;
+        return Ok(BridgeStateV2::from(old));
+    }
+    section.try_to_state::<BridgeSubprotoV3>()
+}
 
 impl<C: ClaimVersion, T: OperatorTable> Subprotocol for BridgeSubproto<C, T> {
     const ID: SubprotocolId = BRIDGE_SUBPROTOCOL_ID;
@@ -284,10 +302,12 @@ impl<C: ClaimVersion, T: OperatorTable> Subprotocol for BridgeSubproto<C, T> {
 #[cfg(test)]
 mod tests {
     use strata_asm_bridge_types::{SafeHarborAddress, WithdrawalIntent};
-    use strata_asm_common::{HeaderVerificationState, Subprotocol};
+    use strata_asm_common::{
+        AsmError, HeaderVerificationState, SectionState, SectionStateExt, Subprotocol,
+    };
     use strata_asm_logs::DepositLog;
     use strata_asm_proto_bridge_msgs::{BridgeIncomingMsg, DefconPayload};
-    use strata_asm_proto_bridge_state::{BridgeStateV1, OperatorTable};
+    use strata_asm_proto_bridge_state::{BridgeStateV1, BridgeStateV2, OperatorTable};
     use strata_asm_proto_bridge_txs::{
         deposit_request::DrtHeaderAux,
         test_utils::{create_drt_takeback_witness, parse_sps50_tx},
@@ -296,7 +316,7 @@ mod tests {
     use strata_identifiers::L1BlockCommitment;
     use strata_test_utils_arb::ArbitraryGenerator;
 
-    use super::{BridgeSubprotoV1, BridgeSubprotoV2};
+    use super::{BridgeSubprotoV1, BridgeSubprotoV2, BridgeSubprotoV3, decode_bridge_section};
     use crate::test_utils::{
         MockMsgRelayer, add_deposits, create_test_state, create_verified_aux_data,
         setup_deposit_tx_test,
@@ -321,6 +341,31 @@ mod tests {
             BridgeSubprotoV1::STATE_VERSION,
             BridgeSubprotoV2::STATE_VERSION
         );
+    }
+
+    #[test]
+    fn decode_bridge_section_reads_every_layout() {
+        let (state, _privkeys) = create_test_state();
+        let newest =
+            SectionState::from_state::<BridgeSubprotoV3>(&BridgeStateV2::from(state.clone()))
+                .unwrap();
+
+        for section in [
+            SectionState::from_state::<BridgeSubprotoV1>(&state).unwrap(),
+            SectionState::from_state::<BridgeSubprotoV2>(&state).unwrap(),
+            newest.clone(),
+        ] {
+            let decoded = decode_bridge_section(&section).unwrap();
+            let encoded = SectionState::from_state::<BridgeSubprotoV3>(&decoded).unwrap();
+            assert_eq!(encoded, newest);
+        }
+
+        let mut unknown = newest;
+        unknown.version = 2;
+        assert!(matches!(
+            decode_bridge_section(&unknown),
+            Err(AsmError::SectionVersionMismatch { actual: 2, .. })
+        ));
     }
 
     /// The safe harbor must start deactivated so it has no effect until the

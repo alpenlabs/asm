@@ -72,6 +72,7 @@ waits for anyone to challenge a proof with a heavier one.
      fetches the spent output as aux data, and checks that it is locked to an N/N key the
      operator set has used and that the operator was in that set. Unstake also checks that the
      output is a stake connector, the output that holds an operator's stake.
+     From spec 3 on, an unstake removes the operator only from the covenant that held the stake.
    - An admin action needs a signature threshold from its role and a fresh sequence number. An
      update takes effect after the confirmation depth the params file sets for its type. A
      depth of zero means at once, with no window to cancel. `Defcon1` and cancels always

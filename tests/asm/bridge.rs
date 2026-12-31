@@ -19,7 +19,7 @@ use strata_asm_bridge_types::{OperatorIdx, OperatorSelection};
 use strata_asm_common::Subprotocol;
 use strata_asm_logs::{DepositLog, ExportExtraDataUpdate};
 use strata_asm_proto_bridge::{
-    BridgeStateV1, BridgeSubprotoV1, OperatorClaimUnlockV0, OperatorTable,
+    BridgeStateV2, BridgeSubprotoV1, OperatorClaimUnlockV0, OperatorTable,
 };
 use strata_asm_proto_bridge_txs::BRIDGE_SUBPROTOCOL_ID;
 
@@ -153,7 +153,7 @@ async fn test_bridge_publishes_increasing_accumulated_pow() {
 /// fulfillment leaf will commit to.
 ///
 /// Callers check this *before* fulfilling, since fulfillment removes the assignment.
-fn assert_assignee(state: &BridgeStateV1, deposit_idx: u32, expected_assignee: OperatorIdx) {
+fn assert_assignee(state: &BridgeStateV2, deposit_idx: u32, expected_assignee: OperatorIdx) {
     let assignment = state
         .assignments()
         .get(deposit_idx)

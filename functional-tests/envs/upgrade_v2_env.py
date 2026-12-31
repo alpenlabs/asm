@@ -39,7 +39,7 @@ class UpgradeV2Env(ProverEnv):
     ) -> OrchestratorConfig:
         config = super()._orchestrator_config(ectx, service_name)
         v1_source, v1_predicate = asm_v1_artifact()
-        v2_source, v2_predicate = _asm_v2_artifact()
+        v2_source, v2_predicate = asm_v2_artifact()
         config.asm_artifacts = [
             AsmArtifact(predicate=v1_predicate, source=v1_source),
             AsmArtifact(predicate=v2_predicate, source=v2_source),
@@ -59,11 +59,11 @@ class UpgradeV2Env(ProverEnv):
 
 def asm_v2_predicate() -> str:
     """Return the predicate the spec 2 ASM host must resolve to."""
-    _, predicate = _asm_v2_artifact()
+    _, predicate = asm_v2_artifact()
     return predicate
 
 
-def _asm_v2_artifact() -> tuple[ArtifactSource, str]:
+def asm_v2_artifact() -> tuple[ArtifactSource, str]:
     """Pick the spec 2 ASM source matching the binary built by run_test.sh, together with the
     predicate it must resolve to."""
     backend = os.environ.get("ASM_PROVER_BACKEND", "native")

@@ -23,7 +23,9 @@ use strata_asm_moho_storage::{
 };
 use strata_asm_params::AsmParams;
 use strata_asm_proto_admin::AdministrationSubprotocol;
-use strata_asm_proto_bridge::{AssignmentEntry, BridgeStateV1, DepositEntry};
+use strata_asm_proto_bridge::{
+    AssignmentEntry, BridgeStateV2, DepositEntry, decode_bridge_section,
+};
 use strata_asm_proto_bridge_txs::BRIDGE_SUBPROTOCOL_ID;
 use strata_asm_proto_checkpoint::CheckpointState;
 use strata_asm_proto_checkpoint_txs::CHECKPOINT_SUBPROTOCOL_ID;
@@ -223,18 +225,18 @@ impl AsmRpcServer {
         }
     }
 
-    async fn get_bridge_state(&self, block_hash: BlockHash) -> RpcResult<Option<BridgeStateV1>> {
+    async fn get_bridge_state(&self, block_hash: BlockHash) -> RpcResult<Option<BridgeStateV2>> {
         let commitment = to_block_commitment(&self.bitcoin_client, block_hash)
             .await
             .map_err(to_rpc_error)?;
         let state = self.state_db.get(&commitment).map_err(to_rpc_error)?;
         match state {
             Some(state) => {
-                let bridge_state = state
+                let section = state
                     .find_section(BRIDGE_SUBPROTOCOL_ID)
                     .expect("bridge subprotocol should be enabled");
 
-                let bridge_state = BridgeStateV1::from_ssz_bytes(&bridge_state.data)
+                let bridge_state = decode_bridge_section(section)
                     .expect("bridge state deserialization should be infallible");
 
                 Ok(Some(bridge_state))

@@ -6,7 +6,8 @@
 //! - [`StrataAsmSpecV1`] — its successor, which commits `OperatorClaimUnlockV1` export leaves.
 //! - [`StrataAsmSpecV2`] — the successor to both, which replaces the admin confirmation depths with
 //!   the ones in the `spec_v2` section of the runtime params, if there is one.
-//! - [`StrataAsmSpecV3`] — spec 2's rules under a guest that proves batches of blocks.
+//! - [`StrataAsmSpecV3`] — spec 2's successor, which tracks operator stakes per covenant and whose
+//!   guest proves batches of blocks.
 //! - [`construct_genesis_state`] — builds the genesis
 //!   [`AnchorState`](strata_asm_common::AnchorState) from
 //!   [`AsmGenesisParams`](strata_asm_params::AsmGenesisParams).

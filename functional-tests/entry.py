@@ -12,6 +12,7 @@ from envs import (
     SameSpecEnv,
     UpgradeEnv,
     UpgradeV2Env,
+    UpgradeV3Env,
     ZmqForwarderEnv,
 )
 from envs.testenv import AsmTestRuntime
@@ -43,6 +44,7 @@ def main(argv: list[str]) -> int:
         "same_spec": SameSpecEnv(),
         "upgrade": UpgradeEnv(),
         "upgrade_v2": UpgradeV2Env(),
+        "upgrade_v3": UpgradeV3Env(),
         "zmq_forwarder": ZmqForwarderEnv(),
     }
 
