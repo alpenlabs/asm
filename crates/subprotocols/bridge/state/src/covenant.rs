@@ -12,8 +12,8 @@ use strata_asm_bridge_types::OperatorBitmap;
 use strata_btc_types::BitcoinXOnlyPublicKey;
 use thiserror::Error;
 
-/// Builds a key-path-only P2TR script for the provided aggregated operator key.
-pub fn build_nn_script(agg_key: XOnlyPublicKey) -> ScriptBuf {
+/// Builds the P2TR script that only the N/N key `agg_key` can spend: key path only, no script path.
+pub fn build_nn_only_script(agg_key: XOnlyPublicKey) -> ScriptBuf {
     ScriptBuf::new_p2tr(SECP256K1, agg_key, None)
 }
 
@@ -30,7 +30,7 @@ pub(crate) struct NotP2trScript;
 impl CovenantScript {
     /// Builds the key-path-only script for `agg_key`.
     pub(crate) fn from_agg_key(agg_key: XOnlyPublicKey) -> Self {
-        Self(build_nn_script(agg_key))
+        Self(build_nn_only_script(agg_key))
     }
 }
 
