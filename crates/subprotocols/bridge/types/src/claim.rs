@@ -10,8 +10,8 @@
 //! - [`OperatorClaimUnlockV0`] is the format deployed chains have already committed leaves under.
 //!   It is frozen, and `BridgeSubprotoV1` commits it.
 //! - [`OperatorClaimUnlockV1`] names the assignee by public key instead of by table index. It is
-//!   committed by `BridgeSubprotoV2`. Reaching it on a live chain takes a spec activation, since
-//!   switching moves every subsequent leaf.
+//!   committed by `BridgeSubprotoV2` and later. Reaching it on a live chain takes a spec
+//!   activation, since switching moves every subsequent leaf.
 
 use ssz::Encode as _;
 use ssz_derive::{Decode, Encode};

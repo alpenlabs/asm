@@ -53,12 +53,12 @@ pub type BridgeSubprotoV1 = BridgeSubproto<ClaimV0, OperatorTableV1>;
 /// [`OperatorClaimUnlockV1`]: strata_asm_bridge_types::OperatorClaimUnlockV1
 pub type BridgeSubprotoV2 = BridgeSubproto<ClaimV1, OperatorTableV1>;
 
-/// The bridge subprotocol that tracks operator stakes per covenant. No spec runs it yet.
+/// The bridge subprotocol that tracks operator stakes per covenant.
 ///
 /// A spec that switches to it has to migrate the bridge section with
-/// `BridgeStateV2::from(BridgeStateV1)`. The bridge nodes have to follow the same exit rules by
-/// then. Otherwise they and the ASM disagree on the current covenant, and the ASM rejects deposits
-/// that the nodes accepted.
+/// `BridgeStateV2::from(BridgeStateV1)`. The bridge nodes have to follow the same exit rules
+/// before a chain activates such a spec. Otherwise they and the ASM disagree on the current
+/// covenant, and the ASM rejects deposits that the nodes accepted.
 pub type BridgeSubprotoV3 = BridgeSubproto<ClaimV1, OperatorTableV2>;
 
 /// Decodes a bridge section of any released layout, and returns it in the newest one.

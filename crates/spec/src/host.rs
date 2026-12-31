@@ -65,7 +65,8 @@ pub enum CompiledSpec {
     /// The successor to both, which installs the admin confirmation depths from the
     /// `spec_v2` section of [`AsmRuntimeParams`], if there is one.
     V2,
-    /// Spec 2's rules, under a guest that proves batches of blocks. Reads the same section.
+    /// The successor to all three, which tracks operator stakes per covenant and whose guest
+    /// proves batches of blocks. Reads the same section as spec 2.
     V3,
 }
 
