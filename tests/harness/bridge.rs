@@ -58,7 +58,7 @@ use strata_test_utils_btcio::{address::derive_musig2_p2tr_address, signing::sign
 
 use super::test_harness::AsmTestHarness;
 
-/// Default number of operators in the bridge notary set for tests.
+/// Default number of operators in the bridge covenant for tests.
 pub const DEFAULT_NUM_OPERATORS: usize = 3;
 
 /// Default DRT recovery delay, in blocks, for tests.

@@ -195,13 +195,13 @@ async fn test_withdrawal_assigns_to_specific_operator() {
 }
 
 /// Verifies that with no operator selection, the assignment falls back to a random
-/// operator drawn from the deposit's notary set.
+/// operator drawn from the deposit's covenant.
 ///
 /// Flow:
 /// 1. Submit 1 deposit.
 /// 2. Submit a checkpoint with one withdrawal using `OperatorSelection::any()`.
 /// 3. Verify the deposit was removed from the deposits table.
-/// 4. Verify a single assignment exists with `current_assignee` within the notary set.
+/// 4. Verify a single assignment exists with `current_assignee` within the covenant.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_withdrawal_random_assignment_when_any_operator_selected() {
     let num_operators = DEFAULT_NUM_OPERATORS;
@@ -229,7 +229,7 @@ async fn test_withdrawal_random_assignment_when_any_operator_selected() {
         .await
         .unwrap();
 
-    // Assert: deposit consumed; one assignment drawn from the notary set.
+    // Assert: deposit consumed; one assignment drawn from the covenant.
     let bridge_state = harness.bridge_state().unwrap();
     assert!(
         bridge_state.deposits().is_empty(),
@@ -251,7 +251,7 @@ async fn test_withdrawal_random_assignment_when_any_operator_selected() {
     );
     assert!(
         (assignment.current_assignee() as usize) < num_operators,
-        "random assignee {} should be within notary range 0..{num_operators}",
+        "random assignee {} should be within covenant range 0..{num_operators}",
         assignment.current_assignee(),
     );
 }
@@ -353,7 +353,7 @@ async fn test_checkpoint_rejected_when_withdrawals_exceed_deposits() {
 /// distribute across operators rather than all funneling onto one.
 ///
 /// Flow:
-/// 1. Submit 10 deposits (indices 0..=9) with a 10-operator notary set.
+/// 1. Submit 10 deposits (indices 0..=9) with a 10-operator covenant.
 /// 2. Submit a single checkpoint containing 10 withdrawal intents, each `OperatorSelection::any()`.
 /// 3. Verify 10 assignments exist and at least 2 distinct operators are represented.
 ///
@@ -377,7 +377,7 @@ async fn test_multiple_intents_in_one_checkpoint_spread_across_operators() {
         .await;
     let denomination = ctx.denomination().to_sat();
 
-    // Arrange: 10 deposits across a 10-operator notary set.
+    // Arrange: 10 deposits across a 10-operator covenant.
     let num_deposits = 10u32;
     harness.submit_deposits(&ctx, num_deposits).await.unwrap();
 

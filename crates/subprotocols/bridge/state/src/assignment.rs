@@ -71,28 +71,31 @@ impl AssignmentEntry {
     /// Honors the withdrawal intent's preferred operator when it is eligible; otherwise picks one
     /// deterministically at random.
     ///
-    /// `notary_operators` is the bitmap of the deposit's notary set, resolved by the caller from
+    /// `covenant_operators` is the bitmap of the deposit's covenant, resolved by the caller from
     /// the deposit's [`covenant_idx`](DepositEntry::covenant_idx). `assignable_operators` comes
     /// from [`OperatorTable::assignable_operators`] for the same covenant.
     ///
     /// # Errors
     ///
     /// Returns [`WithdrawalAssignmentError::NoEligibleOperators`] if no operator from the
-    /// deposit's notary set is assignable.
+    /// deposit's covenant is assignable.
     pub fn create(
         deposit_entry: DepositEntry,
         withdrawal_intent: WithdrawalIntent,
         operator_fee: BitcoinAmount,
         fulfillment_deadline: L1Height,
-        notary_operators: &OperatorBitmap,
+        covenant_operators: &OperatorBitmap,
         assignable_operators: &OperatorBitmap,
         seed: L1BlockId,
     ) -> Result<Self, WithdrawalAssignmentError> {
         // No operators have been tried yet.
-        let previous_assignees = OperatorBitmap::new_with_size(notary_operators.len(), false);
+        let previous_assignees = OperatorBitmap::new_with_size(covenant_operators.len(), false);
 
-        let eligible =
-            filter_eligible_operators(notary_operators, &previous_assignees, assignable_operators)?;
+        let eligible = filter_eligible_operators(
+            covenant_operators,
+            &previous_assignees,
+            assignable_operators,
+        )?;
 
         // Honor the user's preferred operator when eligible; otherwise pick one at random.
         let current_assignee = match withdrawal_intent
@@ -162,7 +165,7 @@ impl AssignmentEntry {
         &mut self,
         new_deadline: L1Height,
         seed: L1BlockId,
-        notary_operators: &OperatorBitmap,
+        covenant_operators: &OperatorBitmap,
         assignable_operators: &OperatorBitmap,
     ) -> Result<(), WithdrawalAssignmentError> {
         // Mark the current assignee as tried so we don't immediately reselect it.
@@ -175,7 +178,7 @@ impl AssignmentEntry {
         // Prefer an operator that hasn't been tried yet; once every operator has been tried,
         // reset the history and reselect from the full assignable set.
         let eligible = filter_eligible_operators(
-            notary_operators,
+            covenant_operators,
             &self.previous_assignees,
             assignable_operators,
         )?;
@@ -183,9 +186,9 @@ impl AssignmentEntry {
             Ok(operator) => operator,
             Err(WithdrawalAssignmentError::NoEligibleOperators { .. }) => {
                 self.previous_assignees =
-                    OperatorBitmap::new_with_size(notary_operators.len(), false);
+                    OperatorBitmap::new_with_size(covenant_operators.len(), false);
                 let eligible = filter_eligible_operators(
-                    notary_operators,
+                    covenant_operators,
                     &self.previous_assignees,
                     assignable_operators,
                 )?;
@@ -371,14 +374,14 @@ impl AssignmentTable {
             .filter(|e| e.fulfillment_deadline <= current_height)
         {
             let covenant_idx = assignment.covenant_idx();
-            let notary_operators = operators
+            let covenant_operators = operators
                 .covenant(covenant_idx)
                 .expect("assignment references a known covenant")
                 .operators();
             let assignable_operators = operators
                 .assignable_operators(covenant_idx)
                 .expect("assignment references a known covenant");
-            assignment.reassign(new_deadline, seed, notary_operators, assignable_operators)?;
+            assignment.reassign(new_deadline, seed, covenant_operators, assignable_operators)?;
             reassigned.push(&*assignment);
         }
 
@@ -394,7 +397,7 @@ impl AssignmentTable {
         deposit_entry: DepositEntry,
         withdrawal_intent: WithdrawalIntent,
         operator_fee: BitcoinAmount,
-        notary_operators: &OperatorBitmap,
+        covenant_operators: &OperatorBitmap,
         assignable_operators: &OperatorBitmap,
         l1_block: &L1BlockCommitment,
     ) -> Result<AssignmentEntry, WithdrawalAssignmentError> {
@@ -405,7 +408,7 @@ impl AssignmentTable {
             withdrawal_intent,
             operator_fee,
             fulfillment_deadline,
-            notary_operators,
+            covenant_operators,
             assignable_operators,
             *l1_block.blkid(),
         )
@@ -431,16 +434,16 @@ mod tests {
         let fulfillment_deadline: L1Height = 100;
         let seed: L1BlockId = arb.generate();
 
-        let notary_operators = OperatorBitmap::new_with_size(3, true);
-        let current_active_operators = notary_operators.clone();
+        let covenant_operators = OperatorBitmap::new_with_size(3, true);
+        let assignable_operators = covenant_operators.clone();
 
         let result = AssignmentEntry::create(
             deposit_entry.clone(),
             withdrawal_intent.clone(),
             operator_fee,
             fulfillment_deadline,
-            &notary_operators,
-            &current_active_operators,
+            &covenant_operators,
+            &assignable_operators,
             seed,
         );
 
@@ -455,7 +458,7 @@ mod tests {
         );
         assert_eq!(assignment.operator_fee(), operator_fee);
         assert_eq!(assignment.fulfillment_deadline(), fulfillment_deadline);
-        assert!(current_active_operators.is_active(assignment.current_assignee()));
+        assert!(assignable_operators.is_active(assignment.current_assignee()));
         assert_eq!(assignment.previous_assignees.active_count(), 0);
     }
 
@@ -470,11 +473,11 @@ mod tests {
         let fulfillment_deadline: L1Height = 100;
         let seed: L1BlockId = arb.generate();
         // At least 3 active operators so we can pick a specific one.
-        let notary_operators = OperatorBitmap::new_with_size(3, true);
-        let current_active_operators = notary_operators.clone();
+        let covenant_operators = OperatorBitmap::new_with_size(3, true);
+        let assignable_operators = covenant_operators.clone();
 
         // Prefer the second active operator.
-        let selected_idx = current_active_operators
+        let selected_idx = assignable_operators
             .active_indices()
             .nth(1)
             .expect("at least 3 active operators");
@@ -485,8 +488,8 @@ mod tests {
             withdrawal_intent,
             operator_fee,
             fulfillment_deadline,
-            &notary_operators,
-            &current_active_operators,
+            &covenant_operators,
+            &assignable_operators,
             seed,
         )
         .unwrap();
@@ -503,11 +506,11 @@ mod tests {
         let operator_fee: BitcoinAmount = arb.generate();
         let fulfillment_deadline: L1Height = 100;
         let seed: L1BlockId = arb.generate();
-        let notary_operators = OperatorBitmap::new_with_size(2, true);
-        let current_active_operators = notary_operators.clone();
+        let covenant_operators = OperatorBitmap::new_with_size(2, true);
+        let assignable_operators = covenant_operators.clone();
 
         // Prefer an out-of-range index that won't be eligible.
-        let bogus_idx = current_active_operators.len() as u32 + 100;
+        let bogus_idx = assignable_operators.len() as u32 + 100;
         withdrawal_intent.selected_operator = OperatorSelection::specific(bogus_idx);
 
         let assignment = AssignmentEntry::create(
@@ -515,16 +518,16 @@ mod tests {
             withdrawal_intent,
             operator_fee,
             fulfillment_deadline,
-            &notary_operators,
-            &current_active_operators,
+            &covenant_operators,
+            &assignable_operators,
             seed,
         )
         .unwrap();
 
         // Should still get assigned to a valid active operator via random fallback
-        assert!(current_active_operators.is_active(assignment.current_assignee()));
+        assert!(assignable_operators.is_active(assignment.current_assignee()));
         assert_ne!(assignment.current_assignee(), bogus_idx);
-        assert!(assignment.current_assignee() < current_active_operators.len() as u32);
+        assert!(assignment.current_assignee() < assignable_operators.len() as u32);
     }
 
     #[test]
@@ -536,18 +539,18 @@ mod tests {
         let fulfillment_deadline: L1Height = 100;
         let seed: L1BlockId = arb.generate();
 
-        // Non-empty notary set, but no active operators: the active bitmap is shorter than the
-        // notary set, so eligibility filtering rejects it.
-        let notary_operators = OperatorBitmap::new_with_size(3, true);
-        let current_active_operators = OperatorBitmap::new_empty();
+        // Non-empty covenant, but no assignable operators: the assignable bitmap is shorter than
+        // the covenant's, so eligibility filtering rejects it.
+        let covenant_operators = OperatorBitmap::new_with_size(3, true);
+        let assignable_operators = OperatorBitmap::new_empty();
 
         let err = AssignmentEntry::create(
             deposit_entry.clone(),
             withdrawal_intent,
             operator_fee,
             fulfillment_deadline,
-            &notary_operators,
-            &current_active_operators,
+            &covenant_operators,
+            &assignable_operators,
             seed,
         )
         .unwrap_err();
@@ -555,7 +558,7 @@ mod tests {
         assert!(matches!(
             err,
             WithdrawalAssignmentError::BitmapError(
-                OperatorBitmapError::InsufficientActiveBitmapLength { .. }
+                OperatorBitmapError::InsufficientAssignableBitmapLength { .. }
             )
         ));
     }
@@ -573,16 +576,16 @@ mod tests {
         let seed2: L1BlockId = arb.generate();
 
         // At least 2 active operators so reassignment can pick a different one.
-        let notary_operators = OperatorBitmap::new_with_size(3, true);
-        let current_active_operators = notary_operators.clone();
+        let covenant_operators = OperatorBitmap::new_with_size(3, true);
+        let assignable_operators = covenant_operators.clone();
 
         let mut assignment = AssignmentEntry::create(
             deposit_entry,
             withdrawal_intent,
             operator_fee,
             fulfillment_deadline,
-            &notary_operators,
-            &current_active_operators,
+            &covenant_operators,
+            &assignable_operators,
             seed1,
         )
         .unwrap();
@@ -595,8 +598,8 @@ mod tests {
         let result = assignment.reassign(
             new_deadline,
             seed2,
-            &notary_operators,
-            &current_active_operators,
+            &covenant_operators,
+            &assignable_operators,
         );
         assert!(result.is_ok());
 
@@ -617,17 +620,17 @@ mod tests {
         let seed1: L1BlockId = arb.generate();
         let seed2: L1BlockId = arb.generate();
 
-        // Single operator with index 0 for both the notary set and the active set.
-        let notary_operators = OperatorBitmap::new_with_size(1, true);
-        let current_active_operators = OperatorBitmap::new_with_size(1, true);
+        // Single operator with index 0 for both the covenant and the assignable set.
+        let covenant_operators = OperatorBitmap::new_with_size(1, true);
+        let assignable_operators = OperatorBitmap::new_with_size(1, true);
 
         let mut assignment = AssignmentEntry::create(
             deposit_entry,
             withdrawal_intent,
             operator_fee,
             fulfillment_deadline,
-            &notary_operators,
-            &current_active_operators,
+            &covenant_operators,
+            &assignable_operators,
             seed1,
         )
         .unwrap();
@@ -637,8 +640,8 @@ mod tests {
         let result = assignment.reassign(
             new_deadline,
             seed2,
-            &notary_operators,
-            &current_active_operators,
+            &covenant_operators,
+            &assignable_operators,
         );
         assert!(result.is_ok());
 
@@ -660,16 +663,16 @@ mod tests {
         let seed2: L1BlockId = arb.generate();
 
         // At least 2 active operators so reassignment can pick a different one.
-        let notary_operators = OperatorBitmap::new_with_size(3, true);
-        let current_active_operators = notary_operators.clone();
+        let covenant_operators = OperatorBitmap::new_with_size(3, true);
+        let assignable_operators = covenant_operators.clone();
 
         let mut assignment = AssignmentEntry::create(
             deposit_entry,
             withdrawal_intent,
             operator_fee,
             initial_deadline,
-            &notary_operators,
-            &current_active_operators,
+            &covenant_operators,
+            &assignable_operators,
             seed1,
         )
         .unwrap();
@@ -681,8 +684,8 @@ mod tests {
         let result = assignment.reassign(
             new_deadline,
             seed2,
-            &notary_operators,
-            &current_active_operators,
+            &covenant_operators,
+            &assignable_operators,
         );
         assert!(result.is_ok());
 
@@ -706,16 +709,16 @@ mod tests {
         let operator_fee: BitcoinAmount = arb.generate();
         let fulfillment_deadline: L1Height = 100;
         let seed: L1BlockId = arb.generate();
-        let notary_operators = OperatorBitmap::new_with_size(3, true);
-        let current_active_operators = notary_operators.clone();
+        let covenant_operators = OperatorBitmap::new_with_size(3, true);
+        let assignable_operators = covenant_operators.clone();
 
         let assignment = AssignmentEntry::create(
             deposit_entry.clone(),
             withdrawal_intent,
             operator_fee,
             fulfillment_deadline,
-            &notary_operators,
-            &current_active_operators,
+            &covenant_operators,
+            &assignable_operators,
             seed,
         )
         .unwrap();
@@ -749,9 +752,9 @@ mod tests {
         let seed: L1BlockId = arb.generate();
         let l1_block = L1BlockCommitment::new(current_height as u32, seed);
 
-        // Single N/N configuration shared by both deposits (notary set index 0).
+        // Single covenant shared by both deposits (index 0).
         let operators = OperatorTableV1::from_operator_list(&create_test_operators(5).1);
-        let current_active_operators = operators.active_operators().clone();
+        let assignable_operators = operators.active_operators().clone();
 
         // Create expired assignment (deadline < current_height)
         let arb_entry1: DepositEntry = arb.generate();
@@ -766,8 +769,8 @@ mod tests {
             withdrawal_intent1,
             operator_fee1,
             expired_deadline,
-            &current_active_operators,
-            &current_active_operators,
+            &assignable_operators,
+            &assignable_operators,
             seed,
         )
         .unwrap();
@@ -789,8 +792,8 @@ mod tests {
             withdrawal_intent2,
             operator_fee2,
             future_deadline,
-            &current_active_operators,
-            &current_active_operators,
+            &assignable_operators,
+            &assignable_operators,
             seed,
         )
         .unwrap();
@@ -844,7 +847,7 @@ mod tests {
         let l1_block = L1BlockCommitment::new(current_height as u32, seed);
 
         let operators = OperatorTableV1::from_operator_list(&create_test_operators(5).1);
-        let current_active_operators = operators.active_operators().clone();
+        let assignable_operators = operators.active_operators().clone();
 
         // Deadline exactly at the current height.
         let arb_entry: DepositEntry = arb.generate();
@@ -857,8 +860,8 @@ mod tests {
             withdrawal_intent,
             operator_fee,
             current_height,
-            &current_active_operators,
-            &current_active_operators,
+            &assignable_operators,
+            &assignable_operators,
             seed,
         )
         .unwrap();
@@ -903,7 +906,7 @@ mod tests {
         // the probability of all draws colliding on a single operator is ~10^-9 — well
         // below any practical flakiness threshold while keeping the test seed-agnostic.
         let operators = OperatorTableV1::from_operator_list(&create_test_operators(10).1);
-        let current_active_operators = operators.active_operators().clone();
+        let assignable_operators = operators.active_operators().clone();
 
         let expired_deadline: L1Height = 100;
         let num_assignments = 10u32;
@@ -920,8 +923,8 @@ mod tests {
                 withdrawal_intent,
                 operator_fee,
                 expired_deadline,
-                &current_active_operators,
-                &current_active_operators,
+                &assignable_operators,
+                &assignable_operators,
                 initial_seed,
             )
             .unwrap();

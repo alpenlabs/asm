@@ -12,7 +12,7 @@
 //!   operator or any eligible one.
 //! - [`OperatorBitmap`] — memory-efficient bitmap for tracking active operators.
 //! - [`filter_eligible_operators`] — determines which operators are eligible for assignment based
-//!   on notary membership, previous assignment history, and current active status.
+//!   on covenant membership, previous assignment history, and whether they are still assignable.
 //!
 //! # Withdrawal Processing
 //!

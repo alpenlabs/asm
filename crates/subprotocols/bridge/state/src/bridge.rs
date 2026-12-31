@@ -174,7 +174,7 @@ impl<T: OperatorTable> BridgeState<T> {
         }
 
         let covenant_idx = deposit.covenant_idx();
-        let notary_operators = self
+        let covenant_operators = self
             .operators
             .covenant(covenant_idx)
             .expect("deposit references a known covenant")
@@ -188,7 +188,7 @@ impl<T: OperatorTable> BridgeState<T> {
             deposit.clone(),
             withdrawal_intent.clone(),
             self.operator_fee,
-            notary_operators,
+            covenant_operators,
             assignable_operators,
             l1_block,
         )
