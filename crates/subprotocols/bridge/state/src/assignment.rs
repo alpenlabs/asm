@@ -42,7 +42,10 @@ pub struct AssignmentEntry {
 
     /// Operators who were assigned this withdrawal and missed the deadline.
     ///
-    /// They are skipped on reassignment until every eligible operator has been tried.
+    /// They are skipped on reassignment until every eligible operator has been tried. The bitmap
+    /// covers the signers of the deposit's covenant under
+    /// [`AssignmentPolicy::DepositFirst`](crate::AssignmentPolicy::DepositFirst), and any operator
+    /// under [`AssignmentPolicy::OperatorFirst`](crate::AssignmentPolicy::OperatorFirst).
     previous_assignees: OperatorBitmap,
 
     /// Last Bitcoin block height at which the fulfillment transaction counts.
@@ -118,13 +121,15 @@ impl AssignmentEntry {
 
     /// Creates a new assignment for an operator that the caller already picked.
     ///
-    /// `covenant_len` is the bitmap length of the deposit's covenant.
+    /// `previous_assignees` are the operators that already let this withdrawal expire. They need
+    /// not have signed for the deposit's covenant, because an earlier assignment may have used
+    /// another deposit.
     pub(crate) fn with_assignee(
         deposit_entry: DepositEntry,
         withdrawal_output: WithdrawalOutput,
         operator_fee: BitcoinAmount,
         fulfillment_deadline: L1Height,
-        covenant_len: usize,
+        previous_assignees: OperatorBitmap,
         assignee: OperatorIdx,
     ) -> Self {
         Self {
@@ -132,7 +137,7 @@ impl AssignmentEntry {
             withdrawal_output,
             operator_fee,
             current_assignee: assignee,
-            previous_assignees: OperatorBitmap::new_with_size(covenant_len, false),
+            previous_assignees,
             fulfillment_deadline,
         }
     }
@@ -174,6 +179,11 @@ impl AssignmentEntry {
     /// Returns the index of the currently assigned operator.
     pub fn current_assignee(&self) -> OperatorIdx {
         self.current_assignee
+    }
+
+    /// Returns the operators that already let this withdrawal expire, without the current one.
+    pub fn previous_assignees(&self) -> &OperatorBitmap {
+        &self.previous_assignees
     }
 
     /// Returns the fulfillment deadline for this assignment.

@@ -27,6 +27,9 @@ pub enum AssignmentPolicy {
     /// Only for an operator table whose
     /// [`assignable_operators`](OperatorTable::assignable_operators) are all signers of the
     /// covenant, since each of them is counted as one stake.
+    ///
+    /// An expired withdrawal gives its deposit back and is assigned the same way, but only to an
+    /// operator that has not tried it. Once all of them have, they take turns in index order.
     OperatorFirst,
 }
 
@@ -41,6 +44,9 @@ pub(crate) enum PickKey {
     /// Picks an operator for a new withdrawal, while this many deposits are unassigned. Every
     /// assignment uses one up, so the count differs for each withdrawal in a block.
     NewWithdrawal(u32),
+
+    /// Picks an operator for an expired withdrawal that was assigned this deposit.
+    ExpiredWithdrawal(u32),
 }
 
 impl PickKey {
@@ -48,6 +54,7 @@ impl PickKey {
         let (domain, key) = match self {
             Self::Deposit(deposit_idx) => (0, deposit_idx),
             Self::NewWithdrawal(unassigned) => (1, unassigned),
+            Self::ExpiredWithdrawal(deposit_idx) => (2, deposit_idx),
         };
         (domain << 32) | u64::from(key)
     }
@@ -129,6 +136,33 @@ impl<'a> OpenStakes<'a> {
         }
         let index = pick_index(seed, key, self.operators().count())?;
         let operator = self.operators().nth(index)?;
+        Some((operator, self.oldest_deposit(operator)?))
+    }
+
+    /// Picks the next operator for a withdrawal that `last` let expire, and the deposit it gets.
+    /// Returns `None` if no operator can serve any deposit.
+    ///
+    /// Every stake of the operators not in `tried` has the same chance. If all have tried, the
+    /// next one after `last` in index order gets it, wrapping around at the end.
+    ///
+    /// Only operators with an open stake are considered, so `tried` and `last` may name some that
+    /// have left since. Indices are never reused, so the order still holds.
+    pub(crate) fn pick_next(
+        &self,
+        tried: &OperatorBitmap,
+        last: OperatorIdx,
+        seed: L1BlockId,
+        key: PickKey,
+    ) -> Option<(OperatorIdx, &'a DepositEntry)> {
+        let untried = || self.operators().filter(|&idx| !tried.is_active(idx));
+        let operator = match pick_index(seed, key, untried().count()) {
+            Some(index) => untried().nth(index),
+            None => self
+                .operators()
+                .filter(|&idx| idx > last)
+                .min()
+                .or_else(|| self.operators().min()),
+        }?;
         Some((operator, self.oldest_deposit(operator)?))
     }
 }
@@ -232,6 +266,58 @@ mod tests {
         assert_eq!(pick(&deposits, &table, OperatorSelection::any()), None);
     }
 
+    fn pick_next(
+        deposits: &UnassignedDepositTable,
+        table: &OperatorTableV2,
+        tried: &[OperatorIdx],
+        last: OperatorIdx,
+        deposit_idx: u32,
+    ) -> Option<(OperatorIdx, u32)> {
+        let mut bitmap = OperatorBitmap::new_with_size(4, false);
+        for &idx in tried {
+            bitmap.try_set(idx, true).unwrap();
+        }
+        let key = PickKey::ExpiredWithdrawal(deposit_idx);
+        OpenStakes::new(deposits, table)
+            .pick_next(&bitmap, last, seed(), key)
+            .map(|(operator, deposit)| (operator, deposit.idx()))
+    }
+
+    #[test]
+    fn expired_withdrawal_goes_to_an_untried_operator() {
+        let table = create_two_covenant_table();
+        let deposits = create_deposits(&[(1, 0), (2, 1)]);
+        for key in 0..50 {
+            let (operator, _) = pick_next(&deposits, &table, &[0, 2], 2, key).unwrap();
+            assert!([1, 3].contains(&operator));
+        }
+        // The deposit follows the operator.
+        assert_eq!(pick_next(&deposits, &table, &[0, 1, 2], 2, 0), Some((3, 2)));
+    }
+
+    #[test]
+    fn operators_take_turns_once_all_have_tried() {
+        let table = create_two_covenant_table();
+        let all = [0, 1, 2, 3];
+        let deposits = create_deposits(&[(1, 0), (2, 1)]);
+        let next = |last| pick_next(&deposits, &table, &all, last, 0).unwrap();
+        assert_eq!([0, 1, 2, 3].map(next), [(1, 1), (2, 1), (3, 2), (0, 1)]);
+
+        // Operator 3 has no open stake here, so its turn is skipped.
+        let deposits = create_deposits(&[(1, 0)]);
+        assert_eq!(pick_next(&deposits, &table, &all, 2, 0), Some((0, 1)));
+        assert_eq!(pick_next(&create_deposits(&[]), &table, &all, 2, 0), None);
+    }
+
+    #[test]
+    fn only_operator_left_keeps_the_withdrawal() {
+        let mut table = create_two_covenant_table();
+        table.unstake_operator(0, 0);
+        table.unstake_operator(0, 1);
+        let deposits = create_deposits(&[(1, 0)]);
+        assert_eq!(pick_next(&deposits, &table, &[2], 2, 0), Some((2, 1)));
+    }
+
     /// Pins the random picks, which are consensus. The kinds of pick must not share a stream.
     #[test]
     fn pick_vectors() {
@@ -244,6 +330,10 @@ mod tests {
         assert_eq!(
             picks(PickKey::NewWithdrawal),
             [47, 58, 27, 66, 75, 56, 62, 25]
+        );
+        assert_eq!(
+            picks(PickKey::ExpiredWithdrawal),
+            [54, 54, 58, 57, 74, 29, 34, 59]
         );
         assert_eq!(pick_index(seed(), PickKey::Deposit(0), 0), None);
     }

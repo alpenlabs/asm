@@ -51,10 +51,10 @@ impl StakedCovenant {
 ///
 /// Two effects of these rules need care outside the ASM:
 ///
-/// - If every signer leaves a covenant that still has deposits, nobody can be assigned them. New
-///   withdrawals skip those deposits, but their funds are stuck, and a withdrawal already assigned
-///   one halts the chain when it expires. The last signer of a covenant must keep its stake until
-///   its deposits are gone.
+/// - If every signer leaves a covenant that still has deposits, nobody can be assigned them.
+///   Withdrawals use other deposits instead, but the funds are stuck. The chain halts once a
+///   withdrawal finds no deposit that anyone can serve. The last signer of a covenant must keep its
+///   stake until its deposits are gone.
 /// - The covenant can change while an unstake is waiting to confirm. The unstake then ends a stake
 ///   in an old covenant, and the operator stays in the current one. To leave that too, it needs a
 ///   stake there to unstake, or the admin has to remove it.

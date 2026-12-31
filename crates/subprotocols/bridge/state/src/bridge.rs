@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
 use ssz_derive::{Decode, Encode};
 use strata_asm_bridge_types::{
-    BridgeInitConfig, OperatorIdx, OperatorSelection, SafeHarbor, SafeHarborAddress,
-    WithdrawalIntent, WithdrawalOutput,
+    BridgeInitConfig, OperatorBitmap, OperatorIdx, SafeHarbor, SafeHarborAddress, WithdrawalIntent,
 };
 use strata_asm_common::logging::warn;
 use strata_asm_proto_bridge_txs::{deposit::DepositInfo, errors::Mismatch};
@@ -180,41 +179,36 @@ impl<T: OperatorTable> BridgeState<T> {
             AssignmentPolicy::DepositFirst => {
                 self.assign_deposit_first(withdrawal_intent, l1_block)
             }
-            AssignmentPolicy::OperatorFirst => self.assign_operator_first(
-                withdrawal_intent.to_output(),
-                withdrawal_intent.selected_operator(),
-                PickKey::NewWithdrawal(self.unassigned_deposits.len()),
-                l1_block,
-            ),
+            AssignmentPolicy::OperatorFirst => {
+                self.assign_operator_first(withdrawal_intent, l1_block)
+            }
         }
     }
 
     /// Creates an assignment under [`AssignmentPolicy::OperatorFirst`].
     fn assign_operator_first(
         &self,
-        output: WithdrawalOutput,
-        selection: OperatorSelection,
-        key: PickKey,
+        withdrawal_intent: &WithdrawalIntent,
         l1_block: &L1BlockCommitment,
     ) -> Result<AssignmentEntry, WithdrawalAssignmentError> {
         if self.unassigned_deposits.is_empty() {
             return Err(WithdrawalAssignmentError::NoUnassignedDeposits);
         }
         let (assignee, deposit) = OpenStakes::new(&self.unassigned_deposits, &self.operators)
-            .pick(selection, *l1_block.blkid(), key)
+            .pick(
+                withdrawal_intent.selected_operator(),
+                *l1_block.blkid(),
+                PickKey::NewWithdrawal(self.unassigned_deposits.len()),
+            )
             .ok_or(WithdrawalAssignmentError::NoServableDeposits)?;
-        check_amount(deposit, output.amt())?;
+        check_amount(deposit, withdrawal_intent.amt())?;
 
-        let covenant = self
-            .operators
-            .covenant(deposit.covenant_idx())
-            .expect("deposit references a known covenant");
         Ok(AssignmentEntry::with_assignee(
             deposit.clone(),
-            output,
+            withdrawal_intent.to_output(),
             self.operator_fee,
             self.assignments.calculate_deadline(l1_block.height()),
-            covenant.operators().len(),
+            OperatorBitmap::new_with_size(self.operators.len() as usize, false),
             assignee,
         ))
     }
@@ -268,13 +262,97 @@ impl<T: OperatorTable> BridgeState<T> {
 
     /// Reassigns every assignment expired as of `current_block` and returns the reassigned entries.
     ///
-    /// See [`AssignmentTable::reassign_expired_assignments`] for the error behavior.
+    /// The table layout's [`AssignmentPolicy`] decides whether a withdrawal keeps its deposit.
+    ///
+    /// # Errors
+    ///
+    /// Stops at the first expired assignment that cannot be reassigned. Entries reassigned before
+    /// the failure are not rolled back.
     pub fn reassign_expired_assignments(
         &mut self,
         current_block: &L1BlockCommitment,
     ) -> Result<Vec<&AssignmentEntry>, WithdrawalAssignmentError> {
-        self.assignments
-            .reassign_expired_assignments(&self.operators, current_block)
+        match T::ASSIGNMENT_POLICY {
+            AssignmentPolicy::DepositFirst => self
+                .assignments
+                .reassign_expired_assignments(&self.operators, current_block),
+            AssignmentPolicy::OperatorFirst => self.reassign_operator_first(current_block),
+        }
+    }
+
+    /// Reassigns expired assignments under [`AssignmentPolicy::OperatorFirst`], in the order of
+    /// their old deposits.
+    ///
+    /// Each one returns its deposit before the next operator is picked, so it can get the same
+    /// deposit again. Otherwise the deposit stays unassigned.
+    fn reassign_operator_first(
+        &mut self,
+        current_block: &L1BlockCommitment,
+    ) -> Result<Vec<&AssignmentEntry>, WithdrawalAssignmentError> {
+        // Deposits are only returned once their own turn comes, so no index in this list can be
+        // taken by an earlier withdrawal.
+        let expired: Vec<u32> = self
+            .assignments
+            .assignments()
+            .iter()
+            .filter(|entry| entry.fulfillment_deadline() <= current_block.height())
+            .map(AssignmentEntry::deposit_idx)
+            .collect();
+
+        let mut new_deposits = Vec::with_capacity(expired.len());
+        for old_idx in expired {
+            let old = self
+                .assignments
+                .remove(old_idx)
+                .expect("index comes from the table");
+            self.unassigned_deposits
+                .insert(old.deposit().clone())
+                .expect("an assigned deposit is not in the unassigned deposit table");
+
+            let new = self.next_assignment(&old, current_block)?;
+            new_deposits.push(new.deposit_idx());
+            self.insert_withdrawal_assignment(new);
+        }
+
+        Ok(new_deposits
+            .into_iter()
+            .map(|idx| self.assignments.get(idx).expect("just reassigned"))
+            .collect())
+    }
+
+    /// Creates the assignment that follows the expired `old` one, whose deposit is unassigned
+    /// again.
+    fn next_assignment(
+        &self,
+        old: &AssignmentEntry,
+        current_block: &L1BlockCommitment,
+    ) -> Result<AssignmentEntry, WithdrawalAssignmentError> {
+        // Operators may have joined since the last assignment, so rebuild the bitmap at the
+        // current size.
+        let mut tried = OperatorBitmap::new_with_size(self.operators.len() as usize, false);
+        let previous = old.previous_assignees().active_indices();
+        for idx in previous.chain([old.current_assignee()]) {
+            tried.try_set(idx, true)?;
+        }
+
+        let (assignee, deposit) = OpenStakes::new(&self.unassigned_deposits, &self.operators)
+            .pick_next(
+                &tried,
+                old.current_assignee(),
+                *current_block.blkid(),
+                PickKey::ExpiredWithdrawal(old.deposit_idx()),
+            )
+            .ok_or(WithdrawalAssignmentError::NoServableDeposits)?;
+        check_amount(deposit, old.withdrawal_output().amt())?;
+
+        Ok(AssignmentEntry::with_assignee(
+            deposit.clone(),
+            old.withdrawal_output().clone(),
+            old.operator_fee(),
+            self.assignments.calculate_deadline(current_block.height()),
+            tried,
+            assignee,
+        ))
     }
 
     /// Removes and returns the assignment for `deposit_idx`, or `None` if there is none.
@@ -627,6 +705,167 @@ mod tests {
         let block = L1BlockCommitment::new(deadline, ArbitraryGenerator::new().generate());
         let reassigned = state.reassign_expired_assignments(&block).unwrap();
         assert_eq!(reassigned[0].current_assignee(), last);
+    }
+
+    /// Returns a state with two assigned withdrawals from covenant 0, and `spare` unassigned
+    /// deposits in covenant 1. Every signer of covenant 0 has unstaked from it.
+    fn create_unservable_assignments(spare: usize) -> BridgeStateV2 {
+        let (v1, _privkeys) = create_test_state();
+        let mut state = BridgeStateV2::from(v1);
+        add_deposits_and_assignments(&mut state, 2);
+        let signers = state.operators.len();
+
+        let (_, new_operators) = create_test_operators(1);
+        state.apply_operator_set_update(&new_operators, &[]);
+        for idx in 0..signers {
+            state.unstake_operator(0, idx);
+        }
+        add_deposits(&mut state, spare);
+        state
+    }
+
+    fn expiry_block(state: &BridgeState<impl OperatorTable>) -> L1BlockCommitment {
+        let deadlines = state.assignments.assignments().iter();
+        let last = deadlines.map(|entry| entry.fulfillment_deadline()).max();
+        L1BlockCommitment::new(last.unwrap(), ArbitraryGenerator::new().generate())
+    }
+
+    #[test]
+    fn test_unservable_withdrawals_move_to_new_deposits() {
+        let mut state = create_unservable_assignments(3);
+        let all: Vec<_> = state.deposits().into_iter().cloned().collect();
+        let old = state.assignments.assignments().to_vec();
+        let block = expiry_block(&state);
+
+        let reassigned: Vec<_> = state
+            .reassign_expired_assignments(&block)
+            .unwrap()
+            .into_iter()
+            .cloned()
+            .collect();
+
+        assert_eq!(reassigned.len(), 2);
+        for (old, new) in old.iter().zip(&reassigned) {
+            assert_eq!(new.covenant_idx(), 1);
+            assert_eq!(new.withdrawal_output(), old.withdrawal_output());
+            assert_eq!(new.operator_fee(), old.operator_fee());
+            assert_eq!(new.fulfillment_deadline(), block.height() + 144);
+            let assignable = state.operators.assignable_operators(1).unwrap();
+            assert!(assignable.is_active(new.current_assignee()));
+
+            // The old deposit is unassigned again, and nothing is left at its index.
+            assert!(state.assignments.get(old.deposit_idx()).is_none());
+            let returned = state.unassigned_deposits.get(old.deposit_idx());
+            assert_eq!(returned, Some(old.deposit()));
+        }
+        // No deposit is lost or duplicated.
+        assert!(state.deposits().into_iter().eq(&all));
+        assert_eq!(state.assignments.len(), 2);
+
+        // A returned deposit is not assigned again: only one is left that someone can serve.
+        let mut arb = ArbitraryGenerator::new();
+        let mut intent: WithdrawalIntent = arb.generate();
+        intent.amt = state.denomination;
+        let last = state
+            .create_withdrawal_assignment(&intent, &arb.generate())
+            .unwrap();
+        assert_eq!(last.covenant_idx(), 1);
+        state.insert_withdrawal_assignment(last);
+        assert!(matches!(
+            state.create_withdrawal_assignment(&intent, &arb.generate()),
+            Err(WithdrawalAssignmentError::NoServableDeposits)
+        ));
+    }
+
+    /// Every operator gets a turn before anyone gets a second one, and then the turns repeat in
+    /// the same order. An operator that joins later goes first.
+    #[test]
+    fn test_expired_withdrawal_goes_around_all_operators() {
+        let (v1, _privkeys) = create_test_state();
+        let mut state = BridgeStateV2::from(v1);
+        add_deposits_and_assignments(&mut state, 1);
+        let count = state.operators.len();
+
+        let expire = |state: &mut BridgeStateV2| {
+            let block = expiry_block(state);
+            let reassigned = state.reassign_expired_assignments(&block).unwrap();
+            assert_eq!(reassigned.len(), 1);
+            reassigned[0].current_assignee()
+        };
+        let mut first_round = vec![state.assignments.assignments()[0].current_assignee()];
+        first_round.extend((1..count).map(|_| expire(&mut state)));
+        let mut sorted = first_round.clone();
+        sorted.sort_unstable();
+        assert!(sorted.into_iter().eq(0..count));
+
+        let mut last = *first_round.last().unwrap();
+        for _ in 0..2 * count {
+            let next = expire(&mut state);
+            assert_eq!(next, (last + 1) % count);
+            last = next;
+        }
+
+        // The new operator can only serve the new deposit, so the withdrawal moves to it.
+        let (_, new_operators) = create_test_operators(1);
+        state.apply_operator_set_update(&new_operators, &[]);
+        add_deposits(&mut state, 1);
+        assert_eq!(expire(&mut state), count);
+        assert_eq!(state.assignments.assignments()[0].covenant_idx(), 1);
+        assert_eq!(state.unassigned_deposits.len(), 1);
+    }
+
+    /// An operator that leaves loses its turn, and the others keep their order. This also holds
+    /// when it is the one that just let the withdrawal expire.
+    #[test]
+    fn test_expired_withdrawal_skips_operators_that_left() {
+        let (_, operators) = create_test_operators(5);
+        let (v1, _privkeys) = create_test_state();
+        let mut state = BridgeStateV2::from(v1);
+        state.operators = OperatorTableV2::from_operator_list(&operators);
+        add_deposits_and_assignments(&mut state, 1);
+
+        let expire = |state: &mut BridgeStateV2| {
+            let block = expiry_block(state);
+            state.reassign_expired_assignments(&block).unwrap()[0].current_assignee()
+        };
+        let mut current = state.assignments.assignments()[0].current_assignee();
+        for _ in 1..5 {
+            current = expire(&mut state);
+        }
+
+        // All five have tried. The current one is slashed, and so is the one two places after it.
+        state.slash_operator(current);
+        state.slash_operator((current + 2) % 5);
+        let turns = [(); 4].map(|()| expire(&mut state));
+        assert_eq!(turns, [1, 3, 4, 1].map(|step| (current + step) % 5));
+    }
+
+    #[test]
+    fn test_unservable_withdrawal_stays_until_it_expires() {
+        let mut state = create_unservable_assignments(2);
+        let before = state.assignments.clone();
+        let deadlines = before.assignments().iter();
+        let first = deadlines.map(|e| e.fulfillment_deadline()).min().unwrap();
+        let block = L1BlockCommitment::new(first - 1, ArbitraryGenerator::new().generate());
+
+        assert!(
+            state
+                .reassign_expired_assignments(&block)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(state.assignments, before);
+    }
+
+    #[test]
+    fn test_reassignment_fails_when_no_deposit_can_be_served() {
+        // Two withdrawals have to move, but only one other deposit is unassigned.
+        let mut state = create_unservable_assignments(1);
+        let block = expiry_block(&state);
+        assert!(matches!(
+            state.reassign_expired_assignments(&block),
+            Err(WithdrawalAssignmentError::NoServableDeposits)
+        ));
     }
 
     #[test]

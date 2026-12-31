@@ -60,6 +60,9 @@ pub type BridgeSubprotoV2 = BridgeSubproto<ClaimV1, OperatorTableV1>;
 /// `BridgeStateV2::from(BridgeStateV1)`. The bridge nodes have to follow the same exit rules
 /// before a chain activates such a spec. Otherwise they and the ASM disagree on the current
 /// covenant, and the ASM rejects deposits that the nodes accepted.
+///
+/// The nodes also have to expect a deposit to back a second withdrawal, after the first one expired
+/// and moved to another deposit.
 pub type BridgeSubprotoV3 = BridgeSubproto<ClaimV1, OperatorTableV2>;
 
 /// Decodes a bridge section of any released layout, and returns it in the newest one.
