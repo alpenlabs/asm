@@ -1,5 +1,5 @@
+use bitcoin::secp256k1::XOnlyPublicKey;
 use strata_asm_bridge_types::OperatorIdx;
-use strata_btc_types::BitcoinXOnlyPublicKey;
 use strata_identifiers::Buf32;
 
 use crate::covenant::Covenant;
@@ -22,5 +22,5 @@ pub trait OperatorStore: Sized {
     fn push_operator(&mut self, musig2_pk: Buf32);
 
     /// Makes `covenant` the current one. `agg_key` is the aggregated key of its operators.
-    fn push_covenant(&mut self, agg_key: BitcoinXOnlyPublicKey, covenant: Covenant);
+    fn push_covenant(&mut self, agg_key: XOnlyPublicKey, covenant: Covenant);
 }

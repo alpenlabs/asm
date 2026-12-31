@@ -5,6 +5,7 @@
 
 use std::cmp;
 
+use bitcoin::secp256k1::XOnlyPublicKey;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser};
 use ssz::{Decode as SszDecode, DecodeError, Encode as SszEncode};
 use ssz_derive::{Decode, Encode};
@@ -71,7 +72,8 @@ pub struct OperatorTableV1 {
 
     /// MuSig2 aggregated key of the active operators.
     ///
-    /// Always matches the last entry of `covenant_history`.
+    /// Always matches the last entry of `covenant_history`. Stored as bytes, so decoding the state
+    /// does not lift it to a curve point.
     agg_key: BitcoinXOnlyPublicKey,
 
     /// Covenants across membership changes. The last entry holds the active operator set.
@@ -153,8 +155,8 @@ impl OperatorStore for OperatorTableV1 {
         self.next_idx += 1;
     }
 
-    fn push_covenant(&mut self, agg_key: BitcoinXOnlyPublicKey, covenant: Covenant) {
-        self.agg_key = agg_key;
+    fn push_covenant(&mut self, agg_key: XOnlyPublicKey, covenant: Covenant) {
+        self.agg_key = agg_key.into();
         self.covenant_history.push(covenant);
     }
 }
@@ -178,8 +180,8 @@ impl OperatorTable for OperatorTableV1 {
         self.operators.iter().map(|entry| &entry.musig2_pk)
     }
 
-    fn current_agg_key(&self) -> &BitcoinXOnlyPublicKey {
-        &self.agg_key
+    fn current_agg_key(&self) -> XOnlyPublicKey {
+        self.agg_key.to_xonly_public_key()
     }
 
     fn covenant_history(&self) -> &CovenantHistory {

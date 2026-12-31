@@ -27,7 +27,7 @@ pub(crate) fn validate_deposit_info(
 
     let expected_drt_script = create_deposit_request_locking_script(
         drt_info.header_aux().recovery_pk(),
-        state.operators().current_agg_key().to_xonly_public_key(),
+        state.operators().current_agg_key(),
         state.recovery_delay(),
     );
     let actual_script = &drt_info.deposit_request_output().inner().script_pubkey;
@@ -127,7 +127,7 @@ mod tests {
         );
         let drt_info = drt_info_from_aux(&info, &aux);
 
-        let old_agg_key = *state.operators().current_agg_key();
+        let old_agg_key = state.operators().current_agg_key();
         state.remove_operator(1);
         let new_agg_key = state.operators().current_agg_key();
 
@@ -142,12 +142,12 @@ mod tests {
 
         let new_valid_script = create_deposit_request_locking_script(
             drt_aux.recovery_pk(),
-            new_agg_key.to_xonly_public_key(),
+            new_agg_key,
             state.recovery_delay(),
         );
         let old_valid_script = create_deposit_request_locking_script(
             drt_aux.recovery_pk(),
-            old_agg_key.to_xonly_public_key(),
+            old_agg_key,
             state.recovery_delay(),
         );
         assert_eq!(mismatch.expected, new_valid_script);

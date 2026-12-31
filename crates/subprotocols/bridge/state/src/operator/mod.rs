@@ -11,7 +11,6 @@ use strata_asm_common::{
     SectionStateVersion,
     logging::{debug, info, warn},
 };
-use strata_btc_types::BitcoinXOnlyPublicKey;
 use strata_crypto::EvenPublicKey;
 use strata_identifiers::Buf32;
 
@@ -46,7 +45,12 @@ pub trait OperatorTable: OperatorStore + Encode + Decode + 'static {
     fn musig2_pks_bytes(&self) -> impl Iterator<Item = &Buf32>;
 
     /// Returns the MuSig2 aggregated key of the current covenant.
-    fn current_agg_key(&self) -> &BitcoinXOnlyPublicKey;
+    ///
+    /// # Panics
+    ///
+    /// Panics if the stored bytes are not a valid x-only key. The key is only ever stored from an
+    /// [`XOnlyPublicKey`], so this marks a broken invariant.
+    fn current_agg_key(&self) -> XOnlyPublicKey;
 
     /// Returns the covenant history, oldest first.
     ///
@@ -167,11 +171,11 @@ fn record_covenant(table: &mut impl OperatorTable, active: OperatorBitmap) {
     // The recomputed aggregated key changes the N/N deposit lock script, so surface it.
     info!(
         active_operators = active.active_indices().count(),
-        agg_key = ?BitcoinXOnlyPublicKey::from(agg_key),
+        agg_key = %agg_key,
         "Recomputed N/N aggregated key after membership change"
     );
     let covenant = Covenant::new(CovenantScript::from_agg_key(agg_key), active);
-    table.push_covenant(agg_key.into(), covenant);
+    table.push_covenant(agg_key, covenant);
 }
 
 /// Registers new operators and marks them active in `active`, skipping known keys.
