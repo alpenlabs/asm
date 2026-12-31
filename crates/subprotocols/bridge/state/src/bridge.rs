@@ -240,9 +240,11 @@ impl BridgeStateV1 {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{from_str, to_string};
-    use ssz::Encode;
+    use bitcoin::secp256k1::{SECP256K1, SecretKey};
+    use serde_json::{from_str, from_value, json, to_string};
+    use ssz::{Decode, Encode};
     use strata_asm_bridge_types::WithdrawalIntent;
+    use strata_crypto::EvenPublicKey;
     use strata_identifiers::L1BlockCommitment;
     use strata_test_utils_arb::ArbitraryGenerator;
 
@@ -259,6 +261,81 @@ mod tests {
 
         let decoded: BridgeStateV1 = from_str(&to_string(&state).unwrap()).unwrap();
         assert_eq!(decoded.as_ssz_bytes(), state.as_ssz_bytes());
+    }
+
+    /// Pins the consensus encoding of the bridge section.
+    #[test]
+    fn test_state_ssz_layout() {
+        let operators = [1u8, 2, 3]
+            .map(|byte| {
+                let sk = SecretKey::from_slice(&[byte; 32]).unwrap();
+                EvenPublicKey::from(sk.public_key(SECP256K1))
+            })
+            .to_vec();
+        let config = BridgeInitConfig {
+            operators,
+            denomination: BitcoinAmount::try_from(1_000_000).unwrap(),
+            assignment_duration: 144,
+            operator_fee: BitcoinAmount::try_from(100_000).unwrap(),
+            recovery_delay: 1008,
+            safe_harbor_address: from_value(json!(
+                "bcrt1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqc8gma6"
+            ))
+            .unwrap(),
+        };
+        let mut state = BridgeStateV1::new(&config);
+        state.apply_operator_set_update(&[], &[1]);
+        let deposit = DepositEntry::new(
+            7,
+            state.operators.current_covenant_idx(),
+            config.denomination,
+        );
+        state.deposits.insert(deposit).unwrap();
+
+        let expected = concat!(
+            // Offsets of the operators, deposits, and assignments.
+            "220000002c01000040010000",
+            // Denomination, operator fee, recovery delay, then the offset of the safe harbor.
+            "40420f0000000000",
+            "a086010000000000",
+            "f003",
+            "46010000",
+            // Operator table: next index, offset, aggregated key, offset.
+            "03000000",
+            "2c000000",
+            "a4b847409384f1e26d761fb12cea544407f016d27329bd95b748f2c9e9aa8eba",
+            "98000000",
+            // Operators.
+            "00000000",
+            "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+            "01000000",
+            "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+            "02000000",
+            "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+            // Covenant history.
+            "04000000",
+            "080000003b000000",
+            "080000002a000000",
+            "5120c2b426d796f74a27104fcaaf8e56e73733d3b0a5a00e599ad771083780d11dc1",
+            "030000000800000007",
+            "080000002a000000",
+            "5120590820c9e669a3366582c39d4e77da7123479f48ac0bd6e41bfaf2a47aeffdc3",
+            "030000000800000005",
+            // Deposits: offset, then index, covenant index, and amount.
+            "04000000",
+            "07000000",
+            "01000000",
+            "40420f0000000000",
+            // Assignments: offset of the empty list, assignment duration.
+            "060000009000",
+            // Safe harbor.
+            "0500000000",
+            "0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        );
+        let bytes = state.as_ssz_bytes();
+        assert_eq!(hex::encode(&bytes), expected);
+        let decoded = BridgeStateV1::from_ssz_bytes(&bytes).unwrap();
+        assert_eq!(decoded.as_ssz_bytes(), bytes);
     }
 
     /// Each withdrawal consumes one deposit, until none are left.

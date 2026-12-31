@@ -900,6 +900,68 @@ mod tests {
         assert_eq!(&OperatorEntry::from_ssz_bytes(&expected).unwrap(), entry);
     }
 
+    /// Pins the consensus encoding of the whole table, after a removal and a later addition.
+    #[test]
+    fn test_operator_table_ssz_layout() {
+        let mut table = create_fixed_operator_table();
+        let sk = SecretKey::from_slice(&[4; 32]).unwrap();
+        table.apply_membership_changes(&[sk.public_key(SECP256K1).into()], &[]);
+
+        let expected = concat!(
+            // Next index, then the offset of the operators.
+            "04000000",
+            "2c000000",
+            // Aggregated key, then the offset of the covenant history.
+            "70ff3d5d0d83a449ec72fda23a591cede3b3ad3baecace1e8c69356993e0998a",
+            "bc000000",
+            // Operators: index and x-only key.
+            "00000000",
+            "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+            "01000000",
+            "4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766",
+            "02000000",
+            "531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337",
+            "03000000",
+            "462779ad4aad39514614751a71085f2f10e1c7a593e4e030efb5b8721ce55b0b",
+            // Covenant history: offset of the list, then the offset of each covenant.
+            "04000000",
+            "0c0000003f00000072000000",
+            // Covenants: field offsets, script, operator bitmap.
+            "080000002a000000",
+            "5120c2b426d796f74a27104fcaaf8e56e73733d3b0a5a00e599ad771083780d11dc1",
+            "030000000800000007",
+            "080000002a000000",
+            "5120590820c9e669a3366582c39d4e77da7123479f48ac0bd6e41bfaf2a47aeffdc3",
+            "030000000800000005",
+            "080000002a000000",
+            "51204600cf0119cdef0cf4a5f05ea109e7c975d922346c676cd0608ea2dce32e3325",
+            "04000000080000000d",
+        );
+        let bytes = table.as_ssz_bytes();
+        assert_eq!(bytes.to_lower_hex_string(), expected);
+        assert_eq!(OperatorTable::from_ssz_bytes(&bytes).unwrap(), table);
+    }
+
+    #[test]
+    fn test_operator_table_json() {
+        let table = create_fixed_operator_table();
+        let expected = json!({
+            "next_idx": 3,
+            "operators": [
+                {"idx": 0, "musig2_pk": "021b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f"},
+                {"idx": 1, "musig2_pk": "024d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766"},
+                {"idx": 2, "musig2_pk": "02531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337"},
+            ],
+            "agg_key": "a4b847409384f1e26d761fb12cea544407f016d27329bd95b748f2c9e9aa8eba",
+            "covenant_history": {"covenants": [
+                {"script": "5120c2b426d796f74a27104fcaaf8e56e73733d3b0a5a00e599ad771083780d11dc1", "operators": {"len": 3, "active": [0, 1, 2]}},
+                {"script": "5120590820c9e669a3366582c39d4e77da7123479f48ac0bd6e41bfaf2a47aeffdc3", "operators": {"len": 3, "active": [0, 2]}},
+            ]},
+        });
+        assert_eq!(to_value(&table).unwrap(), expected);
+        assert_eq!(from_value::<OperatorTable>(expected).unwrap(), table);
+    }
+
     #[test]
     fn test_operator_entry_json_matches_even_public_key() {
         let key = create_test_operator_pubkeys(1)[0];
