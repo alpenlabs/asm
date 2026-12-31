@@ -6,7 +6,10 @@
 
 use integration_tests::harness::{
     admin::{asm_stf_vk_update, operator_set_update, submit_and_activate},
-    bridge::{submit_unstake_tx, submit_withdrawal_fulfillment_tx, BridgeExt, DepositRequest},
+    bridge::{
+        build_withdrawal_fulfillment_tx, submit_unstake_tx, submit_withdrawal_fulfillment_tx,
+        BridgeExt, DepositRequest,
+    },
     checkpoint::CheckpointExt,
     test_harness::{AsmTestHarness, AsmTestHarnessBuilder, Setup},
 };
@@ -168,4 +171,81 @@ async fn spec_v3_migrates_a_live_bridge_and_tracks_stakes_per_covenant() {
         .await
         .unwrap();
     assert_eq!(assignee(&harness, 1), 2);
+}
+
+/// An operator that unstaked under the old rules left every covenant, and the migration must not
+/// bring it back. The first spec 3 block also carries a fulfillment, so it migrates the bridge and
+/// runs the new rules on it at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn spec_v3_keeps_earlier_exits_and_processes_its_first_block() {
+    let Setup {
+        harness,
+        admin: mut admin_ctx,
+        bridge: ctx,
+        checkpoint: mut checkpoint_harness,
+        ..
+    } = AsmTestHarnessBuilder::default()
+        .with_execution_registry(execution_registry)
+        .with_txindex()
+        .build()
+        .await;
+    let denomination = ctx.denomination().to_sat();
+
+    // Under spec 0: two deposits, the first one assigned to operator 1.
+    harness.submit_deposits(&ctx, 2).await.unwrap();
+    harness
+        .submit_checkpoint_with_withdrawal_intents(
+            &mut checkpoint_harness,
+            &[(denomination, OperatorSelection::specific(1))],
+        )
+        .await
+        .unwrap();
+    assert_eq!(assignee(&harness, 0), 1);
+
+    // Operator 2 unstakes, and the others form a new covenant.
+    submit_unstake_tx(&harness, 2, ctx.operator_privkeys())
+        .await
+        .unwrap();
+    let state = harness.bridge_state().unwrap();
+    assert_eq!(state.operators().covenants().len(), 2);
+    assert!(!state.operators().is_active(2));
+
+    // Building the fulfillment mines a block, so do it before the upgrade.
+    let fulfillment_tx = build_withdrawal_fulfillment_tx(&harness, 0).await.unwrap();
+    submit_and_activate(
+        &harness,
+        &mut admin_ctx,
+        asm_stf_vk_update(PredicateKey::never_accept()),
+    )
+    .await;
+    assert_eq!(latest_bridge_section(&harness).0, StrataAsmSpec::ID);
+
+    harness.submit_and_mine_tx(&fulfillment_tx).await.unwrap();
+    let (spec_id, section) = latest_bridge_section(&harness);
+    assert_eq!(spec_id, StrataAsmSpecV3::ID);
+    assert_eq!(section.version, BridgeSubprotoV3::STATE_VERSION);
+
+    // The fulfillment was accepted, under the claim format of the new rules.
+    let state = harness.bridge_state().unwrap();
+    assert!(state.assignments().get(0).is_none());
+    let claim = OperatorClaimUnlockV1::new(0, Buf32::from(ctx.operator_pubkeys()[1]));
+    assert!(harness
+        .moho_context
+        .find_export_entry(BRIDGE_SUBPROTOCOL_ID, &claim.compute_hash())
+        .is_some());
+
+    // Operator 2 is still out of both covenants, and the open deposit is still there.
+    assert_eq!(assignable(&harness, 0), [0, 1]);
+    assert_eq!(assignable(&harness, 1), [0, 1]);
+    assert!(state.deposits().get(1).is_some());
+
+    // A withdrawal from the old covenant that asks for operator 2 goes to someone else.
+    harness
+        .submit_checkpoint_with_withdrawal_intents(
+            &mut checkpoint_harness,
+            &[(denomination, OperatorSelection::specific(2))],
+        )
+        .await
+        .unwrap();
+    assert_ne!(assignee(&harness, 1), 2);
 }

@@ -754,6 +754,18 @@ pub async fn submit_withdrawal_fulfillment_tx(
     harness: &AsmTestHarness,
     deposit_idx: u32,
 ) -> anyhow::Result<BlockHash> {
+    let fulfillment_tx = build_withdrawal_fulfillment_tx(harness, deposit_idx).await?;
+    harness.submit_and_mine_tx(&fulfillment_tx).await
+}
+
+/// Builds the transaction that [`submit_withdrawal_fulfillment_tx`] submits, for tests that need
+/// it in a particular block.
+///
+/// Mines one block to confirm the funding.
+pub async fn build_withdrawal_fulfillment_tx(
+    harness: &AsmTestHarness,
+    deposit_idx: u32,
+) -> anyhow::Result<Transaction> {
     // 1. Mirror the assignment: the fulfillment output must pay exactly the net amount to the
     //    assignment's destination, or the bridge rejects it.
     let bridge_state = harness.bridge_state()?;
@@ -783,7 +795,7 @@ pub async fn submit_withdrawal_fulfillment_tx(
     let mut witness = Witness::new();
     witness.push(witness_script.as_bytes());
 
-    let fulfillment_tx = Transaction {
+    Ok(Transaction {
         version: Version::TWO,
         lock_time: LockTime::ZERO,
         input: vec![TxIn {
@@ -802,9 +814,7 @@ pub async fn submit_withdrawal_fulfillment_tx(
                 script_pubkey: destination,
             },
         ],
-    };
-
-    harness.submit_and_mine_tx(&fulfillment_tx).await
+    })
 }
 
 // ============================================================================
