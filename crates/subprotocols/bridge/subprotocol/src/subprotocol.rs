@@ -435,7 +435,7 @@ mod tests {
         let mut sweep_tx = deposit_tx.clone();
         sweep_tx.input[0].witness = create_drt_takeback_witness(
             &drt_aux,
-            state.operators().agg_key().to_xonly_public_key(),
+            state.operators().current_agg_key().to_xonly_public_key(),
             state.recovery_delay(),
         );
 

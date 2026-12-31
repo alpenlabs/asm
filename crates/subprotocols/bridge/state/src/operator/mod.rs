@@ -45,8 +45,8 @@ pub trait OperatorTable: OperatorStore + Encode + Decode + 'static {
     /// including inactive operators.
     fn musig2_pks_bytes(&self) -> impl Iterator<Item = &Buf32>;
 
-    /// Returns the MuSig2 aggregated key of the active operators.
-    fn agg_key(&self) -> &BitcoinXOnlyPublicKey;
+    /// Returns the MuSig2 aggregated key of the current covenant.
+    fn current_agg_key(&self) -> &BitcoinXOnlyPublicKey;
 
     /// Returns the covenant history, oldest first.
     ///

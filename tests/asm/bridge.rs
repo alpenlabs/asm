@@ -46,7 +46,7 @@ async fn test_forged_unstake_does_not_remove_operator() {
         initial_state.operators().is_active(victim_idx),
         "victim must start in the active multisig"
     );
-    let initial_agg_key = *initial_state.operators().agg_key();
+    let initial_agg_key = *initial_state.operators().current_agg_key();
 
     submit_forged_unstake_tx(&harness, victim_idx)
         .await
@@ -60,7 +60,7 @@ async fn test_forged_unstake_does_not_remove_operator() {
         "forged unstake removed an operator without N/N authorization",
     );
     assert_eq!(
-        *post_state.operators().agg_key(),
+        *post_state.operators().current_agg_key(),
         initial_agg_key,
         "agg key must remain unchanged when no real unstake happened",
     );
@@ -88,7 +88,7 @@ async fn test_attacker_keyed_unstake_does_not_remove_operator() {
         initial_state.operators().is_active(victim_idx),
         "victim must start in the active multisig"
     );
-    let initial_agg_key = *initial_state.operators().agg_key();
+    let initial_agg_key = *initial_state.operators().current_agg_key();
 
     submit_attacker_keyed_unstake_tx(&harness, victim_idx)
         .await
@@ -101,7 +101,7 @@ async fn test_attacker_keyed_unstake_does_not_remove_operator() {
         "attacker-keyed unstake removed an operator without N/N authorization",
     );
     assert_eq!(
-        *post_state.operators().agg_key(),
+        *post_state.operators().current_agg_key(),
         initial_agg_key,
         "agg key must remain unchanged when no real unstake happened",
     );

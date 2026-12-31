@@ -178,7 +178,7 @@ impl OperatorTable for OperatorTableV1 {
         self.operators.iter().map(|entry| &entry.musig2_pk)
     }
 
-    fn agg_key(&self) -> &BitcoinXOnlyPublicKey {
+    fn current_agg_key(&self) -> &BitcoinXOnlyPublicKey {
         &self.agg_key
     }
 
