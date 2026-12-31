@@ -18,7 +18,9 @@ use integration_tests::harness;
 use strata_asm_bridge_types::{OperatorIdx, OperatorSelection};
 use strata_asm_common::Subprotocol;
 use strata_asm_logs::{DepositLog, ExportExtraDataUpdate};
-use strata_asm_proto_bridge::{BridgeStateV1, BridgeSubprotoV1, OperatorClaimUnlockV0};
+use strata_asm_proto_bridge::{
+    BridgeStateV1, BridgeSubprotoV1, OperatorClaimUnlockV0, OperatorTable,
+};
 use strata_asm_proto_bridge_txs::BRIDGE_SUBPROTOCOL_ID;
 
 /// Regression: a forged unstake transaction must NOT remove an operator.

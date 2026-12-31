@@ -35,7 +35,7 @@ use strata_asm_bridge_types::{
     BridgeInitConfig, OperatorIdx, SafeHarborAddress, UncheckedSafeHarborAddress,
 };
 use strata_asm_common::{AnchorState, SectionStateExt, Subprotocol};
-use strata_asm_proto_bridge::{BridgeStateV1, BridgeSubprotoV1};
+use strata_asm_proto_bridge::{BridgeStateV1, BridgeSubprotoV1, OperatorTable};
 use strata_asm_proto_bridge_txs::{
     deposit::DepositTxHeaderAux,
     deposit_request::{

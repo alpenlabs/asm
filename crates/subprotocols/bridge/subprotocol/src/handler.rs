@@ -3,7 +3,7 @@ use strata_asm_common::{
     logging::{error, info},
 };
 use strata_asm_logs::{DepositLog, NewExportEntry};
-use strata_asm_proto_bridge_state::BridgeStateV1;
+use strata_asm_proto_bridge_state::{BridgeState, OperatorTable};
 use strata_asm_proto_bridge_txs::{
     BRIDGE_SUBPROTOCOL_ID, deposit_request::parse_drt, parser::ParsedTx,
 };
@@ -38,7 +38,7 @@ use crate::{
 /// bridge transactions to be treated as invalid, enabling anyone to create a false ASM proof by
 /// simply not providing the required aux data.
 pub(crate) fn handle_parsed_tx<C: ClaimVersion>(
-    state: &mut BridgeStateV1,
+    state: &mut BridgeState<impl OperatorTable>,
     parsed_tx: ParsedTx,
     verified_aux_data: &VerifiedAuxData,
     relayer: &mut impl MsgRelayer,
@@ -146,7 +146,7 @@ pub(crate) fn handle_parsed_tx<C: ClaimVersion>(
 /// for the main processing phase.
 pub(crate) fn preprocess_parsed_tx(
     parsed_tx: ParsedTx,
-    _state: &BridgeStateV1,
+    _state: &BridgeState<impl OperatorTable>,
     collector: &mut AuxRequestCollector,
 ) {
     match parsed_tx {
@@ -174,6 +174,7 @@ pub(crate) fn preprocess_parsed_tx(
 #[cfg(test)]
 mod tests {
     use strata_asm_bridge_types::{OperatorClaimUnlockV0, OperatorClaimUnlockV1};
+    use strata_asm_proto_bridge_state::OperatorTable;
     use strata_asm_proto_bridge_txs::{
         deposit_request::DrtHeaderAux,
         parser::ParsedTx,
@@ -289,9 +290,8 @@ mod tests {
         // Resolve the key before fulfilling, since fulfillment consumes the assignment.
         let operator_pubkey = *state
             .operators()
-            .get(assignment.current_assignee())
-            .expect("assignee should be registered")
-            .musig2_pk_bytes();
+            .musig2_pk_bytes(assignment.current_assignee())
+            .expect("assignee should be registered");
 
         let withdrawal_info = create_withdrawal_info_from_assignment(&assignment);
         let tx = create_test_withdrawal_fulfillment_tx(&withdrawal_info);

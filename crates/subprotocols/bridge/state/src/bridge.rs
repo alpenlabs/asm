@@ -12,14 +12,19 @@ use crate::{
     assignment::{AssignmentEntry, AssignmentTable},
     deposit::{DepositEntry, DepositTable},
     errors::{DepositValidationError, WithdrawalAssignmentError},
-    operator::OperatorTable,
+    operator::{OperatorTable, OperatorTableV1},
 };
 
-/// Persistent state of the bridge subprotocol.
+/// [`BridgeState`] of bridge section version 0.
+pub type BridgeStateV1 = BridgeState<OperatorTableV1>;
+
+/// Persistent state of the bridge subprotocol, parameterized by the layout of its operator table.
+///
+/// Use an alias such as [`BridgeStateV1`] rather than naming `T` at a call site.
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
-pub struct BridgeStateV1 {
+pub struct BridgeState<T: OperatorTable> {
     /// Every operator ever registered, active or not.
-    operators: OperatorTable,
+    operators: T,
 
     /// Deposits not yet assigned to a withdrawal.
     deposits: DepositTable,
@@ -40,14 +45,14 @@ pub struct BridgeStateV1 {
     safe_harbor: SafeHarbor,
 }
 
-impl BridgeStateV1 {
+impl<T: OperatorTable> BridgeState<T> {
     /// Creates the initial bridge state from `config`, with no deposits or assignments.
     ///
     /// # Panics
     ///
     /// Panics if `config` has no operators.
     pub fn new(config: &BridgeInitConfig) -> Self {
-        let operators = OperatorTable::from_operator_list(&config.operators);
+        let operators = T::from_operator_list(&config.operators);
         Self {
             operators,
             deposits: DepositTable::new_empty(),
@@ -60,7 +65,7 @@ impl BridgeStateV1 {
     }
 
     /// Returns a reference to the operator table.
-    pub fn operators(&self) -> &OperatorTable {
+    pub fn operators(&self) -> &T {
         &self.operators
     }
 

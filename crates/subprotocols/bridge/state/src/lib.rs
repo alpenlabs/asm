@@ -1,7 +1,7 @@
 //! Persistent state of the bridge subprotocol.
 //!
 //! The state transition logic lives in `strata-asm-proto-bridge`. The main entry point is
-//! [`BridgeStateV1`].
+//! [`BridgeState`].
 
 pub mod assignment;
 pub mod bridge;
@@ -14,9 +14,10 @@ pub mod operator;
 pub mod test_utils;
 
 pub use assignment::AssignmentEntry;
-pub use bridge::BridgeStateV1;
+pub use bridge::{BridgeState, BridgeStateV1};
 pub use covenant::CovenantIdx;
 pub use deposit::DepositEntry;
 pub use errors::*;
+pub use operator::{OperatorTable, OperatorTableV1};
 // Defined in `strata-asm-bridge-types`; re-exported so downstream users keep finding it here.
 pub use strata_asm_bridge_types::{OperatorClaimUnlockV0, OperatorClaimUnlockV1};

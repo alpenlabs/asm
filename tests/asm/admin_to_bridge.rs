@@ -29,6 +29,7 @@ use harness::{
 };
 use integration_tests::harness;
 use strata_asm_bridge_types::SafeHarborAddress;
+use strata_asm_proto_bridge::OperatorTable;
 use strata_asm_proto_bridge_txs::test_utils::create_test_operators;
 use strata_test_utils_arb::ArbitraryGenerator;
 

@@ -13,7 +13,7 @@ use strata_asm_common::{
 };
 use strata_asm_logs::ExportExtraDataUpdate;
 use strata_asm_proto_bridge_msgs::BridgeIncomingMsg;
-use strata_asm_proto_bridge_state::BridgeStateV1;
+use strata_asm_proto_bridge_state::{BridgeState, OperatorTable, OperatorTableV1};
 use strata_asm_proto_bridge_txs::{BRIDGE_SUBPROTOCOL_ID, errors::Mismatch, parser::parse_tx};
 use strata_identifiers::L1BlockCommitment;
 use tracing::info_span;
@@ -24,22 +24,24 @@ use crate::{
     handler::{handle_parsed_tx, preprocess_parsed_tx},
 };
 
-/// Bridge subprotocol implementation, parameterized by the claim version it commits.
+/// Bridge subprotocol implementation, parameterized by the claim version it commits and the
+/// layout of its operator table.
 ///
 /// This struct implements the [`Subprotocol`] trait to integrate the bridge functionality
 /// with the ASM. It handles Bitcoin deposit processing, operator management, and withdrawal
 /// coordination.
 ///
-/// Every released version shares this implementation and differs only in `C`, so use one of
-/// the aliases below rather than naming `C` at a call site. The subprotocol ID and the section
-/// schema are the same for all of them: the claim version moves the export leaf, not the state.
+/// Every released version shares this implementation and differs only in `C` and `T`, so use one
+/// of the aliases below rather than naming them at a call site. The subprotocol ID is the same for
+/// all of them. The claim version moves the export leaf, and the table layout moves the section
+/// version.
 #[derive(Debug)]
-pub struct BridgeSubproto<C: ClaimVersion>(PhantomData<C>);
+pub struct BridgeSubproto<C: ClaimVersion, T: OperatorTable>(PhantomData<(C, T)>);
 
 /// The released bridge subprotocol, committing [`OperatorClaimUnlockV0`] export leaves.
 ///
 /// [`OperatorClaimUnlockV0`]: strata_asm_bridge_types::OperatorClaimUnlockV0
-pub type BridgeSubprotoV1 = BridgeSubproto<ClaimV0>;
+pub type BridgeSubprotoV1 = BridgeSubproto<ClaimV0, OperatorTableV1>;
 
 /// The successor bridge subprotocol, committing [`OperatorClaimUnlockV1`] export leaves.
 ///
@@ -47,21 +49,21 @@ pub type BridgeSubprotoV1 = BridgeSubproto<ClaimV0>;
 /// rather than by changing what an already-released ruleset invokes.
 ///
 /// [`OperatorClaimUnlockV1`]: strata_asm_bridge_types::OperatorClaimUnlockV1
-pub type BridgeSubprotoV2 = BridgeSubproto<ClaimV1>;
+pub type BridgeSubprotoV2 = BridgeSubproto<ClaimV1, OperatorTableV1>;
 
-impl<C: ClaimVersion> Subprotocol for BridgeSubproto<C> {
+impl<C: ClaimVersion, T: OperatorTable> Subprotocol for BridgeSubproto<C, T> {
     const ID: SubprotocolId = BRIDGE_SUBPROTOCOL_ID;
-    // Shared by every claim version: the claim shape is an output, not part of the section.
-    const STATE_VERSION: SectionStateVersion = 0;
+    // The claim version plays no part: the claim shape is an output, not part of the section.
+    const STATE_VERSION: SectionStateVersion = T::SECTION_VERSION;
 
-    type State = BridgeStateV1;
+    type State = BridgeState<T>;
 
     type InitConfig = BridgeInitConfig;
 
     type Msg = BridgeIncomingMsg;
 
     fn init(config: &Self::InitConfig) -> Self::State {
-        BridgeStateV1::new(config)
+        BridgeState::new(config)
     }
 
     /// Pre-processes transactions to collect auxiliary data requests.
@@ -277,7 +279,7 @@ mod tests {
     use strata_asm_common::{HeaderVerificationState, Subprotocol};
     use strata_asm_logs::DepositLog;
     use strata_asm_proto_bridge_msgs::{BridgeIncomingMsg, DefconPayload};
-    use strata_asm_proto_bridge_state::BridgeStateV1;
+    use strata_asm_proto_bridge_state::{BridgeStateV1, OperatorTable};
     use strata_asm_proto_bridge_txs::{
         deposit_request::DrtHeaderAux,
         test_utils::{create_drt_takeback_witness, parse_sps50_tx},
