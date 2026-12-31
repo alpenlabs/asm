@@ -253,6 +253,30 @@ impl<T: OperatorTable> BridgeState<T> {
     }
 }
 
+/// Migrates the operator table and carries everything else over unchanged.
+impl From<BridgeStateV1> for BridgeStateV2 {
+    fn from(state: BridgeStateV1) -> Self {
+        let BridgeState {
+            operators,
+            deposits,
+            assignments,
+            denomination,
+            operator_fee,
+            recovery_delay,
+            safe_harbor,
+        } = state;
+        Self {
+            operators: operators.into(),
+            deposits,
+            assignments,
+            denomination,
+            operator_fee,
+            recovery_delay,
+            safe_harbor,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bitcoin::secp256k1::{SECP256K1, SecretKey};

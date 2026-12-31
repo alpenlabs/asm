@@ -53,9 +53,10 @@ pub type BridgeSubprotoV2 = BridgeSubproto<ClaimV1, OperatorTableV1>;
 
 /// The bridge subprotocol that tracks operator stakes per covenant. No spec runs it yet.
 ///
-/// The bridge nodes have to follow the same exit rules before a spec switches to it. Otherwise they
-/// and the ASM disagree on the current covenant, and the ASM rejects deposits that the nodes
-/// accepted.
+/// A spec that switches to it has to migrate the bridge section with
+/// `BridgeStateV2::from(BridgeStateV1)`. The bridge nodes have to follow the same exit rules by
+/// then. Otherwise they and the ASM disagree on the current covenant, and the ASM rejects deposits
+/// that the nodes accepted.
 pub type BridgeSubprotoV3 = BridgeSubproto<ClaimV1, OperatorTableV2>;
 
 impl<C: ClaimVersion, T: OperatorTable> Subprotocol for BridgeSubproto<C, T> {

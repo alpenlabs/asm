@@ -8,7 +8,7 @@ use strata_asm_common::SectionStateVersion;
 use strata_crypto::EvenPublicKey;
 use strata_identifiers::Buf32;
 
-use super::{OperatorTable, store::OperatorStore};
+use super::{OperatorTable, OperatorTableV1, store::OperatorStore};
 use crate::covenant::{Covenant, CovenantIdx};
 
 /// A covenant and the operators whose stake in it still counts.
@@ -158,6 +158,56 @@ impl OperatorTable for OperatorTableV2 {
             .deactivate(idx);
         if is_current {
             self.apply_membership_changes(&[], &[idx]);
+        }
+    }
+}
+
+/// Migrates the table.
+///
+/// Every exit was a full one under [`OperatorTableV1`], so an operator still counts in an old
+/// covenant only if it is in the current one too. The old table does not record why an operator
+/// left, so one that the admin removed does not get its older covenants back.
+///
+/// # Panics
+///
+/// Panics if the operator indices are not `0..next_idx`. They are assigned in order and never
+/// removed, so this marks a broken invariant.
+impl From<OperatorTableV1> for OperatorTableV2 {
+    fn from(table: OperatorTableV1) -> Self {
+        assert_eq!(
+            table.next_idx(),
+            table.len(),
+            "operator indices must have no gaps"
+        );
+        let operators = (0..table.len())
+            .map(|idx| {
+                *table
+                    .musig2_pk_bytes(idx)
+                    .expect("operator indices must have no gaps")
+            })
+            .collect();
+
+        let current = table.active_operators();
+        let covenants = table
+            .covenants()
+            .map(|covenant| {
+                let mut entry = StakedCovenant {
+                    covenant: covenant.clone(),
+                    active: covenant.operators().clone(),
+                };
+                for idx in covenant.operators().active_indices() {
+                    if !current.is_active(idx) {
+                        entry.deactivate(idx);
+                    }
+                }
+                entry
+            })
+            .collect();
+
+        Self {
+            operators,
+            current_agg_key: table.current_agg_key().serialize().into(),
+            covenants,
         }
     }
 }
