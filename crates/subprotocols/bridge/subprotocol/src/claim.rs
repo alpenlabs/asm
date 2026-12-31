@@ -5,12 +5,12 @@
 //! type parameter, which keeps one [`Subprotocol`](strata_asm_common::Subprotocol)
 //! implementation covering every released version instead of one copy per claim shape.
 //!
-//! This parameterizes the claim axis only. A change to the bridge section schema is a different
-//! kind of change: it moves `STATE_VERSION`, needs a migration in the spec's `prepare`, and
-//! warrants its own `Subprotocol` implementation rather than a second parameter here.
+//! This parameterizes the claim axis only. A new layout of the operator table is a different kind
+//! of change: it moves `STATE_VERSION` and needs a migration in the spec's `prepare`. It has its
+//! own type parameter, [`OperatorTable`], because the rules are the same for every layout.
 
 use strata_asm_bridge_types::{OperatorClaimUnlockV0, OperatorClaimUnlockV1, OperatorIdx};
-use strata_asm_proto_bridge_state::operator::OperatorTable;
+use strata_asm_proto_bridge_state::OperatorTable;
 
 /// Selects the claim shape a bridge subprotocol version commits for a fulfilled withdrawal.
 pub trait ClaimVersion: 'static {
@@ -24,7 +24,11 @@ pub trait ClaimVersion: 'static {
     /// Panics if `assignee` is not in `operators`. Operator entries are never removed from the
     /// table, so an assignee always resolves; a miss means the assignment and the operator table
     /// have diverged.
-    fn export_leaf(operators: &OperatorTable, deposit_idx: u32, assignee: OperatorIdx) -> [u8; 32];
+    fn export_leaf(
+        operators: &impl OperatorTable,
+        deposit_idx: u32,
+        assignee: OperatorIdx,
+    ) -> [u8; 32];
 }
 
 /// Commits [`OperatorClaimUnlockV0`] leaves, naming the assignee by operator table index.
@@ -35,7 +39,7 @@ pub struct ClaimV0;
 
 impl ClaimVersion for ClaimV0 {
     fn export_leaf(
-        _operators: &OperatorTable,
+        _operators: &impl OperatorTable,
         deposit_idx: u32,
         assignee: OperatorIdx,
     ) -> [u8; 32] {
@@ -52,11 +56,14 @@ impl ClaimVersion for ClaimV0 {
 pub struct ClaimV1;
 
 impl ClaimVersion for ClaimV1 {
-    fn export_leaf(operators: &OperatorTable, deposit_idx: u32, assignee: OperatorIdx) -> [u8; 32] {
+    fn export_leaf(
+        operators: &impl OperatorTable,
+        deposit_idx: u32,
+        assignee: OperatorIdx,
+    ) -> [u8; 32] {
         let operator_pubkey = *operators
-            .get(assignee)
-            .expect("assignee is registered in the operator table")
-            .musig2_pk_bytes();
+            .musig2_pk_bytes(assignee)
+            .expect("assignee is registered in the operator table");
         OperatorClaimUnlockV1::new(deposit_idx, operator_pubkey).compute_hash()
     }
 }

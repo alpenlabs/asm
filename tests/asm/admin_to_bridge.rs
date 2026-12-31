@@ -29,6 +29,7 @@ use harness::{
 };
 use integration_tests::harness;
 use strata_asm_bridge_types::SafeHarborAddress;
+use strata_asm_proto_bridge::OperatorTable;
 use strata_asm_proto_bridge_txs::test_utils::create_test_operators;
 use strata_test_utils_arb::ArbitraryGenerator;
 
@@ -80,7 +81,11 @@ async fn test_operator_remove_propagates_to_bridge() {
         ..
     } = AsmTestHarnessBuilder::default().build().await;
 
-    let initial_agg_key = *harness.bridge_state().unwrap().operators().agg_key();
+    let initial_agg_key = harness
+        .bridge_state()
+        .unwrap()
+        .operators()
+        .current_agg_key();
 
     submit_and_activate(&harness, &mut ctx, operator_set_update(vec![], vec![0])).await;
 
@@ -92,7 +97,7 @@ async fn test_operator_remove_propagates_to_bridge() {
     assert!(bridge.operators().is_active(1), "operator 1 should remain");
     assert!(bridge.operators().is_active(2), "operator 2 should remain");
     assert_ne!(
-        *bridge.operators().agg_key(),
+        bridge.operators().current_agg_key(),
         initial_agg_key,
         "aggregate key should change after an operator is removed"
     );
@@ -107,7 +112,11 @@ async fn test_operator_add_and_remove_propagates_to_bridge() {
         ..
     } = AsmTestHarnessBuilder::default().build().await;
 
-    let initial_agg_key = *harness.bridge_state().unwrap().operators().agg_key();
+    let initial_agg_key = harness
+        .bridge_state()
+        .unwrap()
+        .operators()
+        .current_agg_key();
 
     let (_, new_pubkeys) = create_test_operators(1);
     submit_and_activate(
@@ -134,7 +143,7 @@ async fn test_operator_add_and_remove_propagates_to_bridge() {
         "the newly added operator (index 3) should be present"
     );
     assert_ne!(
-        *bridge.operators().agg_key(),
+        bridge.operators().current_agg_key(),
         initial_agg_key,
         "aggregate key should change after the combined update"
     );

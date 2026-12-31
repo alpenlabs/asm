@@ -1,5 +1,5 @@
 use bitcoin::ScriptBuf;
-use strata_asm_proto_bridge_state::{BridgeStateV1, operator::build_nn_script};
+use strata_asm_proto_bridge_state::{BridgeState, OperatorTable, covenant::build_nn_only_script};
 use strata_asm_proto_bridge_txs::unstake::{UnstakeInfo, expected_stake_connector_script_pubkey};
 
 use crate::errors::UnstakeValidationError;
@@ -22,14 +22,14 @@ use crate::errors::UnstakeValidationError;
 ///    witness-layout bypass lets an attacker present a real N/N key at `witness[2]` while actually
 ///    spending a trivially-spendable UTXO.
 pub(crate) fn validate_unstake_info(
-    state: &BridgeStateV1,
+    state: &BridgeState<impl OperatorTable>,
     info: &UnstakeInfo,
     stake_connector_script_pubkey: &ScriptBuf,
 ) -> Result<(), UnstakeValidationError> {
     // The witness-pushed pubkey must be a historical N/N aggregated key. We don't store
     // historical pubkeys directly, only their key-path P2TR representation, so reconstruct
     // that and check membership.
-    let nn_keypath_script = build_nn_script(*info.witness_pushed_pubkey());
+    let nn_keypath_script = build_nn_only_script(*info.witness_pushed_pubkey());
     let config = state
         .operators()
         .covenant_history()

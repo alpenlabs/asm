@@ -1,4 +1,4 @@
-use strata_asm_proto_bridge_state::{BridgeStateV1, DepositValidationError};
+use strata_asm_proto_bridge_state::{BridgeState, DepositValidationError, OperatorTable};
 use strata_asm_proto_bridge_txs::{
     deposit::DepositInfo,
     deposit_request::{DepositRequestInfo, create_deposit_request_locking_script},
@@ -13,7 +13,7 @@ use strata_asm_proto_bridge_txs::{
 ///    script derived from the bridge configuration.
 /// 3. The deposit amount equals the bridge’s configured denomination.
 pub(crate) fn validate_deposit_info(
-    state: &BridgeStateV1,
+    state: &BridgeState<impl OperatorTable>,
     info: &DepositInfo,
     drt_info: &DepositRequestInfo,
 ) -> Result<(), DepositValidationError> {
@@ -27,7 +27,7 @@ pub(crate) fn validate_deposit_info(
 
     let expected_drt_script = create_deposit_request_locking_script(
         drt_info.header_aux().recovery_pk(),
-        state.operators().agg_key().to_xonly_public_key(),
+        state.operators().current_agg_key(),
         state.recovery_delay(),
     );
     let actual_script = &drt_info.deposit_request_output().inner().script_pubkey;
@@ -53,6 +53,7 @@ pub(crate) fn validate_deposit_info(
 #[cfg(test)]
 mod tests {
     use strata_asm_common::VerifiedAuxData;
+    use strata_asm_proto_bridge_state::OperatorTable;
     use strata_asm_proto_bridge_txs::{
         deposit::DepositInfo,
         deposit_request::{DepositRequestInfo, create_deposit_request_locking_script, parse_drt},
@@ -126,9 +127,9 @@ mod tests {
         );
         let drt_info = drt_info_from_aux(&info, &aux);
 
-        let old_agg_key = *state.operators().agg_key();
+        let old_agg_key = state.operators().current_agg_key();
         state.remove_operator(1);
-        let new_agg_key = state.operators().agg_key();
+        let new_agg_key = state.operators().current_agg_key();
 
         // Set the correct locked script
         let locked_script = state.operators().current_covenant().script().clone();
@@ -141,12 +142,12 @@ mod tests {
 
         let new_valid_script = create_deposit_request_locking_script(
             drt_aux.recovery_pk(),
-            new_agg_key.to_xonly_public_key(),
+            new_agg_key,
             state.recovery_delay(),
         );
         let old_valid_script = create_deposit_request_locking_script(
             drt_aux.recovery_pk(),
-            old_agg_key.to_xonly_public_key(),
+            old_agg_key,
             state.recovery_delay(),
         );
         assert_eq!(mismatch.expected, new_valid_script);

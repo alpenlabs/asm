@@ -35,7 +35,7 @@ use strata_asm_bridge_types::{
     BridgeInitConfig, OperatorIdx, SafeHarborAddress, UncheckedSafeHarborAddress,
 };
 use strata_asm_common::{AnchorState, SectionStateExt, Subprotocol};
-use strata_asm_proto_bridge::{BridgeStateV1, BridgeSubprotoV1};
+use strata_asm_proto_bridge::{BridgeStateV1, BridgeSubprotoV1, OperatorTable};
 use strata_asm_proto_bridge_txs::{
     deposit::DepositTxHeaderAux,
     deposit_request::{
@@ -437,7 +437,7 @@ pub async fn submit_forged_unstake_tx(
     //    public information here: every historical agg key is observable as the program of an
     //    on-chain P2TR bridge output.
     let bridge_state = harness.bridge_state()?;
-    let nn_pubkey = bridge_state.operators().agg_key().to_xonly_public_key();
+    let nn_pubkey = bridge_state.operators().current_agg_key();
 
     // 2. Trivial P2WSH script: drop the three stack items ASM expects to find in witness[0..=2] and
     //    return true. Bitcoin executes this as the witnessScript; no signature is ever checked.
