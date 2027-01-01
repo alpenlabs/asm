@@ -100,7 +100,7 @@ dependencies = [
  "bitcoin_hashes",
  "hex-conservative 0.2.3",
  "hex_lit",
- "secp256k1",
+ "secp256k1 0.29.1",
  "serde",
 ]
 
@@ -111,7 +111,7 @@ source = "git+https://github.com/alpenlabs/bitcoin-bosd?tag=v0.12.0#499fd5d8940a
 dependencies = [
  "bitcoin",
  "hex-conservative 0.2.3",
- "secp256k1",
+ "secp256k1 0.29.1",
 ]
 
 [[package]]
@@ -122,7 +122,7 @@ dependencies = [
  "arbitrary",
  "bitcoin",
  "hex-conservative 0.2.3",
- "secp256k1",
+ "secp256k1 0.29.1",
  "serde",
  "ssz",
  "ssz_types",
@@ -1025,8 +1025,22 @@ dependencies = [
  "base16ct 0.2.0",
  "hmac 0.12.1",
  "once_cell",
- "secp",
- "secp256k1",
+ "secp 0.3.0",
+ "secp256k1 0.29.1",
+ "sha2 0.10.9",
+ "subtle",
+]
+
+[[package]]
+name = "musig2"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "183312a1f782d0e27c2e9aa4d68c151301caa39b38f48ea125c1d55ab1ff29f0"
+dependencies = [
+ "base16ct 0.2.0",
+ "hmac 0.12.1",
+ "secp 0.7.0",
+ "secp256k1 0.31.1",
  "sha2 0.10.9",
  "subtle",
 ]
@@ -1382,6 +1396,7 @@ version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
 dependencies = [
+ "rand_chacha 0.9.0",
  "rand_core 0.9.5",
 ]
 
@@ -1429,6 +1444,9 @@ name = "rand_core"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
+dependencies = [
+ "getrandom 0.3.4",
+]
 
 [[package]]
 name = "rand_core"
@@ -1560,7 +1578,18 @@ checksum = "dd426921f62c7e334ca27173743cd90a7263566a3be76ef0b47773d631633cf9"
 dependencies = [
  "base16ct 0.2.0",
  "once_cell",
- "secp256k1",
+ "secp256k1 0.29.1",
+ "subtle",
+]
+
+[[package]]
+name = "secp"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3ef0ffc3b1b2720b00b919f6c697b1e64aca7bba54b93e0ef4b8560fac6f946"
+dependencies = [
+ "base16ct 0.2.0",
+ "secp256k1 0.31.1",
  "subtle",
 ]
 
@@ -1573,14 +1602,34 @@ dependencies = [
  "cfg-if",
  "k256 0.13.4",
  "rand 0.8.8",
- "secp256k1-sys",
+ "secp256k1-sys 0.10.0",
  "serde",
+]
+
+[[package]]
+name = "secp256k1"
+version = "0.31.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c3c81b43dc2d8877c216a3fccf76677ee1ebccd429566d3e67447290d0c42b2"
+dependencies = [
+ "bitcoin_hashes",
+ "rand 0.9.5",
+ "secp256k1-sys 0.11.0",
 ]
 
 [[package]]
 name = "secp256k1-sys"
 version = "0.10.0"
 source = "git+https://github.com/sp1-patches/rust-secp256k1?tag=patch-0.29.1-sp1-6.10.0#f087547729db9b600f7a41807dc41e08f2856d76"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "secp256k1-sys"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dcb913707158fadaf0d8702c2db0e857de66eb003ccfdda5924b5f5ac98efb38"
 dependencies = [
  "cc",
 ]
@@ -1931,7 +1980,7 @@ version = "0.6.0"
 dependencies = [
  "arbitrary",
  "bitcoin",
- "secp256k1",
+ "secp256k1 0.29.1",
  "serde",
  "ssz",
  "ssz_derive",
@@ -2159,7 +2208,7 @@ version = "0.6.0"
 dependencies = [
  "arbitrary",
  "bitcoin",
- "musig2",
+ "musig2 0.4.1",
  "rand_chacha 0.9.0",
  "serde",
  "ssz",
@@ -2384,8 +2433,8 @@ dependencies = [
  "arbitrary",
  "bitcoin",
  "hex",
- "musig2",
- "secp256k1",
+ "musig2 0.1.2",
+ "secp256k1 0.29.1",
  "serde",
  "sha2 0.10.9",
  "ssz",
