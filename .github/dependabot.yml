@@ -50,6 +50,21 @@ updates:
       - dependency-name: "tree_hash"
       - dependency-name: "tree_hash_derive"
       - dependency-name: "zkaleido*"
+      # Held back by `bitcoin` 0.32, which uses `secp256k1` 0.29 and, through it, `rand`
+      # 0.8 and `rand_core` 0.6. Our code passes their types to each other, so move them
+      # together with `bitcoin`.
+      - dependency-name: "musig2"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "rand"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "rand_core"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "secp256k1"
+        update-types:
+          - "version-update:semver-major"
     # Security updates remain ungrouped for urgent handling
     open-pull-requests-limit: 20
     commit-message:
